@@ -3,7 +3,9 @@ import pytest
 from editorial import EditorialApp, EDITOR_MODE_ECHO, EDITOR_MODE_OFF
 
 
-def test_echo_slider_integration() -> None:
+def test_echo_slider_integration(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     try:
         root = tk.Tk()
     except Exception as e:
@@ -15,8 +17,8 @@ def test_echo_slider_integration() -> None:
     assert hasattr(app, "_echo_slider_var")
     assert hasattr(app, "_echo_slider")
     assert hasattr(app, "_echo_slider_label")
-    assert app._echo_focus_window_words == 80
-    assert app._echo_slider_var.get() == 80
+    assert app._echo_focus_window_words == 20
+    assert app._echo_slider_var.get() == 20
 
     # Change the slider value via set
     app._echo_slider_var.set(30)

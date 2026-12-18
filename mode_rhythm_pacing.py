@@ -7,8 +7,11 @@ from analysis_utils import _WORD_RE
 _OPEN_SENTENCE_PUNCT = '"\'\u201c\u2018({['
 _CLOSE_SENTENCE_PUNCT = '")]}\u201d\u2019\'!?.,;:\u2026'
 _SENTENCE_END_CHARS = ".!?\u2026"
+_PARA_BREAK_RE = re.compile(r"\r?\n+")
 _COMMON_ABBREVIATIONS = {
     "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "st.",
+    "capt.", "lt.", "sgt.", "gen.", "col.", "maj.", "cpl.", "pvt.",
+    "rev.", "gov.", "sen.", "rep.", "mt.", "ft.", "no.", "vol.", "ch.",
     "vs.", "etc.", "e.g.", "i.e.", "a.m.", "p.m.",
 }
 
@@ -104,14 +107,15 @@ def analyze_sentence_pacing(
     last_progress = -1
 
     cursor = 0
-    while cursor < len(text):
-        match = re.search(r"\r?\n+", text[cursor:])
+    text_len = len(text)
+    while cursor < text_len:
+        match = _PARA_BREAK_RE.search(text, cursor)
         if match is None:
-            block_end = len(text)
-            next_cursor = len(text)
+            block_end = text_len
+            next_cursor = text_len
         else:
-            block_end = cursor + match.start()
-            next_cursor = cursor + match.end()
+            block_end = match.start()
+            next_cursor = match.end()
         block = text[cursor:block_end]
         block_offset = cursor
 

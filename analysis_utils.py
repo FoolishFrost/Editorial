@@ -6,6 +6,23 @@ import re
 
 _WORD_RE = re.compile(r"[A-Za-z]+(?:['\u2019][A-Za-z]+)?")
 
+
+def expand_pov_name_tokens(pov_names: set[str] | None) -> set[str]:
+    """Expand POV character names (including multi-word and hyphenated names) into lowercase tokens."""
+    if not pov_names:
+        return set()
+    tokens: set[str] = set()
+    for raw in pov_names:
+        low = raw.strip().lower().replace("\u2019", "'")
+        if not low:
+            continue
+        tokens.add(low)
+        for m in _WORD_RE.finditer(low):
+            tok = m.group(0)
+            if tok:
+                tokens.add(tok)
+    return tokens
+
 def _get_base_dir() -> str:
     """Get the base directory for loading/saving data files."""
     if getattr(sys, 'frozen', False):

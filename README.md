@@ -17,7 +17,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Punctuation**: Flags dialogue formatting anomalies (misplaced quotes, spaced dashes, loud double-punctuation, ellipsis irregularities). Includes options to format ellipses to standard unspaced formatting (`...`).
 - **Dialogue Tags**: Highlights suspect dialogue tag patterns and related punctuation/tag combinations.
 - **Emotion Catcher**: Highlights abstract emotional keywords (angry, sad, terrified) to identify show-don't-tell opportunities.
-- **Proximity Echo Radar**: Detects nearby word repetitions within a configurable sliding scale window (1-100 words distance, default 80).
+- **Proximity Echo Radar**: Detects nearby word repetitions within a configurable sliding scale window (1-100 words distance, default 20).
 - **Rhythm & Pacing**: Heatmap-style sentence-length analyzer showing Short, Balanced, and Long sentences based on a user-adjustable max threshold slider (5-50 words, default 19).
 - **Sentence Architecture**: Analyzes the structural blueprint of your prose, targeting 5 specific structural patterns (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous Setup) and Fragments. Uses a weighted, non-washout line heatmap to highlight structural variety. Includes an option to ignore dialogue text.
 - **N-gram Scan**: Analyzes overused word combination frequencies (Single Words, Word Pairs, Word Triples). Clicking any phrase highlights all matches progressively, showing progress in the status bar, and displaying occurrence ticks instantly in the left-side line heatmap gutter for quick scroll navigation.

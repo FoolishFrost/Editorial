@@ -16,6 +16,7 @@ Features
 """
 
 from __future__ import annotations
+import bisect
 import gzip
 import json
 import os
@@ -52,10 +53,12 @@ from filter_analyzer import (
 from editorial_export import collect_export_ranges, build_tagged_export, build_rtf_export
 
 from spellcheck_subsystem import SpellcheckSubsystem
+from word_confusion_subsystem import preserve_case
 from search_subsystem import SearchSubsystem
 from ngram_subsystem import calculate_ngrams
 import formatting_subsystem
 from mode_echo_radar import analyze_echo_radar
+from mode_consistency import analyze_consistency
 
 
 
@@ -108,6 +111,7 @@ from editorial_config import (
     EDITOR_MODE_PASSIVE,
     EDITOR_MODE_ARCH,
     EDITOR_MODE_SPELL,
+    EDITOR_MODE_CONSISTENCY,
     EDITOR_MODES,
     ARCH_TAG_STYLES,
     ARCH_EXPORT_LABELS,
@@ -182,8 +186,9 @@ class EditorialApp:
         self._echo_token_starts: list[int] = []
         self._echo_focus_word: str = ""
         self._echo_focus_refresh_job: str | None = None
-        self._echo_focus_window_words: int = 80
-        self._echo_slider_var = tk.IntVar(value=80)
+        self._echo_focus_window_words: int = 20
+        self._echo_slider_var = tk.IntVar(value=20)
+        self._echo_ignore_pov_var = tk.BooleanVar(value=True)
         self._pacing_long_words: int = 19
         self._pacing_short_words: int = 4
         self._pacing_average_words: int = 12
@@ -253,6 +258,16 @@ class EditorialApp:
         self._spellcheck_job: str | None = None
         self._highlight_word_confusions: bool = True
         self._spellcheck_confusions: list[tuple[int, int, str, str]] = []
+        self._consistency_active: bool = False
+        self._consistency_update_needed: bool = False
+        self._consistency_hits: list[tuple[int, int, str, str, str, str, int, int, str]] = []
+        self._consistency_hit_fracs: list[float] = []
+        self._consistency_ignored_groups: set[str] = set()
+        self._consistency_groups: dict[str, dict[str, object]] = {}
+        self._consistency_focused_group: str | None = None
+        self._consistency_focus_maj_fracs: list[float] = []
+        self._consistency_focus_min_fracs: list[float] = []
+        self._consistency_check_cap_var = tk.BooleanVar(value=True)
         self._settings_path = self._get_settings_path()
         self._load_user_settings()
         self._modes = ModeSubsystem(self)
@@ -359,6 +374,7 @@ class EditorialApp:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Editor Off", EDITOR_MODE_OFF))
+        # Line Edit / Immersion
         tm.add_radiobutton(
             label="Filter Words",
             variable=self._editor_mode_var,
@@ -368,30 +384,6 @@ class EditorialApp:
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Filter Words", EDITOR_MODE_FILTER))
         tm.add_radiobutton(
-            label="Weak Modifiers",
-            variable=self._editor_mode_var,
-            value=EDITOR_MODE_WEAK,
-            command=self._on_tools_mode_selected,
-            accelerator="Ctrl+Shift+W",
-        )
-        self._tools_mode_entries.append((int(tm.index("end")), "Weak Modifiers", EDITOR_MODE_WEAK))
-        tm.add_radiobutton(
-            label="Punctuation",
-            variable=self._editor_mode_var,
-            value=EDITOR_MODE_PUNCT,
-            command=self._on_tools_mode_selected,
-            accelerator="Ctrl+Shift+P",
-        )
-        self._tools_mode_entries.append((int(tm.index("end")), "Punctuation", EDITOR_MODE_PUNCT))
-        tm.add_radiobutton(
-            label="Dialogue Tags",
-            variable=self._editor_mode_var,
-            value=EDITOR_MODE_DTAG,
-            command=self._on_tools_mode_selected,
-            accelerator="Ctrl+Shift+D",
-        )
-        self._tools_mode_entries.append((int(tm.index("end")), "Dialogue Tags", EDITOR_MODE_DTAG))
-        tm.add_radiobutton(
             label="Emotion Catcher",
             variable=self._editor_mode_var,
             value=EDITOR_MODE_EMOTION,
@@ -400,13 +392,22 @@ class EditorialApp:
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Emotion Catcher", EDITOR_MODE_EMOTION))
         tm.add_radiobutton(
-            label="Proximity Echo Radar",
+            label="Passive Voice",
             variable=self._editor_mode_var,
-            value=EDITOR_MODE_ECHO,
+            value=EDITOR_MODE_PASSIVE,
             command=self._on_tools_mode_selected,
-            accelerator="Ctrl+Shift+R",
         )
-        self._tools_mode_entries.append((int(tm.index("end")), "Proximity Echo Radar", EDITOR_MODE_ECHO))
+        self._tools_mode_entries.append((int(tm.index("end")), "Passive Voice", EDITOR_MODE_PASSIVE))
+        tm.add_radiobutton(
+            label="Weak Modifiers",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_WEAK,
+            command=self._on_tools_mode_selected,
+            accelerator="Ctrl+Shift+W",
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Weak Modifiers", EDITOR_MODE_WEAK))
+        tm.add_separator()
+        # Rhythm & Repetition
         tm.add_radiobutton(
             label="Rhythm & Pacing",
             variable=self._editor_mode_var,
@@ -415,6 +416,21 @@ class EditorialApp:
             accelerator="Ctrl+Shift+M",
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Rhythm & Pacing", EDITOR_MODE_PACING))
+        tm.add_radiobutton(
+            label="Sentence Architecture",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_ARCH,
+            command=self._on_tools_mode_selected,
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Sentence Architecture", EDITOR_MODE_ARCH))
+        tm.add_radiobutton(
+            label="Proximity Echo Radar",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_ECHO,
+            command=self._on_tools_mode_selected,
+            accelerator="Ctrl+Shift+R",
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Proximity Echo Radar", EDITOR_MODE_ECHO))
         tm.add_radiobutton(
             label="Cliches",
             variable=self._editor_mode_var,
@@ -429,20 +445,24 @@ class EditorialApp:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Redundancies", EDITOR_MODE_REDUNDANCY))
+        tm.add_separator()
+        # Copyedit / Mechanics
         tm.add_radiobutton(
-            label="Passive Voice",
+            label="Dialogue Tags",
             variable=self._editor_mode_var,
-            value=EDITOR_MODE_PASSIVE,
+            value=EDITOR_MODE_DTAG,
             command=self._on_tools_mode_selected,
+            accelerator="Ctrl+Shift+D",
         )
-        self._tools_mode_entries.append((int(tm.index("end")), "Passive Voice", EDITOR_MODE_PASSIVE))
+        self._tools_mode_entries.append((int(tm.index("end")), "Dialogue Tags", EDITOR_MODE_DTAG))
         tm.add_radiobutton(
-            label="Sentence Architecture",
+            label="Punctuation",
             variable=self._editor_mode_var,
-            value=EDITOR_MODE_ARCH,
+            value=EDITOR_MODE_PUNCT,
             command=self._on_tools_mode_selected,
+            accelerator="Ctrl+Shift+P",
         )
-        self._tools_mode_entries.append((int(tm.index("end")), "Sentence Architecture", EDITOR_MODE_ARCH))
+        self._tools_mode_entries.append((int(tm.index("end")), "Punctuation", EDITOR_MODE_PUNCT))
         tm.add_radiobutton(
             label="Spelling Checker",
             variable=self._editor_mode_var,
@@ -450,10 +470,17 @@ class EditorialApp:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Spelling Checker", EDITOR_MODE_SPELL))
+        tm.add_radiobutton(
+            label="Consistency Checker",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_CONSISTENCY,
+            command=self._on_tools_mode_selected,
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Consistency Checker", EDITOR_MODE_CONSISTENCY))
         tm.add_separator()
-        tm.add_command(label="Refresh", command=self._on_filter_refresh_clicked)
+        tm.add_command(label="Refresh", command=self._on_filter_refresh_clicked, accelerator="F5")
         self._tools_refresh_index = int(tm.index("end"))
-        tm.add_command(label="Set POV Names…", command=self.show_pov_names_dialog)
+        tm.add_command(label="Character / POV Names…", command=self.show_pov_names_dialog)
         tm.add_separator()
         tm.add_command(label="Word Count…", command=self._word_count_dialog)
         bar.add_cascade(label="Tools", menu=tm)
@@ -544,6 +571,44 @@ class EditorialApp:
         self._mode_help_btn.pack(side=tk.LEFT, padx=(0, 8))
         ToolTip(self._mode_help_btn, "Open manual for the active mode")
 
+        self._nav_prev_btn = tk.Button(
+            self._toolbar,
+            text="\u25c0",
+            command=self.navigate_prev_hit,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=3,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        ToolTip(self._nav_prev_btn, "Previous hit (Shift+F3)")
+
+        self._nav_next_btn = tk.Button(
+            self._toolbar,
+            text="\u25b6",
+            command=self.navigate_next_hit,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=3,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        ToolTip(self._nav_next_btn, "Next hit (F3)")
+
+        self.root.bind("<F3>", lambda _e: self.navigate_next_hit())
+        self.root.bind("<Shift-F3>", lambda _e: self.navigate_prev_hit())
+        self.root.bind("<F5>", lambda _e: self._on_filter_refresh_clicked())
+
         self._mode_progress_label = tk.Label(
             self._toolbar,
             text="",
@@ -590,6 +655,22 @@ class EditorialApp:
             style="Horizontal.TScale",
         )
 
+        self._echo_ignore_pov_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore POV Names",
+            variable=self._echo_ignore_pov_var,
+            command=self._on_echo_ignore_pov_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
         self._pacing_slider_label = tk.Label(
             self._toolbar,
             text=f"Pacing Limit: {self._pacing_long_words}",
@@ -624,6 +705,39 @@ class EditorialApp:
             highlightthickness=0,
         )
 
+        self._consistency_check_cap_check = tk.Checkbutton(
+            self._toolbar,
+            text="Check Capitalization",
+            variable=self._consistency_check_cap_var,
+            command=self._on_consistency_check_cap_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+        self._consistency_clear_focus_btn = tk.Button(
+            self._toolbar,
+            text="Clear Focus",
+            command=self._clear_consistency_focus,
+            bg=BG_OVERLAY,
+            fg="#f9e2af",
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=3,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        ToolTip(self._consistency_clear_focus_btn, "Return to showing all consistency conflicts")
+
         self._ngram_btn = tk.Button(
             self._toolbar,
             text="N-gram Scan",
@@ -656,6 +770,7 @@ class EditorialApp:
             cursor="hand2",
             font=("Segoe UI", 9, "bold"),
         )
+        ToolTip(self._filter_refresh_btn, "Refresh active mode (F5)")
 
         self._sync_editor_mode_ui()
 
@@ -967,6 +1082,24 @@ class EditorialApp:
             foreground=BLUE_FG,
         )
         self.text.tag_configure(
+            "consistency_hit",
+            background="#183040",
+            foreground="#74c7ec",
+            underline=1,
+        )
+        self.text.tag_configure(
+            "consistency_focus_majority",
+            background="#1a2e1e",
+            foreground="#a6e3a1",
+            underline=1,
+        )
+        self.text.tag_configure(
+            "consistency_focus_minority",
+            background="#4a3320",
+            foreground="#f9e2af",
+            underline=1,
+        )
+        self.text.tag_configure(
             "dialogue_tag",
             background=ORANGE_BG,
             foreground=ORANGE_FG,
@@ -1044,6 +1177,18 @@ class EditorialApp:
             return
         if self._spellcheck_job is not None:
             self.root.after_cancel(self._spellcheck_job)
+            self._spellcheck_job = None
+        # On large manuscripts (>15k words / ~90k chars), use stale-on-edit Refresh
+        # to avoid triggering background spaCy scans during typing pauses.
+        try:
+            content_len = int(self.text.count("1.0", "end-1c", "chars")[0])
+        except Exception:
+            content_len = len(self.text.get("1.0", "end-1c"))
+        if content_len > 90000:
+            self._spellcheck_update_needed = True
+            self._show_filter_refresh_button()
+            self._lbl_filter.config(text="Spellcheck - changes pending (click Refresh)")
+            return
         self._spellcheck_job = self.root.after(1000, self._run_spellchecker)
 
     def _run_spellchecker(self) -> None:
@@ -1054,17 +1199,35 @@ class EditorialApp:
         self._spellcheck_run_seq += 1
         run_id = self._spellcheck_run_seq
         content = self.text.get("1.0", "end-1c")
+        pov_names = self._get_all_pov_names()
+        highlight_confusions = self._highlight_word_confusions
+        self._set_editor_progress(15, "Spell")
+        self._lbl_filter.config(text="Spellcheck - analyzing...")
 
         def analyze_worker() -> None:
             try:
-                misspelled = self._spellcheck_subsystem.check_spelling(content, pov_names=self._get_all_pov_names())
-                if self._highlight_word_confusions:
+                misspelled = self._spellcheck_subsystem.check_spelling(content, pov_names=pov_names)
+                if highlight_confusions:
                     confusions = self._spellcheck_subsystem.check_word_confusion(content)
                 else:
                     confusions = []
                 self.root.after(0, lambda: apply_worker(misspelled, confusions))
             except Exception:
                 self.root.after(0, lambda: apply_worker([], []))
+
+        def _update_spell_status(num_typos: int, num_confusions: int) -> None:
+            self._set_editor_progress(None, "")
+            if not self._spellcheck_active:
+                return
+            if num_typos == 0 and num_confusions == 0:
+                self._lbl_filter.config(text="Spellcheck: clean")
+            elif self._highlight_word_confusions:
+                t_lbl = "typo" if num_typos == 1 else "typos"
+                c_lbl = "confusion" if num_confusions == 1 else "confusions"
+                self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}, {num_confusions} {c_lbl}")
+            else:
+                t_lbl = "typo" if num_typos == 1 else "typos"
+                self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}")
 
         def apply_worker(misspelled: list[tuple[int, int]], confusions: list[tuple[int, int, str, str]]) -> None:
             if run_id != self._spellcheck_run_seq:
@@ -1078,6 +1241,7 @@ class EditorialApp:
                 self._spellcheck_hit_fracs = []
                 self._spellcheck_confusion_fracs = []
                 self._request_density_redraw()
+                _update_spell_status(0, 0)
                 return
 
             total_m = len(misspelled)
@@ -1122,6 +1286,7 @@ class EditorialApp:
                 self._spellcheck_hit_fracs = self._compute_midpoint_fracs(misspelled)
                 self._spellcheck_confusion_fracs = self._compute_midpoint_fracs([(ws, we) for ws, we, _, _ in confusions])
                 self._request_density_redraw()
+                _update_spell_status(total_m, total_c)
 
             run_chunk()
 
@@ -1229,10 +1394,77 @@ class EditorialApp:
                 label="Ignore this check",
                 command=lambda s=ws, e=we: self._ignore_confusion(s, e)
             )
+            rule_id = self._spellcheck_subsystem.get_confusion_rule_id(ws, we)
+            if rule_id:
+                menu.add_command(
+                    label="Ignore all of this rule (session)",
+                    command=lambda rid=rule_id: self._ignore_confusion_rule(rid)
+                )
+            menu.tk_popup(event.x_root, event.y_root)
+
+        elif ("consistency_hit" in tags or "consistency_focus_minority" in tags or "consistency_focus_majority" in tags):
+            try:
+                char_idx = int(self.text.count("1.0", index, "chars")[0])
+            except Exception:
+                return
+
+            found_cons = None
+            for item in self._consistency_hits:
+                ws, we = item[0], item[1]
+                if ws <= char_idx < we:
+                    found_cons = item
+                    break
+
+            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            if found_cons:
+                ws, we, group_key, category, cur_form, pref_form, pref_cnt, cur_cnt, explanation = found_cons
+                word_start = f"1.0 + {ws}c"
+                word_end = f"1.0 + {we}c"
+                original_text = self.text.get(word_start, word_end)
+                replacement = pref_form if category == "capitalization" else preserve_case(original_text, pref_form)
+
+                menu.add_command(
+                    label=f"Change to '{replacement}' (used {pref_cnt}\u00d7 vs. {cur_cnt}\u00d7)",
+                    command=lambda s=word_start, e=word_end, r=replacement: self._apply_consistency_fix(s, e, r),
+                )
+                if cur_cnt > 1:
+                    menu.add_command(
+                        label=f"Standardize all '{cur_form}' \u2192 '{pref_form}' ({cur_cnt} hits)",
+                        command=lambda gk=group_key, cf=cur_form, pf=pref_form, cat=category: self._standardize_all_consistency(gk, cf, pf, cat),
+                    )
+                menu.add_separator()
+                if self._consistency_focused_group == group_key:
+                    menu.add_command(
+                        label="Clear focus (show all conflicts)",
+                        command=self._clear_consistency_focus,
+                    )
+                else:
+                    menu.add_command(
+                        label=f"Highlight & heatmap all '{cur_form} / {pref_form}'",
+                        command=lambda gk=group_key: self._focus_consistency_group(gk),
+                    )
+                menu.add_separator()
+                menu.add_command(label=explanation, state="disabled")
+                menu.add_separator()
+                menu.add_command(
+                    label=f"Ignore '{cur_form} / {pref_form}' conflict (session)",
+                    command=lambda gk=group_key: self._ignore_consistency_group(gk),
+                )
+            elif self._consistency_focused_group:
+                menu.add_command(
+                    label="Clear focus (show all conflicts)",
+                    command=self._clear_consistency_focus,
+                )
+                menu.add_command(
+                    label="Ignore this conflict (session)",
+                    command=lambda gk=self._consistency_focused_group: self._ignore_consistency_group(gk),
+                )
+            else:
+                return
             menu.tk_popup(event.x_root, event.y_root)
 
         else:
-            # Check for ignored-word context menu for other analysis modes
+            # Check for Quick-Fix & ignored-word context menu for other analysis modes
             TAG_TO_MODE = {
                 "filter_red": ("filter_words", "Filter Words"),
                 "filter_purple": ("filter_words", "Filter Words"),
@@ -1243,6 +1475,68 @@ class EditorialApp:
                 "emotion_hit": ("emotion_catcher", "Emotion Catcher"),
                 "dialogue_tag": ("dialogue_tags", "Dialogue Tags"),
             }
+            PUNCT_TAGS = {"punct_dash", "punct_ellipsis", "punct_loud"}
+            REDUNDANCY_QUICK_FIXES = {
+                "shrugged his shoulders": "shrugged",
+                "shrugged her shoulders": "shrugged",
+                "nodded his head": "nodded",
+                "nodded her head": "nodded",
+                "whispered softly": "whispered",
+                "past history": "history",
+                "added bonus": "bonus",
+                "advance warning": "warning",
+                "basic fundamentals": "fundamentals",
+                "close proximity": "proximity",
+                "completely finish": "finish",
+                "consensus of opinion": "consensus",
+                "end result": "result",
+                "exactly identical": "identical",
+                "final outcome": "outcome",
+                "free gift": "gift",
+                "future plans": "plans",
+                "join together": "join",
+                "new beginning": "beginning",
+                "new innovation": "innovation",
+                "past experience": "experience",
+                "postpone until later": "postpone",
+                "revert back": "revert",
+                "safe haven": "haven",
+                "totally unique": "unique",
+                "true fact": "fact",
+                "unexpected surprise": "surprise",
+                "unintended mistake": "mistake",
+            }
+
+            matched_punct = next((t for t in tags if t in PUNCT_TAGS), None)
+            if matched_punct:
+                try:
+                    prev_range = self.text.tag_prevrange(matched_punct, f"{index} + 1c")
+                    if prev_range:
+                        tag_start, tag_end = prev_range
+                        if self.text.compare(index, ">=", tag_start) and self.text.compare(index, "<", tag_end):
+                            raw_val = self.text.get(tag_start, tag_end)
+                            quick_fixes: list[tuple[str, str]] = []
+                            if matched_punct == "punct_dash":
+                                quick_fixes.append(("Replace with em-dash (\u2014)", "\u2014"))
+                            elif matched_punct == "punct_ellipsis":
+                                quick_fixes.append(("Replace with standard ellipsis (...)", "..."))
+                                quick_fixes.append(("Replace with single-char ellipsis (\u2026)", "\u2026"))
+                            elif matched_punct == "punct_loud":
+                                if "?" in raw_val:
+                                    quick_fixes.append(("Replace with '?'", "?"))
+                                quick_fixes.append(("Replace with '!'", "!"))
+                            if quick_fixes:
+                                menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                                for label, repl in quick_fixes:
+                                    menu.add_command(
+                                        label=label,
+                                        command=lambda s=tag_start, e=tag_end, r=repl: self._apply_suggestion(s, e, r),
+                                    )
+                                menu.tk_popup(event.x_root, event.y_root)
+                                return
+                except tk.TclError:
+                    pass
+
             matched_tag = None
             for t in tags:
                 if t in TAG_TO_MODE:
@@ -1258,6 +1552,48 @@ class EditorialApp:
                             if text_val:
                                 mode_key, mode_label = TAG_TO_MODE[matched_tag]
                                 menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                                has_quick_fix = False
+
+                                if matched_tag == "redundancy_hit":
+                                    fix_base = REDUNDANCY_QUICK_FIXES.get(text_val.lower())
+                                    if fix_base:
+                                        fix_cased = preserve_case(text_val, fix_base)
+                                        menu.add_command(
+                                            label=f"Replace with '{fix_cased}'",
+                                            command=lambda s=tag_start, e=tag_end, r=fix_cased: self._apply_suggestion(s, e, r),
+                                        )
+                                        has_quick_fix = True
+                                elif matched_tag == "dialogue_tag":
+                                    if text_val == ".":
+                                        menu.add_command(
+                                            label="Change period to comma (',')",
+                                            command=lambda s=tag_start, e=tag_end: self._apply_suggestion(s, e, ","),
+                                        )
+                                        has_quick_fix = True
+                                    elif text_val in {"He", "She", "They", "We", "You", "It"}:
+                                        low = text_val.lower()
+                                        menu.add_command(
+                                            label=f"Lowercase to '{low}'",
+                                            command=lambda s=tag_start, e=tag_end, r=low: self._apply_suggestion(s, e, r),
+                                        )
+                                        has_quick_fix = True
+                                    elif text_val.lower().endswith("ly") and len(text_val) > 3:
+                                        # Delete preceding space along with adverb if present
+                                        del_start = tag_start
+                                        try:
+                                            if self.text.get(f"{tag_start} - 1c", tag_start) == " ":
+                                                del_start = f"{tag_start} - 1c"
+                                        except tk.TclError:
+                                            pass
+                                        menu.add_command(
+                                            label=f"Remove adverb '{text_val}'",
+                                            command=lambda s=del_start, e=tag_end: self._apply_suggestion(s, e, ""),
+                                        )
+                                        has_quick_fix = True
+
+                                if has_quick_fix:
+                                    menu.add_separator()
+
                                 menu.add_command(
                                     label=f"Ignore '{text_val}' in {mode_label}",
                                     command=lambda m=mode_key, w=text_val: self._ignore_mode_word(m, w)
@@ -1302,8 +1638,141 @@ class EditorialApp:
         self._run_spellchecker()
 
     def _ignore_confusion(self, start: int, end: int) -> None:
-        self._spellcheck_subsystem.ignore_confusion(start, end)
+        content = self.text.get("1.0", "end-1c")
+        self._spellcheck_subsystem.ignore_confusion(start, end, content=content)
         self._run_spellchecker()
+
+    def _ignore_confusion_rule(self, rule_id: str) -> None:
+        self._spellcheck_subsystem.ignore_confusion_rule(rule_id)
+        self._run_spellchecker()
+
+    def _apply_consistency_fix(self, start: str, end: str, new_text: str) -> None:
+        self._apply_suggestion(start, end, new_text)
+        if self._consistency_active:
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
+
+    def _standardize_all_consistency(
+        self,
+        group_key: str,
+        cur_form: str,
+        pref_form: str,
+        category: str,
+    ) -> None:
+        targets = [
+            (ws, we)
+            for ws, we, gk, _cat, cf, _pf, _pc, _cc, _exp in self._consistency_hits
+            if gk == group_key and cf == cur_form
+        ]
+        if not targets:
+            return
+        # Apply from end to start so earlier character offsets remain valid.
+        targets.sort(key=lambda item: item[0], reverse=True)
+        try:
+            self.text.edit_separator()
+            for ws, we in targets:
+                s_idx = f"1.0 + {ws}c"
+                e_idx = f"1.0 + {we}c"
+                orig = self.text.get(s_idx, e_idx)
+                repl = pref_form if category == "capitalization" else preserve_case(orig, pref_form)
+                self.text.delete(s_idx, e_idx)
+                self.text.insert(s_idx, repl)
+            self.text.edit_separator()
+            self._update_status()
+            self._update_word_char_count()
+            self._apply_first_line_indent()
+            if self._consistency_active:
+                self._consistency_update_needed = False
+                self._run_consistency_mode()
+        except tk.TclError:
+            pass
+
+    def _ignore_consistency_group(self, group_key: str) -> None:
+        self._consistency_ignored_groups.add(group_key)
+        if self._consistency_focused_group == group_key:
+            self._consistency_focused_group = None
+        if self._consistency_active:
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
+
+    def _on_consistency_check_cap_changed(self) -> None:
+        self._save_user_settings()
+        if self._consistency_active:
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
+
+    def _focus_consistency_group(self, group_key: str) -> None:
+        grp = self._consistency_groups.get(group_key)
+        if not grp:
+            return
+        self._consistency_focused_group = group_key
+        pref_form = str(grp.get("preferred_form", ""))
+        forms_map: dict[str, list[tuple[int, int]]] = grp.get("forms", {})  # type: ignore[assignment]
+
+        maj_ranges: list[tuple[int, int]] = list(forms_map.get(pref_form, []))
+        min_ranges: list[tuple[int, int]] = []
+        for form, spans in forms_map.items():
+            if form != pref_form:
+                min_ranges.extend(spans)
+
+        self.text.tag_remove("consistency_hit", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_majority", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_minority", "1.0", tk.END)
+
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        if maj_ranges:
+            flat_maj: list[str] = []
+            for ws, we in maj_ranges:
+                if we > ws:
+                    flat_maj.append(self._offset_to_tk_index(ws, line_starts))
+                    flat_maj.append(self._offset_to_tk_index(we, line_starts))
+            if flat_maj:
+                self.text.tk.call(self.text._w, "tag", "add", "consistency_focus_majority", *flat_maj)
+        if min_ranges:
+            flat_min: list[str] = []
+            for ws, we in min_ranges:
+                if we > ws:
+                    flat_min.append(self._offset_to_tk_index(ws, line_starts))
+                    flat_min.append(self._offset_to_tk_index(we, line_starts))
+            if flat_min:
+                self.text.tk.call(self.text._w, "tag", "add", "consistency_focus_minority", *flat_min)
+
+        self._consistency_focus_maj_fracs = self._compute_midpoint_fracs(maj_ranges)
+        self._consistency_focus_min_fracs = self._compute_midpoint_fracs(min_ranges)
+
+        other_forms = [f"{f} ({len(sp)}\u00d7)" for f, sp in forms_map.items() if f != pref_form]
+        self._lbl_filter.config(
+            text=f"Consistency focus: '{pref_form}' ({len(maj_ranges)}\u00d7 green) vs. {', '.join(other_forms)} (amber)"
+        )
+        self._sync_editor_mode_ui()
+        self._request_density_redraw()
+
+    def _clear_consistency_focus(self) -> None:
+        if self._consistency_focused_group is None:
+            return
+        self._consistency_focused_group = None
+        self._consistency_focus_maj_fracs = []
+        self._consistency_focus_min_fracs = []
+        self.text.tag_remove("consistency_focus_majority", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_minority", "1.0", tk.END)
+        # Re-apply standard consistency highlights
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        flat_args: list[str] = []
+        for item in self._consistency_hits:
+            ws, we = item[0], item[1]
+            if we > ws:
+                flat_args.append(self._offset_to_tk_index(ws, line_starts))
+                flat_args.append(self._offset_to_tk_index(we, line_starts))
+        if flat_args:
+            self.text.tk.call(self.text._w, "tag", "add", "consistency_hit", *flat_args)
+        conflict_count = len(self._consistency_groups)
+        total_hits = len(self._consistency_hits)
+        if conflict_count > 0:
+            c_lbl = "conflict" if conflict_count == 1 else "conflicts"
+            h_lbl = "hit" if total_hits == 1 else "hits"
+            self._lbl_filter.config(text=f"Consistency: {conflict_count} {c_lbl} ({total_hits} {h_lbl})")
+        self._sync_editor_mode_ui()
+        self._request_density_redraw()
 
     def _apply_suggestion(self, start: str, end: str, new_text: str) -> None:
         try:
@@ -1316,6 +1785,20 @@ class EditorialApp:
             self._schedule_spellcheck()
         except tk.TclError:
             pass
+
+    def _mark_ngram_stale(self) -> None:
+        if hasattr(self, "_analysis_title"):
+            try:
+                self._analysis_title.config(text="Overused Combinations (stale — rescan)", fg=ORANGE_FG)
+            except tk.TclError:
+                pass
+
+    def _clear_ngram_stale(self) -> None:
+        if hasattr(self, "_analysis_title"):
+            try:
+                self._analysis_title.config(text="Overused Combinations", fg=TEXT)
+            except tk.TclError:
+                pass
 
     def _show_analysis_panel(self) -> None:
         if self._analysis_visible:
@@ -1377,8 +1860,8 @@ class EditorialApp:
         self._ngram_hit_fracs = []
 
         if not phrase:
-            self._ngram_matches = {}
-            # Clear selection in all treeviews to sync UI
+            # Clear selection in all treeviews to sync UI (keep _ngram_matches intact
+            # so clicking any phrase in the open N-gram panel continues to work).
             for tree in (self._single_tree, self._pairs_tree, self._triples_tree):
                 try:
                     if tree.selection():
@@ -1412,10 +1895,9 @@ class EditorialApp:
 
         # Perform progressive/asynchronous tagging to keep UI responsive
         total = len(ranges)
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
         idx = 0
-        step = 100
-
-        import time
+        step = 200
 
         def run_chunk() -> None:
             nonlocal idx, step
@@ -1429,8 +1911,8 @@ class EditorialApp:
             for ws, we in ranges[idx:end]:
                 if we <= ws:
                     continue
-                flat_args.append(f"1.0 + {ws}c")
-                flat_args.append(f"1.0 + {we}c")
+                flat_args.append(self._offset_to_tk_index(ws, line_starts))
+                flat_args.append(self._offset_to_tk_index(we, line_starts))
             if flat_args:
                 self.text.tk.call(self.text._w, "tag", "add", "ngram_hit", *flat_args)
             idx = end
@@ -1641,6 +2123,7 @@ class EditorialApp:
             or getattr(self, "_passive_voice_active", False)
             or getattr(self, "_arch_active", False)
             or getattr(self, "_spellcheck_active", False)
+            or getattr(self, "_consistency_active", False)
             or (self._analysis_visible and getattr(self, "_selected_ngram", None) is not None)
         )
 
@@ -1692,7 +2175,11 @@ class EditorialApp:
                 self._echo_slider_label.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
             if not self._echo_slider.winfo_manager():
                 self._echo_slider.pack(side=tk.LEFT, padx=(0, 6), after=self._echo_slider_label)
+            if not self._echo_ignore_pov_check.winfo_manager():
+                self._echo_ignore_pov_check.pack(side=tk.LEFT, padx=(4, 6), after=self._echo_slider)
         else:
+            if self._echo_ignore_pov_check.winfo_manager():
+                self._echo_ignore_pov_check.pack_forget()
             if self._echo_slider.winfo_manager():
                 self._echo_slider.pack_forget()
             if self._echo_slider_label.winfo_manager():
@@ -1715,6 +2202,143 @@ class EditorialApp:
         else:
             if self._arch_ignore_dialogue_check.winfo_manager():
                 self._arch_ignore_dialogue_check.pack_forget()
+
+        if mode == EDITOR_MODE_CONSISTENCY:
+            if not self._consistency_check_cap_check.winfo_manager():
+                self._consistency_check_cap_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+            if self._consistency_focused_group:
+                if not self._consistency_clear_focus_btn.winfo_manager():
+                    self._consistency_clear_focus_btn.pack(side=tk.LEFT, padx=(4, 6), after=self._consistency_check_cap_check)
+            else:
+                if self._consistency_clear_focus_btn.winfo_manager():
+                    self._consistency_clear_focus_btn.pack_forget()
+        else:
+            if self._consistency_clear_focus_btn.winfo_manager():
+                self._consistency_clear_focus_btn.pack_forget()
+            if self._consistency_check_cap_check.winfo_manager():
+                self._consistency_check_cap_check.pack_forget()
+
+        if hasattr(self, "_nav_prev_btn") and hasattr(self, "_nav_next_btn"):
+            if mode not in (EDITOR_MODE_OFF, EDITOR_MODE_PACING):
+                if not self._nav_prev_btn.winfo_manager():
+                    self._nav_prev_btn.pack(side=tk.LEFT, padx=(0, 2), after=self._mode_help_btn)
+                if not self._nav_next_btn.winfo_manager():
+                    self._nav_next_btn.pack(side=tk.LEFT, padx=(0, 8), after=self._nav_prev_btn)
+            else:
+                if self._nav_prev_btn.winfo_manager():
+                    self._nav_prev_btn.pack_forget()
+                if self._nav_next_btn.winfo_manager():
+                    self._nav_next_btn.pack_forget()
+
+    def _get_active_mode_hit_tags(self) -> tuple[str, ...]:
+        if getattr(self, "_selected_ngram", None) is not None:
+            return ("ngram_hit",)
+        mode = self._active_editor_mode
+        if mode == EDITOR_MODE_FILTER:
+            return ("filter_red", "filter_purple")
+        if mode == EDITOR_MODE_WEAK:
+            return ("filter_orange",)
+        if mode == EDITOR_MODE_PUNCT:
+            return ("punct_quote", "punct_dash", "punct_ellipsis", "punct_loud")
+        if mode == EDITOR_MODE_DTAG:
+            return ("dialogue_tag",)
+        if mode == EDITOR_MODE_EMOTION:
+            return ("emotion_hit",)
+        if mode == EDITOR_MODE_ECHO:
+            return ("echo_hit", "echo_focus")
+        if mode == EDITOR_MODE_CLICHE:
+            return ("cliche_hit",)
+        if mode == EDITOR_MODE_REDUNDANCY:
+            return ("redundancy_hit",)
+        if mode == EDITOR_MODE_PASSIVE:
+            return ("passive_voice_hit",)
+        if mode == EDITOR_MODE_SPELL:
+            return ("misspelled", "word_confusion")
+        if mode == EDITOR_MODE_CONSISTENCY:
+            if self._consistency_focused_group:
+                return ("consistency_focus_minority", "consistency_focus_majority")
+            return ("consistency_hit",)
+        if mode == EDITOR_MODE_ARCH:
+            return (
+                "arch_subject_first_stacked",
+                "arch_participial_launch_stacked",
+                "arch_contextual_lead_stacked",
+                "arch_echoing_hinge_stacked",
+                "arch_simultaneous_setup_stacked",
+                "arch_fragment_stacked",
+                "arch_fragment",
+            )
+        return ()
+
+    def _collect_active_hit_ranges(self) -> list[tuple[str, str]]:
+        tags = self._get_active_mode_hit_tags()
+        if not tags:
+            return []
+        spans: list[tuple[int, str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for tag in tags:
+            try:
+                raw = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(raw), 2):
+                s = str(raw[i])
+                e = str(raw[i + 1])
+                if (s, e) in seen:
+                    continue
+                seen.add((s, e))
+                try:
+                    offset = int(self.text.count("1.0", s, "chars")[0])
+                except Exception:
+                    offset = 0
+                spans.append((offset, s, e))
+        spans.sort(key=lambda x: x[0])
+        return [(s, e) for _, s, e in spans]
+
+    def navigate_next_hit(self) -> bool:
+        return self._navigate_mode_hit(1)
+
+    def navigate_prev_hit(self) -> bool:
+        return self._navigate_mode_hit(-1)
+
+    def _navigate_mode_hit(self, direction: int) -> bool:
+        ranges = self._collect_active_hit_ranges()
+        if not ranges:
+            return False
+        try:
+            cur_idx = self.text.index(tk.INSERT)
+        except tk.TclError:
+            cur_idx = "1.0"
+
+        chosen = 0
+        if direction >= 0:
+            found = False
+            for i, (s, _e) in enumerate(ranges):
+                if self.text.compare(s, ">", cur_idx):
+                    chosen = i
+                    found = True
+                    break
+            if not found:
+                chosen = 0
+        else:
+            found = False
+            for i in range(len(ranges) - 1, -1, -1):
+                s, _e = ranges[i]
+                if self.text.compare(s, "<", cur_idx):
+                    chosen = i
+                    found = True
+                    break
+            if not found:
+                chosen = len(ranges) - 1
+
+        target_s, target_e = ranges[chosen]
+        self.text.tag_remove(tk.SEL, "1.0", tk.END)
+        self.text.tag_add(tk.SEL, target_s, target_e)
+        self.text.mark_set(tk.INSERT, target_s)
+        self.text.see(target_s)
+        self.text.focus_set()
+        self._lbl_filter.config(text=f"Hit {chosen + 1} of {len(ranges)}")
+        return True
 
     def set_editor_mode(self, mode: str) -> None:
         if mode not in self._mode_to_label:
@@ -1742,6 +2366,7 @@ class EditorialApp:
         self._redundancy_update_needed = False
         self._passive_voice_update_needed = False
         self._arch_update_needed = False
+        self._consistency_update_needed = False
         self._hide_filter_refresh_button()
 
         self.filter_active = False
@@ -1756,6 +2381,7 @@ class EditorialApp:
         self._passive_voice_active = False
         self._arch_active = False
         self._spellcheck_active = False
+        self._consistency_active = False
 
         self._clear_filter()
         self._clear_weak_modifiers()
@@ -1772,12 +2398,12 @@ class EditorialApp:
         self._clear_redundancy_highlights()
         self._clear_passive_voice_highlights()
         self._clear_arch_highlights()
+        self._clear_consistency_highlights()
         self._hide_quote_band()
         if mode != EDITOR_MODE_OFF:
             self.text.tag_remove("ngram_hit", "1.0", "end")
             self._selected_ngram = None
             self._ngram_hit_fracs = []
-            self._ngram_matches = {}
             for tree in (self._single_tree, self._pairs_tree, self._triples_tree):
                 try:
                     if tree.selection():
@@ -1862,6 +2488,12 @@ class EditorialApp:
             self._run_spellchecker()
             return
 
+        if mode == EDITOR_MODE_CONSISTENCY:
+            self._show_density_band()
+            self._consistency_active = True
+            self._run_consistency_mode()
+            return
+
     def save_file(self) -> None:
         if self.current_file:
             self._write(self.current_file)
@@ -1939,6 +2571,10 @@ class EditorialApp:
                 label_map = {"passive_voice_hit": "PASSIVE_VOICE"}
             elif mode == EDITOR_MODE_ARCH:
                 label_map = dict(ARCH_EXPORT_LABELS)
+            elif mode == EDITOR_MODE_SPELL:
+                label_map = {"misspelled": "SPELL", "word_confusion": "CONFUSE"}
+            elif mode == EDITOR_MODE_CONSISTENCY:
+                label_map = {"consistency_hit": "CONSISTENCY"}
             tagged = build_tagged_export(text, ranges, label_map)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(tagged)
@@ -2022,6 +2658,7 @@ class EditorialApp:
             self._populate_ngram_table(self._single_tree, result["single"])
             self._populate_ngram_table(self._pairs_tree, result["pairs"])
             self._populate_ngram_table(self._triples_tree, result["triples"])
+            self._clear_ngram_stale()
             self._show_analysis_panel()
 
         def finish(error: Exception | None, result: dict[str, Any] | None) -> None:
@@ -2217,6 +2854,82 @@ class EditorialApp:
         self._passive_voice_hits = []
         self._passive_voice_hit_fracs = []
 
+    def _clear_consistency_highlights(self) -> None:
+        self.text.tag_remove("consistency_hit", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_majority", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_minority", "1.0", tk.END)
+        self._consistency_hits = []
+        self._consistency_hit_fracs = []
+        self._consistency_groups = {}
+        self._consistency_focused_group = None
+        self._consistency_focus_maj_fracs = []
+        self._consistency_focus_min_fracs = []
+
+    def _mark_consistency_needs_update(self) -> None:
+        if not self._consistency_active:
+            return
+        self._consistency_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Consistency checker - changes pending (click Refresh)")
+
+    def _run_consistency_mode(self) -> None:
+        ignored = set(self._consistency_ignored_groups)
+        check_cap = bool(self._consistency_check_cap_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            return analyze_consistency(
+                content,
+                progress_callback=progress_cb,
+                ignored_groups=ignored,
+                check_capitalization=check_cap,
+            )
+
+        def apply_worker(run_id: int, result: dict[str, object], done) -> None:
+            hits = list(result.get("hits", []))
+            ranges = list(result.get("ranges", []))
+            conflict_count = int(result.get("conflict_count", 0))
+            groups = dict(result.get("groups", {}))
+            self._consistency_hits = hits
+            self._consistency_hit_fracs = []
+            self._consistency_groups = groups
+            self._consistency_focused_group = None
+            self._consistency_focus_maj_fracs = []
+            self._consistency_focus_min_fracs = []
+            self._sync_editor_mode_ui()
+
+            def wrapped_done() -> None:
+                if conflict_count > 0:
+                    c_lbl = "conflict" if conflict_count == 1 else "conflicts"
+                    h_lbl = "hit" if len(ranges) == 1 else "hits"
+                    done(f"Consistency: {conflict_count} {c_lbl} ({len(ranges)} {h_lbl})")
+                else:
+                    done("Consistency: clean (no internal conflicts)")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._consistency_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self.root.after(
+                    1,
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs),
+                )
+
+            self._apply_tag_ranges_progressive(run_id, "Consistency", ranges, "consistency_hit", wrapped_done)
+
+        self._consistency_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Consistency",
+            active_check=lambda: self._consistency_active,
+            clear_before=self._clear_consistency_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Consistency Checker Error",
+        )
+
     def _clear_typography_highlights(self) -> None:
         self.text.tag_remove("typography_hit", "1.0", tk.END)
         self._typography_hits = []
@@ -2340,13 +3053,13 @@ class EditorialApp:
                 if idx < total:
                     self.root.after(1, run_chunk)
                 else:
-                    # Build density fracs as (frac, tag) pairs for all sentence structures
-                    total_chars = max(1, self._text_char_length())
-                    fracs: list[tuple[float, str]] = []
-                    for ws, we, tag in processed_hits:
-                        mid = (ws + we) // 2
-                        fracs.append((max(0.0, min(0.999999, mid / total_chars)), tag))
-                    self._arch_hit_fracs = fracs
+                    # Build density fracs as (frac, tag) pairs aligned to display lines (matching yview)
+                    raw_ranges = [(ws, we) for ws, we, _ in processed_hits]
+                    disp_fracs = self._compute_midpoint_fracs(raw_ranges)
+                    self._arch_hit_fracs = [
+                        (frac, tag)
+                        for frac, (_, _, tag) in zip(disp_fracs, processed_hits)
+                    ]
 
                     counts: dict[str, int] = {}
                     for _, _, tag in processed_hits:
@@ -2370,6 +3083,23 @@ class EditorialApp:
             error_title="Sentence Architecture Error",
         )
 
+    def _build_line_starts(self, text: str) -> list[int]:
+        """Return 0-based char offset of the start of each 1-based line in *text*."""
+        starts = [0]
+        pos = text.find("\n")
+        while pos != -1:
+            starts.append(pos + 1)
+            pos = text.find("\n", pos + 1)
+        return starts
+
+    @staticmethod
+    def _offset_to_tk_index(offset: int, line_starts: list[int]) -> str:
+        line_idx = bisect.bisect_right(line_starts, offset) - 1
+        if line_idx < 0:
+            line_idx = 0
+        col = offset - line_starts[line_idx]
+        return f"{line_idx + 1}.{col}"
+
     def _apply_tag_ranges_progressive(
         self,
         run_id: int,
@@ -2384,6 +3114,7 @@ class EditorialApp:
             self.root.after(1, on_done)
             return
 
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
         idx = 0
         step = 600
 
@@ -2397,8 +3128,8 @@ class EditorialApp:
             for ws, we in ranges[idx:end]:
                 if we <= ws:
                     continue
-                flat_args.append(f"1.0 + {ws}c")
-                flat_args.append(f"1.0 + {we}c")
+                flat_args.append(self._offset_to_tk_index(ws, line_starts))
+                flat_args.append(self._offset_to_tk_index(we, line_starts))
             if flat_args:
                 self.text.tk.call(self.text._w, "tag", "add", tag_name, *flat_args)
             idx = end
@@ -2420,11 +3151,65 @@ class EditorialApp:
         ranges: list[tuple[int, int]],
         on_done,
     ) -> None:
-        fracs = self._compute_midpoint_fracs(ranges)
-        def run_callback() -> None:
-            if run_id == self._mode_wrapper_run_seq:
+        if not ranges:
+            self.root.after(1, lambda: on_done([]) if run_id == self._mode_wrapper_run_seq else None)
+            return
+
+        try:
+            count_res = self.text.count("1.0", "end-1c", "displaylines")
+            total_display_lines = int(count_res[0]) if count_res else 0
+        except Exception:
+            total_display_lines = 0
+        if total_display_lines <= 0:
+            fracs = self._compute_char_midpoint_fracs(ranges)
+            self.root.after(1, lambda: on_done(fracs) if run_id == self._mode_wrapper_run_seq else None)
+            return
+
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        range_lines: list[int] = []
+        unique_lines_set: set[int] = set()
+        for ws, we in ranges:
+            if we <= ws:
+                continue
+            mid = (ws + we) // 2
+            line_no = max(1, bisect.bisect_right(line_starts, mid))
+            range_lines.append(line_no)
+            unique_lines_set.add(line_no)
+
+        unique_lines = sorted(unique_lines_set)
+        line_to_frac: dict[int, float] = {}
+        idx = 0
+        prev_line_idx = "1.0"
+        prev_disp = 0
+        total_lines = len(unique_lines)
+
+        def step_lines() -> None:
+            nonlocal idx, prev_line_idx, prev_disp
+            if run_id != self._mode_wrapper_run_seq:
+                return
+            end = min(total_lines, idx + 300)
+            for line_no in unique_lines[idx:end]:
+                cur_idx = f"{line_no}.0"
+                if cur_idx == prev_line_idx:
+                    disp = prev_disp
+                else:
+                    try:
+                        delta_res = self.text.count(prev_line_idx, cur_idx, "displaylines")
+                        delta = int(delta_res[0]) if delta_res else 0
+                        disp = prev_disp + max(0, delta)
+                    except Exception:
+                        disp = prev_disp
+                prev_line_idx = cur_idx
+                prev_disp = disp
+                line_to_frac[line_no] = max(0.0, min(0.999999, disp / total_display_lines))
+            idx = end
+            if idx < total_lines:
+                self.root.after(1, step_lines)
+            else:
+                fracs = [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
                 on_done(fracs)
-        self.root.after(1, run_callback)
+
+        self.root.after(1, step_lines)
 
     def _normalize_span(self, text: str, start: int, end: int) -> tuple[int, int] | None:
         s = max(0, start)
@@ -2456,7 +3241,7 @@ class EditorialApp:
 
         self.root.after(120, tick)
 
-    def _compute_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
+    def _compute_char_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
         total_chars = max(1, self._text_char_length())
         fracs: list[float] = []
         for ws, we in ranges:
@@ -2466,44 +3251,57 @@ class EditorialApp:
             fracs.append(max(0.0, min(0.999999, mid / total_chars)))
         return fracs
 
+    def _compute_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
+        """Compute vertical density fractions aligned to wrapped display lines (matching yview)."""
+        return self._compute_displayline_midpoint_fracs(ranges)
+
     def _compute_tag_midpoint_fracs(self, tag_name: str) -> list[float]:
-        ranges = self.text.tag_ranges(tag_name)
-        if not ranges:
-            return []
-        total_chars = max(1, self._text_char_length())
-        fracs: list[float] = []
-        for i in range(0, len(ranges), 2):
-            try:
-                ws = int(self.text.count("1.0", ranges[i], "chars")[0])
-                we = int(self.text.count("1.0", ranges[i + 1], "chars")[0])
-            except Exception:
-                continue
-            if we <= ws:
-                continue
-            mid = (ws + we) // 2
-            fracs.append(max(0.0, min(0.999999, mid / total_chars)))
-        return fracs
+        return self._compute_tag_displayline_midpoint_fracs(tag_name)
 
     def _compute_displayline_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
         if not ranges:
             return []
         try:
-            total_display_lines = int(self.text.count("1.0", "end-1c", "displaylines")[0])
+            count_res = self.text.count("1.0", "end-1c", "displaylines")
+            total_display_lines = int(count_res[0]) if count_res else 0
         except Exception:
-            return self._compute_midpoint_fracs(ranges)
-        total_display_lines = max(1, total_display_lines)
-        out: list[float] = []
+            total_display_lines = 0
+        if total_display_lines <= 0:
+            return self._compute_char_midpoint_fracs(ranges)
+
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        range_lines: list[int] = []
+        unique_lines_set: set[int] = set()
         for ws, we in ranges:
-            if we <= ws:
-                continue
-            mid = (ws + we) // 2
-            try:
-                idx_str = self.text.index(f"1.0 + {mid}c")
-                disp = int(self.text.count("1.0", idx_str, "displaylines")[0])
-            except Exception:
-                continue
-            out.append(max(0.0, min(0.999999, disp / total_display_lines)))
-        return out
+            if we > ws:
+                mid = (ws + we) // 2
+                line_no = max(1, bisect.bisect_right(line_starts, mid))
+                range_lines.append(line_no)
+                unique_lines_set.add(line_no)
+        if not range_lines:
+            return []
+
+        line_to_frac: dict[int, float] = {}
+        prev_idx_str = "1.0"
+        prev_disp = 0
+
+        for line_no in sorted(unique_lines_set):
+            idx_str = f"{line_no}.0"
+            if idx_str == prev_idx_str:
+                disp = prev_disp
+            else:
+                try:
+                    delta_res = self.text.count(prev_idx_str, idx_str, "displaylines")
+                    delta = int(delta_res[0]) if delta_res else 0
+                    disp = prev_disp + max(0, delta)
+                except Exception:
+                    disp = prev_disp
+
+            prev_idx_str = idx_str
+            prev_disp = disp
+            line_to_frac[line_no] = max(0.0, min(0.999999, disp / total_display_lines))
+
+        return [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
 
     def _compute_tag_displayline_midpoint_fracs(self, tag_name: str) -> list[float]:
         ranges = self.text.tag_ranges(tag_name)
@@ -2752,11 +3550,13 @@ class EditorialApp:
         )
 
     def _run_emotion_catcher_mode(self) -> None:
+        pov_names = self._get_all_pov_names()
+
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
-            hits = analyze_emotion_words(content, progress_callback=progress_cb)
+            hits = analyze_emotion_words(content, progress_callback=progress_cb, pov_names=pov_names)
             if hasattr(self, "_mode_ignore_subsystem"):
                 hits = self._mode_ignore_subsystem.filter_hits("emotion_catcher", content, hits)
             raw_ranges = [(ws, we) for ws, we, _cls in hits]
@@ -3080,9 +3880,16 @@ class EditorialApp:
             return
         self._run_echo_radar_mode()
 
+    def _on_echo_ignore_pov_changed(self) -> None:
+        self._save_user_settings()
+        if self._echo_active:
+            self._mark_echo_needs_update()
+
     def _run_echo_radar_mode(self) -> None:
+        ignore_pov = self._get_all_pov_names() if self._echo_ignore_pov_var.get() else None
+
         def analyze_worker(content: str, progress_cb):
-            result = analyze_echo_radar(content, self._echo_focus_window_words, progress_cb)
+            result = analyze_echo_radar(content, self._echo_focus_window_words, progress_cb, ignore_words=ignore_pov)
             result["ranges"] = self._normalize_ranges(content, result["ranges"])
             return result
 
@@ -3092,7 +3899,7 @@ class EditorialApp:
             token_hits = list(result.get("token_hits", []))
             groups = dict(result.get("groups", {}))
             self._echo_hits = ranges
-            self._echo_hit_fracs = self._compute_midpoint_fracs(ranges)
+            self._echo_hit_fracs = []
             self._echo_token_hits = token_hits
             self._echo_groups = groups
             self._echo_token_starts = [start for _word, start, _end, _token_idx in token_hits]
@@ -3247,13 +4054,19 @@ class EditorialApp:
         if isinstance(pov_choice, str) and pov_choice in POV_PRONOUN_MAP:
             self._pov_choice.set(pov_choice)
 
-        echo_range = data.get("echo_range", 80)
+        echo_range = data.get("echo_range", 20)
         if isinstance(echo_range, (int, float)):
             int_echo = int(echo_range)
             self._echo_focus_window_words = int_echo
             self._echo_slider_var.set(int_echo)
             if hasattr(self, "_echo_slider_label") and self._echo_slider_label:
                 self._echo_slider_label.config(text=f"Echo Range: {int_echo}")
+
+        echo_ignore_pov = data.get("echo_ignore_pov", True)
+        self._echo_ignore_pov_var.set(bool(echo_ignore_pov))
+
+        consistency_check_cap = data.get("consistency_check_capitalization", True)
+        self._consistency_check_cap_var.set(bool(consistency_check_cap))
 
         pacing_limit = data.get("pacing_limit", 19)
         if isinstance(pacing_limit, (int, float)):
@@ -3275,6 +4088,8 @@ class EditorialApp:
                 "pov_names": self._pov_names_var.get().strip(),
                 "pov_choice": self._pov_choice.get(),
                 "echo_range": int(self._echo_focus_window_words),
+            "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+            "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
                 "highlight_word_confusions": bool(self._highlight_word_confusions),
@@ -4027,7 +4842,10 @@ class EditorialApp:
             self._settings_dialog = None
 
         def save_action():
-            # 1. Apply Spellchecker
+            # 1. Apply POV names FIRST so Spellcheck and other modes see the updated list immediately
+            self._pov_names_var.set(", ".join(sorted(temp_mode_lists["POV Names"])))
+
+            # 2. Apply Spellchecker
             self._spellcheck_subsystem.custom_dict_words = set(temp_custom_words)
             self._spellcheck_subsystem.save_custom_dictionary()
             self._spellcheck_subsystem.reinit_spellchecker()
@@ -4035,28 +4853,25 @@ class EditorialApp:
             if self._spellcheck_active:
                 self._run_spellchecker()
 
-            # 2. Apply POV choice
+            # 3. Apply POV choice
             new_pov = temp_pov_choice.get()
             self._pov_choice.set(new_pov)
             self._on_pov_changed()
 
-            # 3. Apply Echo range
+            # 4. Apply Echo range
             new_echo = temp_echo_range.get()
             self._on_echo_range_changed(new_echo)
             self._echo_slider_var.set(new_echo)
 
-            # 4. Apply Pacing limit
+            # 5. Apply Pacing limit
             new_pacing = temp_pacing_limit.get()
             self._on_pacing_limit_changed(new_pacing)
             self._pacing_slider_var.set(new_pacing)
 
-            # 5. Apply Sentence Architecture ignore dialogue
+            # 6. Apply Sentence Architecture ignore dialogue
             new_arch_ignore = temp_arch_ignore_dialogue.get()
             self._arch_ignore_dialogue_var.set(new_arch_ignore)
             self._on_arch_ignore_dialogue_changed()
-
-            # 6. Apply POV names
-            self._pov_names_var.set(", ".join(sorted(temp_mode_lists["POV Names"])))
 
             # Helper to save items to txt files
             def save_list_file(filename: str, items: list[str]) -> None:
@@ -4345,6 +5160,7 @@ class EditorialApp:
             EDITOR_MODE_DTAG: [(ORANGE_FG, "Tag Lint")],
             EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
+            EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -4412,6 +5228,7 @@ class EditorialApp:
             EDITOR_MODE_DTAG: [(ORANGE_FG, "Tag Lint")],
             EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
+            EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -4485,6 +5302,7 @@ class EditorialApp:
             "passive-voice": "passive_voice.html",
             "sentence-architecture": "sentence_architecture.html",
             "spell-checking": "spell_checking.html",
+            "consistency": "consistency.html",
             "n-gram-scan": "n_gram_scan.html",
             "file-menu": "file_menu.html",
             "edit-menu": "edit_menu.html",
@@ -4517,6 +5335,8 @@ class EditorialApp:
             EDITOR_MODE_REDUNDANCY: "redundancies",
             EDITOR_MODE_PASSIVE: "passive-voice",
             EDITOR_MODE_ARCH: "sentence-architecture",
+            EDITOR_MODE_SPELL: "spell-checking",
+            EDITOR_MODE_CONSISTENCY: "consistency",
         }
         anchor = anchor_map.get(mode, "")
         self.open_local_help(anchor)

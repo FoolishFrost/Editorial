@@ -1,5 +1,6 @@
 """mode_cliches.py — Detects clichés using spaCy Matcher patterns."""
 
+import re
 from typing import Callable
 from spacy_helper import _get_nlp
 from analysis_utils import load_or_create_list
@@ -24,19 +25,28 @@ _DEFAULT_CLICHES = [
 CLICHES_LIST = load_or_create_list("cliches.txt", _DEFAULT_CLICHES)
 
 _CLICHES_MATCHER_PATTERNS = None
+_CLICHES_MATCHER = None
 _LAST_CLICHES_LIST = None
 
+_PARA_RE = re.compile(r"[^\n]+")
+_MAX_CHUNK_CHARS = 45000
 
-def _get_cliches_matcher_patterns(nlp):
-    global _CLICHES_MATCHER_PATTERNS, _LAST_CLICHES_LIST
-    if _CLICHES_MATCHER_PATTERNS is None or _LAST_CLICHES_LIST != CLICHES_LIST:
+
+def _get_cliches_matcher(nlp):
+    global _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST
+    if _CLICHES_MATCHER is None or _LAST_CLICHES_LIST != CLICHES_LIST:
+        from spacy.matcher import Matcher
+
         _LAST_CLICHES_LIST = list(CLICHES_LIST)
         _CLICHES_MATCHER_PATTERNS = []
-        for phrase in CLICHES_LIST:
-            phrase_clean = phrase.strip().lower()
-            if not phrase_clean:
-                continue
-            phrase_doc = nlp(phrase_clean)
+        matcher = Matcher(nlp.vocab)
+
+        disable_pipes = [p for p in ("parser", "ner") if p in getattr(nlp, "pipe_names", ())]
+        clean_phrases = [p.strip().lower() for p in CLICHES_LIST if p.strip()]
+        for phrase_clean, phrase_doc in zip(
+            clean_phrases,
+            nlp.pipe(clean_phrases, batch_size=64, disable=disable_pipes),
+        ):
             lemmas = [token.lemma_ for token in phrase_doc]
             if not lemmas:
                 continue
@@ -50,14 +60,40 @@ def _get_cliches_matcher_patterns(nlp):
                         pattern.append({"OP": "?", "IS_PUNCT": False, "IS_SPACE": False})
                     pattern.append({"LEMMA": lemma.lower()})
             _CLICHES_MATCHER_PATTERNS.append((phrase_clean, pattern))
-    return _CLICHES_MATCHER_PATTERNS
+            matcher.add(phrase_clean, [pattern])
+
+        _CLICHES_MATCHER = matcher
+    return _CLICHES_MATCHER
 
 
 def reload_cliches() -> None:
-    global CLICHES_LIST, _CLICHES_MATCHER_PATTERNS, _LAST_CLICHES_LIST
+    global CLICHES_LIST, _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST
     CLICHES_LIST = load_or_create_list("cliches.txt", _DEFAULT_CLICHES)
     _CLICHES_MATCHER_PATTERNS = None
+    _CLICHES_MATCHER = None
     _LAST_CLICHES_LIST = None
+
+
+def _iter_paragraph_chunks(text: str) -> list[tuple[int, str]]:
+    chunks: list[tuple[int, str]] = []
+    for m in _PARA_RE.finditer(text):
+        para = m.group(0)
+        if not para.strip():
+            continue
+        base = m.start()
+        if len(para) <= _MAX_CHUNK_CHARS:
+            chunks.append((base, para))
+        else:
+            pos = 0
+            while pos < len(para):
+                end = min(len(para), pos + _MAX_CHUNK_CHARS)
+                if end < len(para):
+                    sp = para.rfind(" ", pos, end)
+                    if sp > pos:
+                        end = sp + 1
+                chunks.append((base + pos, para[pos:end]))
+                pos = end
+    return chunks
 
 
 def analyze_cliches(
@@ -71,22 +107,31 @@ def analyze_cliches(
         return []
 
     nlp = _get_nlp()
-    doc = nlp(text)
+    matcher = _get_cliches_matcher(nlp)
+    chunks = _iter_paragraph_chunks(text)
+    if not chunks:
+        if progress_callback is not None:
+            progress_callback(100)
+        return []
 
-    from spacy.matcher import Matcher
-    matcher = Matcher(nlp.vocab)
-
-    patterns = _get_cliches_matcher_patterns(nlp)
-    for phrase, pattern in patterns:
-        matcher.add(phrase, [pattern])
+    disable_pipes = [p for p in ("parser", "ner") if p in getattr(nlp, "pipe_names", ())]
+    docs_iter = nlp.pipe((seg for _, seg in chunks), batch_size=64, disable=disable_pipes)
 
     hits: list[tuple[int, int, str]] = []
-    matches = matcher(doc)
+    total_chars = max(1, len(text))
+    last_progress = -1
 
-    for match_id, start_idx, end_idx in matches:
-        start_char = doc[start_idx].idx
-        end_char = doc[end_idx - 1].idx + len(doc[end_idx - 1].text)
-        hits.append((start_char, end_char, "cliche_hit"))
+    for (offset, seg), doc in zip(chunks, docs_iter):
+        for _match_id, start_idx, end_idx in matcher(doc):
+            start_char = offset + doc[start_idx].idx
+            end_char = offset + doc[end_idx - 1].idx + len(doc[end_idx - 1].text)
+            hits.append((start_char, end_char, "cliche_hit"))
+
+        if progress_callback is not None:
+            pct = max(1, min(99, int(((offset + len(seg)) / total_chars) * 100)))
+            if pct != last_progress:
+                progress_callback(pct)
+                last_progress = pct
 
     if progress_callback is not None:
         progress_callback(100)

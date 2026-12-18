@@ -2,21 +2,50 @@
 
 from typing import Callable
 from dialogue_masker import _scan_dialogue, _is_in_dialogue
-from analysis_utils import _WORD_RE
+from analysis_utils import _WORD_RE, expand_pov_name_tokens
 
 WEAK_MODIFIERS: set[str] = {
     "very", "really", "just", "suddenly", "almost",
+    "slightly", "basically", "somewhat", "quite", "rather",
+    "literally", "actually", "totally", "completely", "extremely",
+    "absolutely",
 }
 
+# Common English nouns, adjectives, verbs, and names ending in "-ly" that are NOT weak adverbs.
 ADVERB_EXCLUDE: set[str] = {
-    "belly", "family", "friendly", "jelly", "likely", "lily",
-    "lovely", "only", "silly", "tally", "valley",
+    # Nouns & names
+    "ally", "anomaly", "assembly", "belly", "billy", "bully", "butterfly",
+    "dally", "doily", "dragonfly", "emily", "family", "firefly", "folly",
+    "gadfly", "gully", "holly", "homily", "italy", "jelly", "jolly", "july",
+    "kelly", "lily", "molly", "monopoly", "polly", "rally", "reply", "sally",
+    "supply", "tally", "trolley", "valley", "willy",
+    # Verbs
+    "apply", "comply", "imply", "multiply", "rely",
+    # Adjectives & time/frequency words
+    "beastly", "bodily", "bristly", "brotherly", "bubbly", "burly",
+    "chilly", "comely", "costly", "courtly", "cowardly", "crinkly",
+    "cuddly", "curly", "curmudgeonly", "daily", "dastardly", "deadly",
+    "early", "earthly", "easterly", "elderly", "fatherly", "fleshly",
+    "friendly", "gangly", "ghastly", "ghostly", "gingerly", "gnarly",
+    "godly", "goodly", "grizzly", "heavenly", "hilly", "holy", "homely",
+    "hourly", "kindly", "kingly", "knightly", "likely", "lively", "lonely",
+    "lovely", "lowly", "manly", "mannerly", "masterly", "measly",
+    "melancholy", "miserly", "monthly", "motherly", "neighborly",
+    "neighbourly", "nightly", "northerly", "oily", "only", "orderly",
+    "otherworldly", "pearly", "portly", "prickly", "priestly", "princely",
+    "quarterly", "queenly", "rascally", "saintly", "scaly", "scholarly",
+    "shapely", "sickly", "silly", "sisterly", "slovenly", "smelly",
+    "soldierly", "southerly", "sparkly", "sprightly", "squiggly", "stately",
+    "surly", "timely", "ugly", "unfriendly", "ungodly", "unlikely",
+    "unruly", "untimely", "weekly", "westerly", "wifely", "wily", "womanly",
+    "woolly", "wooly", "worldly", "wriggly", "wrinkly", "yearly",
 }
 
 
 def analyze_weak_modifiers(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
+    pov_names: set[str] | None = None,
 ) -> list[tuple[int, int, str]]:
     """Return weak-modifier hits as (start, end, class) tuples."""
     if not text.strip():
@@ -25,6 +54,7 @@ def analyze_weak_modifiers(
         return []
 
     dialogue_spans, _quote_errors = _scan_dialogue(text)
+    pov_tokens = expand_pov_name_tokens(pov_names)
 
     hits: list[tuple[int, int, str]] = []
     span_idx = 0
@@ -44,7 +74,9 @@ def analyze_weak_modifiers(
             continue
 
         low = match.group(0).lower().replace("\u2019", "'")
-        if low in WEAK_MODIFIERS:
+        if pov_tokens and low in pov_tokens:
+            pass
+        elif low in WEAK_MODIFIERS:
             hits.append((tok_start, tok_end, "orange"))
         elif low.endswith("ly") and len(low) > 3 and low not in ADVERB_EXCLUDE:
             hits.append((tok_start, tok_end, "orange"))

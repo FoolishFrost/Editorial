@@ -3,8 +3,10 @@
 import re
 from dialogue_masker import find_quote_issues
 
-_DASH_RE = re.compile(r"--|\s—|—\s|\s-\s")
-_ELLIPSIS_RE = re.compile(r"(?<!\.)\.{2}(?!\.)|(?<!\.)\.{4,}")
+# Match double/triple hyphens, spaced em-dashes, spaced en-dashes, or spaced hyphens (same line only).
+_DASH_RE = re.compile(r"-{2,}|[ \t]\u2014|\u2014[ \t]|[ \t]-[ \t]|[ \t]\u2013[ \t]")
+# Match two dots, four+ dots, or spaced ellipses (. . . / . . . .).
+_ELLIPSIS_RE = re.compile(r"(?:\.(?:[ \t]+\.){2,})|(?<!\.)\.{2}(?!\.)|(?<!\.)\.{4,}")
 _LOUD_PUNCT_RE = re.compile(r"!!+|\?!|!\?")
 
 

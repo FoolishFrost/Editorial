@@ -2,162 +2,718 @@
   {
     "id": "its_verb",
     "trigger": "its",
-    "pattern": "\\bits\\s+(is|was|has|had|been|a|an|the|very|not|only)\\b",
+    "pattern": "\\b(?P<target>its)\\s+(?:is|was|has|had|been|a|an|the|very|not|only|just|still|already|always|never|almost|quite|really|so|too|here|there|getting|becoming|going|coming)\\b",
     "suggest": "it's",
     "explanation": "'it's' is a contraction of 'it is' or 'it has'; 'its' is possessive."
   },
   {
     "id": "its_participle",
     "trigger": "its",
-    "pattern": "\\bits\\s+[a-z]+ing(?:\\s+(?:at|on|in|to|for|with|by|from|of|about|up|down|out|away|here|there|now|then|again|too|very|so|already|outside|inside|me|you|him|her|us|them|it|a|an|the|not)\\b|(?=\\s*[,.!?;:\\-\u2014\\)]|$))",
+    "pattern": "\\b(?P<target>its)\\s+[a-z]+ing(?:\\s+(?:at|on|in|to|for|with|by|from|of|about|up|down|out|away|here|there|now|then|again|too|very|so|already|outside|inside|me|you|him|her|us|them|it|a|an|the|not)\\b|(?=\\s*[,.!?;:\\-\u2014\\)]|$))",
     "suggest": "it's",
     "explanation": "Usually followed by a participle (e.g., 'it's raining'). Use 'it's'."
   },
   {
     "id": "its_possessive",
     "trigger": "it's",
-    "pattern": "\\bit's\\s+(?:(?:own|name|eyes|face|head|body|life|mind|back|hand|hands|feet|foot|leg|legs|arm|arms|tail|wings|wing|voice|sound|light|color|colour|size|shape|weight|length|width|height|depth|age|history|origin|power|strength|weakness|nature|beauty|truth|value|meaning|purpose|effect|cause|result|impact|role|job|work|duty|task|care|love|blood|bloody|bone|bones|skin|hair|fur|feather|feathers|teeth|tooth|mouth|nose|ear|ears|heart|brain|soul|spirit|sword|shield|armor|armour|weapon|weapons|tool|tools|device|machine|car|house|room|door|window|wall|roof|floor|garden|tree|flower|plant|animal|dog|cat|bird|fish|prey|predator|victim|target|enemy|friend|allies|ally|partner|leader|member|team|group|class|family|home|land|country|state|city|town|street|road|path|river|lake|sea|ocean|sky|wind|rain|snow|ice|fire|smoke|ash|dust|dirt|stone|rock|sand|metal|gold|silver|iron|wood|paper|glass|plastic|cloth|leather|clothes|food|water|drink|wine|beer|milk|honey|fruit|apple|bread|meat|cheese|egg|eggs|seed|seeds|grain|leaf|leaves|branch|root|roots|trunk|bark|shell|scales|scale|claw|claws|horn|horns|beak|beaks|hoof|hoofs|paw|paws)\\b|(?:great|powerful|vast|deep|dark|cold|hot|sharp|heavy|bright|ancient|sacred|true|false|only|last|first|long|short|narrow|wide|tall|small|large|massive|tiny|old|young|new|rough|smooth|hard|soft|warm|red|blue|green|black|white|grey|gray|golden|broken|twisted|hidden|secret|noble|holy|terrible|fearsome|gentle|fierce|wild|tame|loyal|bloody)\\s+(?:\\w+\\b))",
+    "pattern": "\\b(?P<target>it's)\\s+(?:(?:own|name|eyes|face|head|body|life|mind|back|hand|hands|feet|foot|leg|legs|arm|arms|tail|wings|wing|voice|sound|light|color|colour|size|shape|weight|length|width|height|depth|age|history|origin|power|strength|weakness|nature|beauty|truth|value|meaning|purpose|effect|cause|result|impact|role|job|work|duty|task|care|love|blood|bone|bones|skin|hair|fur|feather|feathers|teeth|tooth|mouth|nose|ear|ears|heart|brain|soul|spirit|sword|shield|armor|armour|weapon|weapons|tool|tools|device|machine|car|house|room|door|window|wall|roof|floor|garden|tree|flower|plant|animal|dog|cat|bird|fish|prey|predator|victim|target|enemy|friend|allies|ally|partner|leader|member|team|group|class|family|home|land|country|state|city|town|street|road|path|river|lake|sea|ocean|sky|wind|rain|snow|ice|fire|smoke|ash|dust|dirt|stone|rock|sand|metal|gold|silver|iron|wood|paper|glass|plastic|cloth|leather|clothes|food|water|drink|wine|beer|milk|honey|fruit|apple|bread|meat|cheese|egg|eggs|seed|seeds|grain|leaf|leaves|branch|root|roots|trunk|bark|shell|scales|scale|claw|claws|horn|horns|beak|beaks|hoof|hoofs|paw|paws|edge|edges|surface|center|centre|core|base|tip|peak|end|shadow|glow|scent|smell|taste|grip|grasp|hold|reach|path|course|way|place|spot|mark|sign|presence|absence|wake|path)\\b|(?:great|powerful|vast|deep|dark|cold|hot|sharp|heavy|bright|ancient|sacred|true|false|only|last|first|long|short|narrow|wide|tall|small|large|massive|tiny|old|young|new|rough|smooth|hard|soft|warm|red|blue|green|black|white|grey|gray|golden|broken|twisted|hidden|secret|noble|holy|terrible|fearsome|gentle|fierce|wild|tame|loyal|bloody)\\s+(?:\\w+\\b))",
     "suggest": "its",
     "explanation": "'its' is possessive; 'it's' is a contraction of 'it is' or 'it has'."
   },
   {
-    "id": "your_adjective",
+    "id": "your_contraction",
     "trigger": "your",
-    "pattern": "\\byour\\s+(welcome|going|right|correct|sure|late|very|too|so|coming|eating|waiting|doing)\\b",
+    "pattern": "\\b(?P<target>your)\\s+(?:welcome|going|right|correct|sure|late|very|too|so|coming|eating|waiting|doing|being|getting|making|taking|trying|looking|working|saying|talking|thinking|feeling|acting|running|walking|standing|sitting|lying|sleeping|dreaming|kidding|joking|crazy|wrong|fine|okay|alright|ready|here|there|not|never|always|still|already|about\\s+to)\\b",
     "suggest": "you're",
     "explanation": "'you're' means 'you are'; 'your' is possessive."
   },
   {
+    "id": "youre_possessive",
+    "trigger": "you're",
+    "pattern": "\\b(?P<target>you're)\\s+(?:own|name|eyes|face|head|hand|hands|heart|mind|life|house|home|car|room|door|coat|cloak|boots|shoes|hat|gloves|belt|bag|pack|gear|phone|book|books|key|keys|ring|glasses|sword|shield|armor|armour|weapon|weapons|bow|arrows|lantern|torch|horse|family|mother|father|mom|dad|brother|sister|wife|husband|son|daughter|job|work|idea|fault|turn|place|way|voice|word|breath|blood|skin|hair|back|shoulder|shoulders|arm|arms|leg|legs|feet|foot|knees)\\b",
+    "suggest": "your",
+    "explanation": "'your' is possessive; 'you're' is a contraction of 'you are'."
+  },
+  {
     "id": "theyre_noun",
     "trigger": "they're",
-    "pattern": "\\bthey're\\s+(car|house|dog|cat|parents|kids|son|daughter|friend|friends|idea|problem|job|book)\\b",
+    "pattern": "\\b(?P<target>they're)\\s+(?:own|car|house|home|dog|cat|idea|problem|job|book|books|eyes|faces|heads|hands|hearts|minds|lives|voices|weapons|swords|horses|clothes|bags|coats|rooms|doors|names|fault|turn|way|place|plan|plans|secret|secrets|money|time|work)\\b",
     "suggest": "their",
     "explanation": "'their' is possessive; 'they're' is a contraction of 'they are'."
   },
   {
-    "id": "their_verb",
+    "id": "their_contraction",
     "trigger": "their",
-    "pattern": "\\btheir\\s+(is|was|are|were|going|coming|doing|having|ready|very|too|so|not|here|there)\\b",
+    "pattern": "\\b(?P<target>their)\\s+(?:going|coming|doing|having|being|getting|making|taking|trying|looking|working|saying|talking|thinking|ready|very|too|so|not|here|there|already|still|always|never|fine|okay|right|wrong|late|early|crazy|welcome|about\\s+to)\\b",
     "suggest": "they're",
     "explanation": "'they're' means 'they are'; 'their' is possessive."
   },
   {
+    "id": "their_existential",
+    "trigger": "their",
+    "pattern": "\\b(?P<target>their)\\s+(?:is|was|are|were|isn't|wasn't|aren't|weren't)\\b",
+    "suggest": "there",
+    "explanation": "'there' introduces existential clauses ('there was a sound'); 'their' is possessive."
+  },
+  {
     "id": "there_possessive",
     "trigger": "there",
-    "pattern": "\\bthere\\s+(car|house|dog|cat|parents|kids|son|daughter|friend|friends|idea|problem|job|book)\\b",
+    "pattern": "\\b(?P<target>there)\\s+(?:own|car|house|home|dog|cat|parents|kids|children|son|daughter|friend|friends|idea|problem|job|book|books|eyes|faces|heads|hands|hearts|minds|lives|voices|weapons|swords|horses|clothes|bags|coats|rooms|doors|names|fault|turn|way|place|plan|plans)\\b",
     "suggest": "their",
     "explanation": "'their' is possessive; 'there' indicates location."
   },
   {
+    "id": "whos_possessive",
+    "trigger": "who's",
+    "pattern": "\\b(?P<target>who's)\\s+(?:car|house|home|dog|cat|book|coat|bag|phone|sword|weapon|name|voice|face|eyes|hand|idea|fault|turn|job|room|side|blood|body|horse|ship|child|kid|mother|father|brother|sister)\\s+(?:is|was|are|were|did|does|do|has|had|will|would|could|should|can)\\b",
+    "suggest": "whose",
+    "explanation": "'whose' is possessive ('whose coat is this?'); 'who's' means 'who is' or 'who has'."
+  },
+  {
+    "id": "whose_contraction",
+    "trigger": "whose",
+    "pattern": "\\b(?P<target>whose)\\s+(?:there|here|going|coming|doing|making|taking|trying|looking|waiting|calling|knocking|talking|speaking|got|been|next|ready|responsible|in\\s+charge|at\\s+the\\s+door)\\b",
+    "suggest": "who's",
+    "explanation": "'who's' means 'who is' or 'who has'; 'whose' is possessive."
+  },
+  {
+    "id": "to_too_quantity",
+    "trigger": "to",
+    "pattern": "\\b(?P<target>to)\\s+(?:much|many|few|little|late|early|soon|fast|slow|far|close|loud|quiet|dark|bright|cold|hot|heavy|tired|weak|strong|old|young|busy|scared|afraid|angry|sad|happy|proud|stubborn|smart|clever|good|bad|easy|hard|difficult|dangerous|risky|expensive|cheap|big|small|tall|short|long|wide|narrow|deep|steep|sharp|bright|heavy|obvious|true|real)\\b(?=\\s*(?:for|to|of|in|on|at|with|by|that|and|but|or|so|because|[,.!?;:\\-\u2014\\)]|$))",
+    "suggest": "too",
+    "explanation": "Use 'too' to mean 'excessively' or 'also' (e.g., 'too much', 'too late'); 'to' is a preposition or infinitive marker."
+  },
+  {
+    "id": "way_to_modifier",
+    "trigger": "to",
+    "pattern": "\\b(?:way|far|much|all|a\\s+bit|a\\s+little|slightly|almost|just|far\\s+and\\s+away)\\s+(?P<target>to)\\s+(?:much|many|late|early|soon|fast|slow|far|close|loud|quiet|dark|bright|cold|hot|heavy|tired|weak|strong|old|young|big|small|long|short|good|bad|easy|hard|high|low|deep|sharp|quick|dangerous|risky|close)\\b",
+    "suggest": "too",
+    "explanation": "Use 'too' to mean 'excessively' (e.g., 'far too late', 'way too fast')."
+  },
+  {
     "id": "then_comparative",
     "trigger": "then",
-    "pattern": "\\b(more|less|better|worse|bigger|smaller|faster|slower|rather|other|older|younger)\\s+then\\b",
+    "pattern": "\\b(?:more|less|better|worse|bigger|smaller|faster|slower|rather|other|older|younger|stronger|weaker|taller|shorter|longer|higher|lower|louder|quieter|darker|brighter|colder|hotter|harder|softer|closer|farther|further|earlier|later|easier|deeper|wider|narrower|heavier|lighter|sharper|smarter|braver|richer|poorer|safer|quieter|quicker)\\s+(?P<target>then)\\b",
     "suggest": "than",
-    "explanation": "Use 'than' for comparisons (e.g., 'more than'); 'then' indicates time/sequence."
+    "explanation": "Use 'than' for comparisons (e.g., 'more than'); 'then' indicates time or sequence."
+  },
+  {
+    "id": "than_sequence",
+    "trigger": "than",
+    "pattern": "(?:(?:^|[.!?]\\s+|,\\s+(?:and|but)\\s+)|\\b(?:and|but)\\s+)(?P<target>than)\\s+(?:he|she|they|we|i|it)\\s+(?:walked|ran|went|came|said|asked|told|looked|turned|stopped|started|began|left|took|gave|made|saw|heard|felt|knew|thought|found|grabbed|pulled|pushed|opened|closed|dropped|fell|stood|sat|ran|smiled|laughed|sighed|nodded|shook)\\b",
+    "suggest": "then",
+    "explanation": "Use 'then' for time or sequence ('and then he left'); 'than' is for comparisons."
   },
   {
     "id": "loose_verb",
     "trigger": "loose",
-    "pattern": "\\b(don't|did|do|will|would|can|could|might|to)\\s+loose\\b",
+    "pattern": "\\b(?:don't|doesn't|didn't|did|do|does|will|won't|would|wouldn't|can|can't|could|couldn't|might|may|must|should|shouldn't|to|gonna|going\\s+to|about\\s+to|never|ever|not)\\s+(?P<target>loose)\\b(?!\\s+(?:change|ends|leaf|grip|clothing|clothes|hair|stone|stones|dirt|gravel|earth|skin|threads|thread|fitting|tongues|lips))",
     "suggest": "lose",
     "explanation": "'lose' is a verb (to misplace/fail); 'loose' is an adjective (not tight)."
   },
   {
+    "id": "lose_adjective",
+    "trigger": "lose",
+    "pattern": "\\b(?:broke|break|breaking|cut|cutting|let|letting|turned|turn|set|setting|came|come|coming|hung|hang|hanging|shook|shake|pulled|pull|worked|work|ran|run|running|fell|fall)\\s+(?P<target>lose)\\b",
+    "suggest": "loose",
+    "explanation": "'loose' means not tight or free ('broke loose', 'hang loose'); 'lose' is a verb meaning to misplace or fail."
+  },
+  {
     "id": "passed_motion",
     "trigger": "passed",
-    "pattern": "\\b(walked|ran|drove|flew|sprinted|walk|run|drive|fly|sprint|hurried|went|go|came|come)\\s+passed\\b",
+    "pattern": "\\b(?:walked|ran|drove|flew|sprinted|walk|run|drive|fly|sprint|hurried|went|go|came|come|crept|slipped|stepped|moved|drifted|glided|brushed|pushed|darted|raced|marched|strode|strolled|jogged|rode|sailed|squeezed|edged|leaned|peered|looked|stared|gazed|glanced)\\s+(?P<target>passed)\\b",
     "suggest": "past",
     "explanation": "Use 'past' as a preposition of direction (e.g., 'walked past me'); 'passed' is the past tense of 'to pass'."
   },
   {
+    "id": "past_as_verb",
+    "trigger": "past",
+    "pattern": "\\b(?:he|she|they|we|i|it)\\s+(?P<target>past)\\s+(?:the\\s+(?:test|exam|bill|law|gate|door|house|car|truck|building|bridge|border|river|finish|line|point|note|ball|plate|salt|bottle|cup|glass|torch|baton)|him|her|me|us|them|it|away|out|down|on|over|by)\\b",
+    "suggest": "passed",
+    "explanation": "'passed' is the past tense of the verb 'to pass' ('she passed the test'); 'past' is a noun, adjective, or preposition."
+  },
+  {
+    "id": "breath_as_verb",
+    "trigger": "breath",
+    "pattern": "\\b(?:to|can|can't|could|couldn't|will|won't|would|wouldn't|must|should|don't|didn't|barely|hardly|even|just)\\s+(?P<target>breath)\\b",
+    "suggest": "breathe",
+    "explanation": "'breathe' is the verb ('to breathe deeply'); 'breath' is the noun ('a deep breath')."
+  },
+  {
+    "id": "breathe_as_noun",
+    "trigger": "breathe",
+    "pattern": "\\b(?:a|the|my|his|her|their|our|your|its|deep|shallow|sharp|ragged|shaky|steady|long|short|quick|quiet|soft|heavy|warm|cold|hot|last|final|first|fresh|second|out\\s+of|short\\s+of|catch\\s+(?:my|his|her|their|our|your)|held\\s+(?:my|his|her|their|our|your)|hold\\s+(?:my|his|her|their|our|your)|took\\s+a|take\\s+a|let\\s+out\\s+a|drew\\s+a|draw\\s+a)\\s+(?P<target>breathe)\\b",
+    "suggest": "breath",
+    "explanation": "'breath' is the noun ('a deep breath', 'out of breath'); 'breathe' is the verb."
+  },
+  {
     "id": "effect_as_verb",
     "trigger": "effect",
-    "pattern": "\\b(?:will|can|could|would|should|may|might|to|and|but|that)\\s+effect(?:s|ed|ing)?\\s+(?:him|her|them|it|us|me|you|the\\s+\\w+|his\\s+\\w+|her\\s+\\w+|their\\s+\\w+|my\\s+\\w+|our\\s+\\w+|your\\s+\\w+|a\\s+\\w+|an\\s+\\w+|every\\s+\\w+|each\\s+\\w+|this\\s+\\w+|that\\s+\\w+|these\\s+\\w+|those\\s+\\w+|all\\s+\\w+|both\\s+\\w+|many\\s+\\w+|most\\s+\\w+|few\\s+\\w+|some\\s+\\w+|any\\s+\\w+|no\\s+\\w+)\\b",
+    "pattern": "(?:\\b(?:will|won't|can|can't|could|couldn't|would|wouldn't|should|shouldn't|may|might|must|don't|doesn't|didn't|to|and|but|that)\\s+(?P<target>effect(?:s|ed|ing)?)|\\b(?P<target2>effected|effecting))\\s+(?!a?\\s*(?:change|changes|reform|reforms|policy|policies|solution|transfer|escape|settlement|reconciliation|compromise)\\b)(?:him|her|them|it|us|me|you|the\\s+\\w+|his\\s+\\w+|her\\s+\\w+|their\\s+\\w+|my\\s+\\w+|our\\s+\\w+|your\\s+\\w+|a\\s+\\w+|an\\s+\\w+|every\\s+\\w+|each\\s+\\w+|this\\s+\\w+|that\\s+\\w+|these\\s+\\w+|those\\s+\\w+|all\\s+\\w+|both\\s+\\w+|many\\s+\\w+|most\\s+\\w+|few\\s+\\w+|some\\s+\\w+|any\\s+\\w+|no\\s+\\w+)\\b",
     "suggest": "affect",
-    "explanation": "'affect' is the verb ('it affects the outcome'); 'effect' is usually the noun ('the effect was immediate'). Use 'affect' here."
+    "forms": {
+      "effect": "affect",
+      "effects": "affects",
+      "effected": "affected",
+      "effecting": "affecting"
+    },
+    "explanation": "'affect' is the verb ('it affects the outcome'); 'effect' is usually the noun ('the effect was immediate')."
   },
   {
     "id": "affect_as_noun",
     "trigger": "affect",
-    "pattern": "\\b(?:the|an|a|this|that|its|their|his|her|our|your|no|some|any|one|little|big|great|strong|weak|positive|negative|side|net|overall|total|direct|indirect|immediate|lasting|desired|intended|harmful|beneficial|adverse)\\s+affect\\s+(?:on|of|is|was|were|has|have|had|that|which)\\b",
+    "pattern": "\\b(?:the|an|a|this|that|its|their|his|her|our|your|no|some|any|one|little|big|great|strong|weak|positive|negative|side|net|overall|total|direct|indirect|immediate|lasting|desired|intended|harmful|beneficial|adverse|domino|ripple|butterfly|placebo|sound|special|visual)\\s+(?P<target>affects?)\\b(?:\\s+(?:on|of|is|was|were|are|has|have|had|that|which|from|in|to)|(?=\\s*[,.!?;:\\-\u2014\\)]|$))",
     "suggest": "effect",
-    "explanation": "'effect' is the noun ('the effect on morale'); 'affect' is the verb. Use 'effect' here."
+    "forms": {
+      "affect": "effect",
+      "affects": "effects"
+    },
+    "explanation": "'effect' is the noun ('the effect on morale', 'side effects'); 'affect' is the verb."
   },
   {
     "id": "lay_for_lie",
     "trigger": "lay",
-    "pattern": "\\b(?:I|he|she|they|we|it)\\s+lay(?:s)?\\s+(?:down|there|here|back|still|quiet|flat|on the|in the|beside|next to|against|across|along)\\b",
+    "pattern": "\\b(?:i|he|she|they|we|it)\\s+(?P<target>lays?)\\s+(?:down|there|here|back|still|quiet|flat|awake|asleep|on\\s+the|in\\s+the|beside|next\\s+to|against|across|along)\\b",
     "suggest": "lie / lay (past of lie)",
-    "explanation": "'lie' means to recline (intransitive: 'she lies down', past tense: 'she lay down'). 'lay' means to place something (transitive: 'lay the book down'). Check which is intended."
+    "forms": {
+      "lay": "lie / lay (past of lie)",
+      "lays": "lies"
+    },
+    "explanation": "'lie' means to recline (intransitive: 'she lies down', past tense: 'she lay down'). 'lay' means to place something (transitive: 'lay the book down')."
   },
   {
     "id": "fewer_less_countable",
     "trigger": "less",
-    "pattern": "\\bless\\s+(?:people|men|women|children|kids|students|words|pages|items|things|cases|times|attempts|errors|mistakes|problems|questions|answers|options|choices|chances|opportunities|reasons|arguments|points|characters|objects|animals|events|steps|stages|parts|pieces|elements|tasks|jobs|rules|conditions|requirements|criteria)\\b",
+    "pattern": "\\b(?P<target>less)\\s+(?:people|men|women|children|kids|students|words|pages|items|things|cases|times|attempts|errors|mistakes|problems|questions|answers|options|choices|chances|opportunities|reasons|arguments|points|characters|objects|animals|events|steps|stages|parts|pieces|elements|tasks|jobs|rules|conditions|requirements|criteria|soldiers|guards|enemies|friends|allies|arrows|bullets|coins|days|weeks|months|years|hours|minutes|seconds|miles|steps|rooms|doors|houses|trees|books|letters)\\b",
     "suggest": "fewer",
     "explanation": "Use 'fewer' with countable nouns (e.g., 'fewer people', 'fewer words'); use 'less' with uncountable nouns (e.g., 'less water', 'less time')."
   },
   {
     "id": "imply_infer_confusion",
     "trigger": "infer",
-    "pattern": "\\b(?:the\\s+\\w+|he|she|they|it|I|we)\\s+inferred\\s+(?:that|by saying|by writing|through\\s+his|through\\s+her|through\\s+its|through\\s+their)\\b",
+    "pattern": "\\b(?:the\\s+\\w+|he|she|they|it|i|we)\\s+(?P<target>inferred|infers|inferring)\\s+(?:that|by\\s+saying|by\\s+writing|through\\s+his|through\\s+her|through\\s+its|through\\s+their)\\b",
     "suggest": "implied",
-    "explanation": "Speakers and writers 'imply' (suggest something indirectly); listeners and readers 'infer' (draw a conclusion). Check whether the subject is communicating or interpreting."
+    "forms": {
+      "inferred": "implied",
+      "infers": "implies",
+      "inferring": "implying"
+    },
+    "explanation": "Speakers and writers 'imply' (suggest indirectly); listeners and readers 'infer' (draw a conclusion)."
   },
   {
     "id": "bring_take_away",
     "trigger": "bring",
-    "pattern": "\\b(?:bring|brings|brought|bringing)\\s+(?:it|them|this|that|him|her|one|me|us)\\s+(?:there|away|over there|to them|to him|to her|back to them|back to him|back to her)\\b",
+    "pattern": "\\b(?P<target>bring|brings|brought|bringing)\\s+(?:it|them|this|that|him|her|one|me|us)\\s+(?:there|away|over\\s+there|to\\s+them|to\\s+him|to\\s+her|back\\s+to\\s+them|back\\s+to\\s+him|back\\s+to\\s+her)\\b",
     "suggest": "take",
-    "explanation": "'Bring' implies movement toward the speaker ('bring it here'); 'take' implies movement away ('take it there'). Check the direction of movement."
+    "forms": {
+      "bring": "take",
+      "brings": "takes",
+      "brought": "took",
+      "bringing": "taking"
+    },
+    "explanation": "'Bring' implies movement toward the speaker ('bring it here'); 'take' implies movement away ('take it there')."
   },
   {
     "id": "lead_past_tense",
     "trigger": "lead",
-    "pattern": "\\b(?:he|she|they|we|I|it|the\\s+\\w+|a\\s+\\w+)\\s+lead\\s+(?:the|a|an|his|her|their|our|my|your|us|them|him|her|me|it|everyone|all|both|each|every|no|some|many|most|few|several|those|these)\\b",
+    "pattern": "\\b(?:he|she|they|we|i|it|the\\s+\\w+|a\\s+\\w+)\\s+(?P<target>lead)\\s+(?:the|a|an|his|her|their|our|my|your|us|them|him|her|me|it|everyone|all|both|each|every|no|some|many|most|few|several|those|these)\\b",
     "suggest": "led",
-    "explanation": "'led' is the past tense of 'lead' (e.g., 'she led the group'). 'lead' is the present tense or the metal. This looks like a past-tense context."
+    "explanation": "'led' is the past tense of 'lead' ('she led the group'). 'lead' is the present tense or the metal."
   },
   {
     "id": "peaked_interest",
     "trigger": "peak",
-    "pattern": "\\bpeak(?:ed|s|ing)?\\s+(?:my|his|her|their|our|your|its|the|someone's|everyone's|anyone's|no one's|one's)\\s+(?:interest|curiosity|attention|appetite|desire|suspicion|enthusiasm|excitement|imagination|wonder|fascination)\\b",
+    "pattern": "\\b(?P<target>peak(?:ed|s|ing)?|peek(?:ed|s|ing)?)\\s+(?:my|his|her|their|our|your|its|the|someone's|everyone's|anyone's|no\\s+one's|one's)\\s+(?:interest|curiosity|attention|appetite|desire|suspicion|enthusiasm|excitement|imagination|wonder|fascination)\\b",
     "suggest": "piqued",
-    "explanation": "'Pique' means to arouse or stimulate ('it piqued her interest'). 'Peak' means to reach a maximum, and 'peek' means to glance. This is almost certainly meant to be 'piqued'."
+    "forms": {
+      "peak": "pique",
+      "peaks": "piques",
+      "peaked": "piqued",
+      "peaking": "piquing",
+      "peek": "pique",
+      "peeks": "piques",
+      "peeked": "piqued",
+      "peeking": "piquing"
+    },
+    "explanation": "'Pique' means to arouse or stimulate ('it piqued her interest'). 'Peak' means a summit/maximum, and 'peek' means to glance."
+  },
+  {
+    "id": "sneak_peak",
+    "trigger": "peak",
+    "pattern": "\\b(?:sneak|quick|brief|little|first|took\\s+a|take\\s+a|taking\\s+a|stole\\s+a|steal\\s+a|had\\s+a|have\\s+a)\\s+(?P<target>peak)\\b",
+    "suggest": "peek",
+    "explanation": "'Peek' means a quick look ('sneak peek', 'take a peek'). 'Peak' means the top of a mountain or a maximum point."
+  },
+  {
+    "id": "peaked_through",
+    "trigger": "peak",
+    "pattern": "\\b(?P<target>peaked|peaking)\\s+(?:through|around|over|under|into|inside|out\\s+of|out\\s+from|from\\s+behind|at\\s+him|at\\s+her|at\\s+them|at\\s+me)\\b",
+    "suggest": "peeked",
+    "forms": {
+      "peaked": "peeked",
+      "peaking": "peeking"
+    },
+    "explanation": "'Peek' means to look cautiously or secretly ('peeked through the blinds'). 'Peak' means to reach a maximum."
   },
   {
     "id": "free_reign",
-    "trigger": "reign",
-    "pattern": "\\bfree\\s+reign\\b",
+    "trigger": "free reign",
+    "pattern": "\\b(?P<target>free\\s+reign)\\b",
     "suggest": "free rein",
-    "explanation": "'Free rein' is the correct idiom — from horse riding, where loose reins allow the horse to move freely. 'Reign' refers to a monarch's rule."
+    "explanation": "'Free rein' is the correct idiom (from horse riding, letting the reins hang loose). 'Reign' refers to a monarch's rule."
+  },
+  {
+    "id": "reign_in",
+    "trigger": "reign",
+    "pattern": "\\b(?P<target>reign(?:ed|s|ing)?)\\s+(?:in|back)\\s+(?:his|her|their|my|our|your|its|the|that|those|in)\\b|\\b(?:took|grabbed|held|pulled|dropped|loosen|loosened|tighten|tightened|handed\\s+over)\\s+(?:the|his|her|their|my|our|your)\\s+(?P<target2>reigns)\\b",
+    "suggest": "rein",
+    "forms": {
+      "reign": "rein",
+      "reigns": "reins",
+      "reigned": "reined",
+      "reigning": "reining"
+    },
+    "explanation": "'Rein' refers to horse straps and control ('rein in your temper', 'took the reins'). 'Reign' means royal rule."
   },
   {
     "id": "pour_over",
     "trigger": "pour",
-    "pattern": "\\b(?:poured|pours|pour|pouring)\\s+over\\s+(?:the|a|an|his|her|their|our|my|your|its|every|each|this|that|those|these|old|new|ancient|dusty|thick|thin|faded|worn|open|closed|scattered|stacked|several|many|some|a\\s+few|the\\s+\\w+)\\s*\\w*\\s*(?:book|books|page|pages|map|maps|document|documents|letter|letters|report|reports|file|files|record|records|scroll|scrolls|manuscript|manuscripts|text|texts|note|notes|plan|plans|blueprint|blueprints|ledger|ledgers|journal|journals|diary|diaries|chart|charts|tome|tomes|volume|volumes|paper|papers|sheet|sheets|folder|folders|dossier|dossiers|evidence|data|information|details|list|lists|entry|entries|account|accounts|transcript|transcripts|archive|archives|photo|photos|photograph|photographs|image|images|map|maps)\\b",
+    "pattern": "\\b(?P<target>poured|pours|pour|pouring)\\s+over\\s+(?:the|a|an|his|her|their|our|my|your|its|every|each|this|that|those|these|several|many|some)\\s+(?:\\w+\\s+){0,3}(?:book|books|page|pages|map|maps|document|documents|letter|letters|report|reports|file|files|record|records|scroll|scrolls|manuscript|manuscripts|text|texts|note|notes|plan|plans|blueprint|blueprints|ledger|ledgers|journal|journals|diary|diaries|chart|charts|tome|tomes|volume|volumes|paper|papers|sheet|sheets|folder|folders|dossier|dossiers|evidence|data|information|details|list|lists|entry|entries|account|accounts|transcript|transcripts|archive|archives|photo|photos|photograph|photographs|image|images)\\b",
     "suggest": "pored",
-    "explanation": "'Pore over' means to study something closely ('she pored over the map'). 'Pour' means to flow or tip a liquid. This is almost certainly 'pored'."
+    "forms": {
+      "pour": "pore",
+      "pours": "pores",
+      "poured": "pored",
+      "pouring": "poring"
+    },
+    "explanation": "'Pore over' means to study something closely ('she pored over the map'). 'Pour' means to flow or tip a liquid."
+  },
+  {
+    "id": "pore_liquid",
+    "trigger": "pore",
+    "pattern": "\\b(?P<target>pored|pores|pore|poring)\\s+(?:the\\s+|a\\s+|some\\s+|more\\s+|out\\s+(?:the\\s+|a\\s+|some\\s+)?|himself\\s+a\\s+|herself\\s+a\\s+|them\\s+a\\s+|him\\s+a\\s+|her\\s+a\\s+)?(?:water|wine|coffee|tea|ale|beer|whiskey|whisky|brandy|rum|milk|juice|soup|broth|oil|rain|blood|drink|drinks|glass|cup|mug)\\b",
+    "suggest": "poured",
+    "forms": {
+      "pore": "pour",
+      "pores": "pours",
+      "pored": "poured",
+      "poring": "pouring"
+    },
+    "explanation": "'Pour' means to flow or dispense a liquid ('poured the wine'). 'Pore' means a tiny opening or to study closely."
   },
   {
     "id": "bare_with_me",
-    "trigger": "bare",
-    "pattern": "\\bbare\\s+with\\s+(?:me|us|him|her|them|it)\\b",
+    "trigger": "bare with",
+    "pattern": "\\b(?P<target>bare\\s+with)\\s+(?:me|us|him|her|them|it)\\b",
     "suggest": "bear with",
-    "explanation": "'Bear with me' means to be patient (to endure or tolerate). 'Bare' means naked or to expose. The correct idiom is 'bear with'."
+    "explanation": "'Bear with me' means to be patient (to endure or tolerate). 'Bare' means naked or uncovered."
+  },
+  {
+    "id": "bare_in_mind",
+    "trigger": "bare",
+    "pattern": "\\b(?P<target>bare|baring)\\s+(?:in\\s+mind|the\\s+(?:weight|burden|brunt|cost|responsibility|consequences|blame|scar|scars|mark|marks|grudge)|a\\s+(?:grudge|resemblance|burden|scar|mark)|witness|fruit|arms)\\b",
+    "suggest": "bear",
+    "forms": {
+      "bare": "bear",
+      "baring": "bearing"
+    },
+    "explanation": "'Bear' means to carry, endure, or hold ('bear in mind', 'bear the burden'). 'Bare' means uncovered or naked."
+  },
+  {
+    "id": "bear_hands_feet",
+    "trigger": "bear",
+    "pattern": "\\b(?:his|her|their|my|our|your|with)\\s+(?P<target>bear)\\s+(?:hands|feet|skin|arms|legs|chest|back|shoulders|head|knuckles|fingers|toes|bones|minimum|essentials|necessities|truth|facts)\\b",
+    "suggest": "bare",
+    "explanation": "'Bare' means uncovered or minimal ('bare hands', 'bare feet'). 'Bear' is the animal or the verb meaning to carry/endure."
   },
   {
     "id": "flair_flare",
     "trigger": "flare",
-    "pattern": "\\b(?:a|an|real|natural|innate|remarkable|particular|unique|special|certain|some|great|genuine|true|obvious|clear|definite|obvious)\\s+flare\\s+(?:for|of|with)\\b",
+    "pattern": "\\b(?:a|an|real|natural|innate|remarkable|particular|unique|special|certain|some|great|genuine|true|obvious|clear|definite)\\s+(?P<target>flare)\\s+(?:for|of|with)\\b",
     "suggest": "flair",
-    "explanation": "'Flair' means a natural talent or stylish quality ('a flair for drama'). 'Flare' means a burst of light or flame, or to spread outward. This context calls for 'flair'."
+    "explanation": "'Flair' means a natural talent or stylish quality ('a flair for drama'). 'Flare' means a burst of flame/light or to widen."
+  },
+  {
+    "id": "flare_nostrils_temper",
+    "trigger": "flair",
+    "pattern": "\\b(?:nostrils|temper|tempers|anger|rage|pain|flames|fire|sparks|light|lights|heat|skirts|skirt|cape|cloak|coat)\\s+(?P<target>flaired|flairs|flairing)\\b|\\b(?P<target2>flaired|flairs|flairing)\\s+(?:up|out|brightly|violently|suddenly)\\b",
+    "suggest": "flared",
+    "forms": {
+      "flaired": "flared",
+      "flairs": "flares",
+      "flairing": "flaring"
+    },
+    "explanation": "'Flare' means to burst out or widen ('nostrils flared', 'tempers flared'). 'Flair' means style or talent."
   },
   {
     "id": "farther_further_distance",
     "trigger": "further",
-    "pattern": "\\b(?:walked|ran|drove|rode|traveled|travelled|moved|pushed|pulled|stretched|reached|gone|go|going|away|back|down|up|along|ahead|behind|beyond|from here|from there|from home|from us|from me|from him|from her|from them)\\s+further\\b",
+    "pattern": "\\b(?:walked|ran|drove|rode|traveled|travelled|moved|pushed|pulled|stretched|reached|gone|go|going|away|back|down|up|along|ahead|behind|beyond|from\\s+here|from\\s+there|from\\s+home|from\\s+us|from\\s+me|from\\s+him|from\\s+her|from\\s+them)\\s+(?P<target>further)\\b",
     "suggest": "farther",
-    "explanation": "'Farther' refers to physical distance ('walked farther down the road'). 'Further' refers to degree or extent ('nothing further to say'). This looks like a physical distance context."
+    "explanation": "'Farther' refers to physical distance ('walked farther down the road'). 'Further' refers to degree or extent."
+  },
+  {
+    "id": "advice_as_verb",
+    "trigger": "advice",
+    "pattern": "\\b(?:i|we|they|you|he|she|to|would|will|can|could|should|must|strongly|highly|don't|didn't)\\s+(?P<target>advice)\\s+(?:you|him|her|them|us|me|against|that|otherwise)\\b",
+    "suggest": "advise",
+    "explanation": "'Advise' is the verb ('I advise you to wait'); 'advice' is the noun ('good advice')."
+  },
+  {
+    "id": "advise_as_noun",
+    "trigger": "advise",
+    "pattern": "\\b(?:good|bad|sound|wise|free|solicited|unsolicited|my|his|her|their|our|your|some|any|no|piece\\s+of|word\\s+of|take\\s+(?:my|his|her|their|our|your)|took\\s+(?:my|his|her|their|our|your)|give\\s+(?:me|him|her|them|us|you)|need\\s+some|want\\s+some)\\s+(?P<target>advise)\\b",
+    "suggest": "advice",
+    "explanation": "'Advice' is the noun ('take my advice'); 'advise' is the verb ('to advise someone')."
+  },
+  {
+    "id": "aloud_allowed",
+    "trigger": "allowed",
+    "pattern": "\\b(?:read|reading|spoke|speak|speaking|said|say|saying|thought|think|thinking|laughed|laugh|laughing|cried|cry|crying|groaned|sighed|whispered|muttered|mumbled|shouted|yelled|screamed|sang|sing|singing|prayed|pray|voiced|wondered)\\s+(?P<target>allowed)\\b",
+    "suggest": "aloud",
+    "explanation": "'Aloud' means audibly ('laughed aloud', 'read aloud'). 'Allowed' means permitted."
+  },
+  {
+    "id": "allowed_aloud",
+    "trigger": "aloud",
+    "pattern": "\\b(?:not|never|wasn't|weren't|isn't|aren't|am\\s+not|be|been|being|barely|only|strictly|legally|officially)\\s+(?P<target>aloud)\\s+(?:to|in|inside|out|outside|here|there|near)\\b",
+    "suggest": "allowed",
+    "explanation": "'Allowed' means permitted ('not allowed to enter'). 'Aloud' means out loud."
+  },
+  {
+    "id": "altar_alter",
+    "trigger": "alter",
+    "pattern": "\\b(?:at|before|upon|on|beside|near|approached|knelt\\s+(?:at|before)|sacrificed\\s+(?:at|on)|left\\s+at|stood\\s+(?:at|before))\\s+(?:the|an|a)\\s+(?:(?:stone|marble|bloody|ancient|sacred|high|wooden|golden|dark)\\s+)?(?P<target>alter)\\b",
+    "suggest": "altar",
+    "explanation": "'Altar' is a sacred table or shrine ('at the stone altar'). 'Alter' is a verb meaning to change."
+  },
+  {
+    "id": "aisle_isle",
+    "trigger": "isle",
+    "pattern": "\\b(?:down|up|along|across|in|blocked|blocking)\\s+(?:the|an|a)\\s+(?:(?:center|centre|middle|narrow|grocery|supermarket|church|cabin|bus|train|plane)\\s+)?(?P<target>isle)\\b",
+    "suggest": "aisle",
+    "explanation": "'Aisle' is a passage between rows ('walked down the aisle'). 'Isle' is an island."
+  },
+  {
+    "id": "allusion_illusion",
+    "trigger": "allusion",
+    "pattern": "\\b(?:optical|magical|visual|grand|elaborate|mere|simple|under\\s+the|under\\s+no|shattered\\s+the|broke\\s+the|cast\\s+an?|create\\s+an?|maintain\\s+the|give\\s+the)\\s+(?P<target>allusions?)\\b",
+    "suggest": "illusion",
+    "forms": {
+      "allusion": "illusion",
+      "allusions": "illusions"
+    },
+    "explanation": "'Illusion' is a false perception or trick ('optical illusion', 'under no illusion'). 'Allusion' is an indirect reference."
+  },
+  {
+    "id": "brake_break_car",
+    "trigger": "break",
+    "pattern": "\\b(?:slammed\\s+on|hit|jammed|stomped\\s+on|stepped\\s+on|pumped|applied|pressed|tapped|pulled|released|checked)\\s+(?:the|his|her|their|my|our|your)\\s+(?P<target>breaks?)\\b",
+    "suggest": "brakes",
+    "forms": {
+      "break": "brake",
+      "breaks": "brakes"
+    },
+    "explanation": "'Brake' is the device that slows a vehicle ('hit the brakes'). 'Break' means to fracture or pause."
+  },
+  {
+    "id": "coarse_course",
+    "trigger": "coarse",
+    "pattern": "\\b(?:of|in\\s+due|over\\s+the|during\\s+the|in\\s+the|changed|change|stay\\s+the|stayed\\s+the|off|on|collision|obstacle|crash|golf|main|first|second|natural|normal)\\s+(?P<target>coarse)\\b",
+    "suggest": "course",
+    "explanation": "'Course' means a path, sequence, or phrase ('of course', 'changed course'). 'Coarse' means rough in texture or manner."
+  },
+  {
+    "id": "course_texture",
+    "trigger": "course",
+    "pattern": "\\b(?P<target>course)\\s+(?:hair|wool|cloth|fabric|linen|burlap|sand|salt|gravel|skin|beard|voice|laughter|joke|jokes|language|manners|grain|bread|flour|rope|thread|blanket)\\b",
+    "suggest": "coarse",
+    "explanation": "'Coarse' means rough or unrefined ('coarse fabric', 'coarse sand'). 'Course' is a path or direction."
+  },
+  {
+    "id": "compliment_complement",
+    "trigger": "complement",
+    "pattern": "\\b(?:paid\\s+(?:him|her|me|them|us|you)\\s+a|pay\\s+(?:him|her|me|them|us|you)\\s+a|take\\s+it\\s+as\\s+a|took\\s+it\\s+as\\s+a|fishing\\s+for|fish\\s+for|backhanded|flattering|nice|kind|sweet|generous|sincere|empty|hollow)\\s+(?P<target>complements?)\\b",
+    "suggest": "compliment",
+    "forms": {
+      "complement": "compliment",
+      "complements": "compliments"
+    },
+    "explanation": "'Compliment' is praise ('paid her a compliment'). 'Complement' means something that completes or enhances another thing."
+  },
+  {
+    "id": "defuse_diffuse",
+    "trigger": "diffuse",
+    "pattern": "\\b(?P<target>diffuse|diffuses|diffused|diffusing)\\s+(?:the|a|an|this|that|any)\\s+(?:bomb|explosive|device|mine|grenade|trap|ambush|attack|situation|tension|tensions|argument|conflict|crisis|hostility|anger|fight|confrontation|standoff|threat|feud|dispute|panic|scandal)\\b",
+    "suggest": "defuse",
+    "forms": {
+      "diffuse": "defuse",
+      "diffuses": "defuses",
+      "diffused": "defused",
+      "diffusing": "defusing"
+    },
+    "explanation": "'Defuse' means to disarm or make less tense ('defuse the tension'). 'Diffuse' means to spread out or scatter."
+  },
+  {
+    "id": "desert_dessert",
+    "trigger": "desert",
+    "pattern": "\\b(?:for|after|skip|skipped|order|ordered|serve|served|eat|ate|eating|chocolate|sweet|delicious|rich|favorite|favourite|homemade)\\s+(?P<target>deserts?)\\b",
+    "suggest": "dessert",
+    "forms": {
+      "desert": "dessert",
+      "deserts": "desserts"
+    },
+    "explanation": "'Dessert' is the sweet course after a meal ('chocolate dessert'). 'Desert' is an arid region or to abandon."
+  },
+  {
+    "id": "discreet_discrete",
+    "trigger": "discrete",
+    "pattern": "\\b(?:be|being|was|were|remained|stayed|stay|keep\\s+it|kept\\s+it|very|quite|most|remarkably|politely|quietly|tactfully)\\s+(?P<target>discrete)\\b|\\b(?P<target2>discrete)\\s+(?:inquiry|inquiries|glance|nod|cough|whisper|meeting|exit|manner|distance|way|silence)\\b",
+    "suggest": "discreet",
+    "explanation": "'Discreet' means careful, subtle, or tactful ('be discreet'). 'Discrete' means separate or distinct."
+  },
+  {
+    "id": "dual_duel",
+    "trigger": "dual",
+    "pattern": "\\b(?:fought|fight|fighting|challenged\\s+(?:him|her|me|them|us|you)\\s+to|challenge\\s+(?:him|her|me|them|us|you)\\s+to|won|lost|sword|pistol|gun|wizard|honor|honour|deadly|fatal)\\s+(?:a\\s+)?(?P<target>dual)\\b",
+    "suggest": "duel",
+    "explanation": "'Duel' is a formal combat between two opponents ('fought a duel'). 'Dual' means having two parts."
+  },
+  {
+    "id": "elicit_illicit",
+    "trigger": "illicit",
+    "pattern": "\\b(?:to|would|will|can|could|might|may|did|didn't|failed\\s+to|trying\\s+to|tried\\s+to|meant\\s+to|designed\\s+to|hoped\\s+to)\\s+(?P<target>illicit)\\s+(?:a|an|any|some|no|the|his|her|their)\\b",
+    "suggest": "elicit",
+    "explanation": "'Elicit' is a verb meaning to draw out a response ('elicit a smile'). 'Illicit' is an adjective meaning illegal or forbidden."
+  },
+  {
+    "id": "hoard_horde",
+    "trigger": "hoard",
+    "pattern": "\\b(?:a|the|an|entire|massive|huge|vast|screaming|raging|advancing|swarming|relentless|endless|angry|hungry|undead)\\s+(?P<target>hoards?)\\s+of\\s+(?:people|men|women|soldiers|warriors|guards|knights|enemies|foes|invaders|raiders|bandits|pirates|thieves|assassins|rebels|cultists|orcs|goblins|zombies|ghosts|spirits|wraiths|vampires|skeletons|ghouls|trolls|dragons|monsters|creatures|beasts|demons|wolves|rats|insects|locusts|flies|bees|fans|tourists|shoppers|reporters|children|kids)\\b",
+    "suggest": "horde",
+    "forms": {
+      "hoard": "horde",
+      "hoards": "hordes"
+    },
+    "explanation": "'Horde' is a large crowd or swarm ('a horde of enemies'). 'Hoard' is a hidden stash of treasure or supplies."
+  },
+  {
+    "id": "horde_treasure",
+    "trigger": "horde",
+    "pattern": "\\b(?:dragon's|dragon|secret|hidden|vast|massive|ancient|golden|treasure|gold|pirate|king's)\\s+(?P<target>horde)\\b|\\b(?P<target2>horde)\\s+of\\s+(?:gold|silver|coins|jewels|gems|treasure|wealth|loot|supplies|food|weapons|books|artifacts|artefacts)\\b",
+    "suggest": "hoard",
+    "explanation": "'Hoard' is a hidden stash of treasure or supplies ('a dragon's hoard'). 'Horde' is a large crowd."
+  },
+  {
+    "id": "mantel_mantle",
+    "trigger": "mantle",
+    "pattern": "\\b(?:fireplace|stone|wooden|marble|brick|chimney)\\s+(?P<target>mantle)\\b|\\b(?:on|above|over|against|along|from)\\s+the\\s+(?P<target2>mantle)\\b(?=\\s+(?:sat|stood|hung|rested|lay|was|were|clock|piece|above|over|of\\s+the\\s+fireplace)|\\s*[,.!?])",
+    "suggest": "mantel",
+    "explanation": "'Mantel' is the shelf above a fireplace. 'Mantle' is a cloak or symbolic responsibility ('take up the mantle')."
+  },
+  {
+    "id": "phase_faze",
+    "trigger": "phase",
+    "pattern": "\\b(?:didn't|doesn't|don't|won't|wouldn't|couldn't|can't|never|hardly|barely|nothing|not)\\s+(?P<target>phase|phased)\\s+(?:him|her|me|us|them|you|it)\\b|\\b(?:wasn't|weren't|isn't|aren't|seemed|looked|remained|completely|totally|utterly)\\s+(?P<target2>unphased|phased\\s+by)\\b",
+    "suggest": "faze",
+    "forms": {
+      "phase": "faze",
+      "phased": "fazed",
+      "unphased": "unfazed",
+      "phased by": "fazed by"
+    },
+    "explanation": "'Faze' means to disturb or rattle ('didn't faze him', 'unfazed'). 'Phase' is a stage in a cycle."
+  },
+  {
+    "id": "plain_plane_sight",
+    "trigger": "plane",
+    "pattern": "\\b(?:in|out\\s+in)\\s+(?P<target>plane\\s+site)\\b|\\b(?:in|out\\s+in)\\s+(?P<target2>plane)\\s+(?:sight|view|daylight|english|clothes|air)\\b|\\b(?P<target3>plane)\\s+and\\s+simple\\b",
+    "suggest": "plain",
+    "forms": {
+      "plane site": "plain sight",
+      "plane": "plain"
+    },
+    "explanation": "'Plain' means clear, simple, or flat land ('in plain sight'). 'Plane' is an aircraft, flat geometric surface, or woodworking tool."
+  },
+  {
+    "id": "principal_principle",
+    "trigger": "principal",
+    "pattern": "\\b(?:on|matter\\s+of|woman\\s+of|man\\s+of|person\\s+of|people\\s+of|guiding|basic|fundamental|core|moral|ethical|first|general|in)\\s+(?P<target>principals?)\\b",
+    "suggest": "principle",
+    "forms": {
+      "principal": "principle",
+      "principals": "principles"
+    },
+    "explanation": "'Principle' is a fundamental rule or belief ('a matter of principle', 'moral principles'). 'Principal' means main/primary or a school head."
+  },
+  {
+    "id": "role_roll",
+    "trigger": "roll",
+    "pattern": "\\b(?:played|play|playing|plays|took\\s+on|take\\s+on|assumed|assume|filled|fill|leading|lead|starring|major|minor|key|vital|crucial|central|important|supporting|active|passive)\\s+(?:a\\s+|the\\s+|his\\s+|her\\s+|their\\s+|my\\s+|our\\s+|your\\s+)?(?P<target>roll)\\s+(?:in|of|as)\\b",
+    "suggest": "role",
+    "explanation": "'Role' is a part played by a person or actor ('played a major role in'). 'Roll' means to turn over or a list/bread."
+  },
+  {
+    "id": "sight_site",
+    "trigger": "site",
+    "pattern": "\\b(?:out\\s+of|in\\s+plain|in\\s+full|within|beyond|into|from|at\\s+first|on|caught|catch|catching|lost|lose|losing|kept|keep|keeping|vanished\\s+from|disappeared\\s+from|faded\\s+from|a\\s+welcome|a\\s+sorry|a\\s+terrible|a\\s+horrible|a\\s+beautiful|a\\s+strange|a\\s+familiar)\\s+(?P<target>site)\\b",
+    "suggest": "sight",
+    "explanation": "'Sight' refers to vision or something seen ('out of sight', 'caught sight of'). 'Site' is a physical location or website."
+  },
+  {
+    "id": "site_location",
+    "trigger": "sight",
+    "pattern": "\\b(?:construction|building|burial|crash|crime|excavation|dig|camp|launch|landing|battle|historical|sacred|web|dump)\\s+(?P<target>sights?)\\b",
+    "suggest": "site",
+    "forms": {
+      "sight": "site",
+      "sights": "sites"
+    },
+    "explanation": "'Site' is a physical location ('crime site', 'burial site'). 'Sight' refers to vision."
+  },
+  {
+    "id": "stationary_stationery",
+    "trigger": "stationery",
+    "pattern": "\\b(?:remained|remain|stood|stand|standing|stayed|stay|kept|keep|completely|perfectly|totally|dead|held|hold|bike|bicycle|target|object|guard|position)\\s+(?P<target>stationery)\\b",
+    "suggest": "stationary",
+    "explanation": "'Stationary' means not moving ('stood stationary'). 'Stationery' refers to writing paper and envelopes."
+  },
+  {
+    "id": "waist_waste",
+    "trigger": "waste",
+    "pattern": "\\b(?:around|about|at|by|across|below|above|from|grabbed|wrapped\\s+(?:his|her|their|my|our|your)\\s+arms?\\s+around|slipped\\s+(?:his|her|their|my|our|your)\\s+arm\\s+around|hand\\s+on|hands\\s+on|belt\\s+around|sash\\s+around|tied\\s+around)\\s+(?:my|his|her|their|our|your|the)\\s+(?P<target>waste)\\b",
+    "suggest": "waist",
+    "explanation": "'Waist' is the middle part of the body ('around her waist'). 'Waste' means garbage or squandering."
+  },
+  {
+    "id": "waste_of_time",
+    "trigger": "waist",
+    "pattern": "\\b(?:a|complete|total|utter|huge|colossal|massive|terrible|sad|what\\s+a|go\\s+to|went\\s+to|laid|lay|laying)\\s+(?P<target>waist)\\s+(?:of|to)\\b",
+    "suggest": "waste",
+    "explanation": "'Waste' means squandering or ruin ('a waste of time', 'lay waste to'). 'Waist' is the middle of the body."
+  },
+  {
+    "id": "wary_weary",
+    "trigger": "weary",
+    "pattern": "\\b(?P<target>weary)\\s+of\\s+(?:strangers|traps|danger|him|her|them|me|us|you|the\\s+(?:dark|woods|forest|guards|soldiers|king|queen|stranger|shadows|crowd|police|wolves|beasts|trap|ambush)|getting\\s+caught|being\\s+seen|trusting)\\b",
+    "suggest": "wary",
+    "explanation": "'Wary' means cautious or watchful ('wary of strangers'). 'Weary' means exhausted or tired of something."
+  },
+  {
+    "id": "weather_whether",
+    "trigger": "weather",
+    "pattern": "\\b(?P<target>weather)\\s+or\\s+not\\b|\\b(?:wonder|wondered|wondering|know|knew|knowing|unsure|uncertain|doubt|doubted|decide|decided|deciding|tell|told|telling|ask|asked|asking|matter|mattered|care|cared|caring|depends\\s+on|depending\\s+on|regardless\\s+of|question\\s+of)\\s+(?P<target2>weather)\\b",
+    "suggest": "whether",
+    "explanation": "'Whether' introduces alternatives or doubt ('whether or not', 'wondered whether'). 'Weather' is atmospheric conditions."
+  },
+  {
+    "id": "wreak_havoc",
+    "trigger": "wreck",
+    "pattern": "\\b(?P<target>wreck|wrecks|wrecked|wrecking)\\s+(?:havoc|vengeance|revenge|chaos|mayhem|destruction)\\b",
+    "suggest": "wreak",
+    "forms": {
+      "wreck": "wreak",
+      "wrecks": "wreaks",
+      "wrecked": "wreaked",
+      "wrecking": "wreaking"
+    },
+    "explanation": "'Wreak' means to inflict or cause ('wreak havoc', 'wreak vengeance'). 'Wreck' means to destroy or crash."
+  },
+  {
+    "id": "modal_of",
+    "trigger": "of",
+    "pattern": "\\b(?P<target>(?:could|would|should|must|might|may|couldn't|wouldn't|shouldn't|mustn't|mightn't)\\s+of)\\b(?!\\s+(?:course|all|the|a|an|his|her|their|my|our|your|this|that|these|those|us|them|him|her|me|you|it))",
+    "suggest": "could have",
+    "forms": {
+      "could of": "could have",
+      "would of": "would have",
+      "should of": "should have",
+      "must of": "must have",
+      "might of": "might have",
+      "may of": "may have",
+      "couldn't of": "couldn't have",
+      "wouldn't of": "wouldn't have",
+      "shouldn't of": "shouldn't have",
+      "mustn't of": "mustn't have",
+      "mightn't of": "mightn't have"
+    },
+    "explanation": "Use 'have' (or the contraction like 'could've'), not 'of', after modal verbs."
+  },
+  {
+    "id": "baited_breath",
+    "trigger": "baited breath",
+    "pattern": "\\b(?P<target>baited\\s+breath)\\b",
+    "suggest": "bated breath",
+    "explanation": "'Bated breath' means holding one's breath in suspense (short for 'abated'). 'Baited' refers to a hook or trap."
+  },
+  {
+    "id": "tow_the_line",
+    "trigger": "tow the line",
+    "pattern": "\\b(?P<target>tow(?:ed|s|ing)?\\s+the\\s+line)\\b",
+    "suggest": "toe the line",
+    "forms": {
+      "tow the line": "toe the line",
+      "tows the line": "toes the line",
+      "towed the line": "toed the line",
+      "towing the line": "toeing the line"
+    },
+    "explanation": "'Toe the line' means to conform to rules (standing with toes on a starting line), not 'tow'."
+  },
+  {
+    "id": "beckon_call",
+    "trigger": "beckon call",
+    "pattern": "\\b(?P<target>beckon\\s+call)\\b",
+    "suggest": "beck and call",
+    "explanation": "The idiom is 'beck and call' (ready to obey any gesture or call), not 'beckon call'."
+  },
+  {
+    "id": "intensive_purposes",
+    "trigger": "for all intensive purposes",
+    "pattern": "\\b(?P<target>for\\s+all\\s+intensive\\s+purposes)\\b",
+    "suggest": "for all intents and purposes",
+    "explanation": "The standard idiom is 'for all intents and purposes'."
+  },
+  {
+    "id": "nip_in_the_butt",
+    "trigger": "nip it in the butt",
+    "pattern": "\\b(?P<target>nip(?:ped|s|ping)?\\s+(?:it|this|that)\\s+in\\s+the\\s+butt)\\b",
+    "suggest": "nip it in the bud",
+    "forms": {
+      "nip it in the butt": "nip it in the bud",
+      "nip this in the butt": "nip this in the bud",
+      "nip that in the butt": "nip that in the bud",
+      "nips it in the butt": "nips it in the bud",
+      "nipped it in the butt": "nipped it in the bud",
+      "nipping it in the butt": "nipping it in the bud"
+    },
+    "explanation": "The idiom is 'nip it in the bud' (stopping a problem before it blooms)."
+  },
+  {
+    "id": "mute_point",
+    "trigger": "mute point",
+    "pattern": "\\b(?P<target>mute\\s+point)\\b",
+    "suggest": "moot point",
+    "explanation": "'Moot point' means a debatable or irrelevant issue. 'Mute' means silent."
+  },
+  {
+    "id": "piece_of_mind",
+    "trigger": "piece of mind",
+    "pattern": "\\b(?:for|give\\s+(?:me|him|her|them|us|you)|gave\\s+(?:me|him|her|them|us|you)|bring|brought|find|found|some|any|no|my|his|her|their|our|your)\\s+(?P<target>piece\\s+of\\s+mind)\\b",
+    "suggest": "peace of mind",
+    "explanation": "'Peace of mind' means mental calm or reassurance. ('Give someone a piece of your mind' means to scold them.)"
+  },
+  {
+    "id": "case_and_point",
+    "trigger": "case and point",
+    "pattern": "\\b(?P<target>case\\s+and\\s+point)\\b",
+    "suggest": "case in point",
+    "explanation": "The standard idiom is 'case in point' (an illustrative example)."
+  },
+  {
+    "id": "apart_a_part",
+    "trigger": "a part from",
+    "pattern": "\\b(?P<target>a\\s+part\\s+from)\\b",
+    "suggest": "apart from",
+    "explanation": "'Apart from' means aside from or separated from. 'A part of' means a piece or member of something."
   }
 ]

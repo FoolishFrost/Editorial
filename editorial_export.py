@@ -15,6 +15,8 @@ from editorial_config import (
     EDITOR_MODE_PUNCT,
     EDITOR_MODE_FILTER,
     EDITOR_MODE_ARCH,
+    EDITOR_MODE_SPELL,
+    EDITOR_MODE_CONSISTENCY,
 )
 
 from filter_analyzer import (
@@ -37,7 +39,7 @@ def collect_export_ranges(
     if mode == EDITOR_MODE_EMOTION:
         if not app._emotion_update_needed and app._emotion_hits:
             return sorted([(ws, we, "emotion") for ws, we in app._emotion_hits], key=lambda x: x[0])
-        hits = analyze_emotion_words(text)
+        hits = analyze_emotion_words(text, pov_names=pov_names)
         if hasattr(app, "_mode_ignore_subsystem"):
             hits = app._mode_ignore_subsystem.filter_hits("emotion_catcher", text, hits)
         return sorted(
@@ -48,7 +50,8 @@ def collect_export_ranges(
         if not app._echo_update_needed and app._echo_hits:
             return sorted([(ws, we, "echo") for ws, we in app._echo_hits], key=lambda x: x[0])
         from mode_echo_radar import analyze_echo_radar
-        result = analyze_echo_radar(text, app._echo_focus_window_words)
+        ignore_pov = pov_names if (getattr(app, "_echo_ignore_pov_var", None) and app._echo_ignore_pov_var.get()) else None
+        result = analyze_echo_radar(text, app._echo_focus_window_words, ignore_words=ignore_pov)
         return sorted(
             [(ws, we, "echo") for ws, we in result["ranges"]],
             key=lambda x: x[0],
@@ -112,7 +115,7 @@ def collect_export_ranges(
                 [(ws, we, "orange") for ws, we in app._weak_mod_hits],
                 key=lambda x: x[0],
             )
-        hits_raw = analyze_weak_modifiers(text)
+        hits_raw = analyze_weak_modifiers(text, pov_names=pov_names)
         if hasattr(app, "_mode_ignore_subsystem"):
             hits_raw = app._mode_ignore_subsystem.filter_hits("weak_modifiers", text, hits_raw)
         return sorted(
@@ -154,6 +157,22 @@ def collect_export_ranges(
             text = app._mask_dialogue_text(text)
         from filter_analyzer import analyze_sentence_architecture
         return sorted(analyze_sentence_architecture(text), key=lambda x: x[0])
+    if mode == EDITOR_MODE_SPELL:
+        ranges: list[tuple[int, int, str]] = []
+        misspelled = app._spellcheck_subsystem.check_spelling(text, pov_names=pov_names)
+        for ws, we in misspelled:
+            ranges.append((ws, we, "misspelled"))
+        if getattr(app, "_highlight_word_confusions", True):
+            confusions = app._spellcheck_subsystem.check_word_confusion(text)
+            for ws, we, _sug, _exp in confusions:
+                ranges.append((ws, we, "word_confusion"))
+        return sorted(ranges, key=lambda x: x[0])
+    if mode == EDITOR_MODE_CONSISTENCY:
+        from mode_consistency import analyze_consistency
+        ignored = getattr(app, "_consistency_ignored_groups", set())
+        check_cap = bool(app._consistency_check_cap_var.get()) if getattr(app, "_consistency_check_cap_var", None) else True
+        result = analyze_consistency(text, ignored_groups=ignored, check_capitalization=check_cap)
+        return sorted([(ws, we, "consistency_hit") for ws, we in result["ranges"]], key=lambda x: x[0])
     return []
 
 
@@ -211,6 +230,9 @@ def build_rtf_export(text: str, ranges: list[tuple[int, int, str]]) -> str:
         "cliche_hit": (13, 14),       # #80cbc4 on #004d40
         "redundancy_hit": (15, 16),   # #ffee58 on #4d4d00
         "passive_voice_hit": (17, 18),# #f06292 on #4a0024
+        "misspelled": (1, 2),         # RED_FG on RED_BG
+        "word_confusion": (7, 8),     # BLUE_FG on BLUE_BG
+        "consistency_hit": (7, 8),    # BLUE_FG on BLUE_BG
         # Arch: Normal tags
         "arch_subject_first":          (19, 20),   # #a8c8f8 on #1e2d3e
         "arch_participial_launch":     (21, 22),   # #f9d87a on #382d10
@@ -236,7 +258,7 @@ def build_rtf_export(text: str, ranges: list[tuple[int, int, str]]) -> str:
             chunks.append(rtf_escape(text[pos:start]))
         word = rtf_escape(text[start:end])
         cf, highlight = level_colors.get(level, (1, 2))
-        underline = level in {"quote", "dash", "ellipsis", "loud", "echo", "typography", "dialogue_tag"}
+        underline = level in {"quote", "dash", "ellipsis", "loud", "echo", "typography", "dialogue_tag", "misspelled", "word_confusion", "consistency_hit"}
         is_arch_stacked = False
         prefix = r"{\cf" + str(cf) + r"\highlight" + str(highlight) + " "
         if underline or is_arch_stacked:

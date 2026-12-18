@@ -17,14 +17,26 @@ _DEFAULT_REDUNDANCIES = [
     "shook his head", "shook her head"
 ]
 
+
+def _compile_combined_regex(phrases: list[str]) -> re.Pattern[str] | None:
+    cleaned = sorted(
+        {p.strip().replace("\u2019", "'") for p in phrases if p and p.strip()},
+        key=len,
+        reverse=True,
+    )
+    if not cleaned:
+        return None
+    return re.compile(r"\b(?:" + "|".join(re.escape(p) for p in cleaned) + r")\b", re.IGNORECASE)
+
+
 REDUNDANCIES_LIST = load_or_create_list("redundancies.txt", _DEFAULT_REDUNDANCIES)
-_REDUNDANCIES_REGEXES = [re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE) for phrase in REDUNDANCIES_LIST]
+_COMBINED_REDUNDANCY_RE = _compile_combined_regex(REDUNDANCIES_LIST)
 
 
 def reload_redundancies() -> None:
-    global REDUNDANCIES_LIST, _REDUNDANCIES_REGEXES
+    global REDUNDANCIES_LIST, _COMBINED_REDUNDANCY_RE
     REDUNDANCIES_LIST = load_or_create_list("redundancies.txt", _DEFAULT_REDUNDANCIES)
-    _REDUNDANCIES_REGEXES = [re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE) for phrase in REDUNDANCIES_LIST]
+    _COMBINED_REDUNDANCY_RE = _compile_combined_regex(REDUNDANCIES_LIST)
 
 
 def analyze_redundancies(
@@ -32,26 +44,26 @@ def analyze_redundancies(
     progress_callback: Callable[[int], None] | None = None,
 ) -> list[tuple[int, int, str]]:
     """Return redundancy matches as (start, end, class) tuples."""
-    if not text.strip():
+    if not text.strip() or _COMBINED_REDUNDANCY_RE is None:
         if progress_callback is not None:
             progress_callback(100)
         return []
 
+    # Normalize curly apostrophes 1:1 so offsets remain exact.
+    norm_text = text.replace("\u2019", "'")
     hits: list[tuple[int, int, str]] = []
-
     total_chars = max(1, len(text))
     last_progress = -1
 
-    for i, regex in enumerate(_REDUNDANCIES_REGEXES):
-        for match in regex.finditer(text):
-            hits.append((match.start(), match.end(), "redundancy_hit"))
+    for match in _COMBINED_REDUNDANCY_RE.finditer(norm_text):
+        hits.append((match.start(), match.end(), "redundancy_hit"))
         if progress_callback is not None:
-            pct = max(1, min(100, int((i / len(_REDUNDANCIES_REGEXES)) * 100)))
+            pct = max(1, min(99, int((match.end() / total_chars) * 100)))
             if pct != last_progress:
                 progress_callback(pct)
                 last_progress = pct
 
-    if progress_callback is not None and last_progress < 100:
+    if progress_callback is not None:
         progress_callback(100)
 
-    return sorted(set(hits), key=lambda x: x[0])
+    return hits

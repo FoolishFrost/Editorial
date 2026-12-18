@@ -3,14 +3,48 @@
 import re
 from typing import Callable, Any
 from spacy.lang.en.stop_words import STOP_WORDS
+from analysis_utils import expand_pov_name_tokens
 
 _WORD_RE = re.compile(r"[A-Za-z]+(?:['\u2019][A-Za-z]+)?")
+
+_FILLER_WORDS: frozenset[str] = frozenset({
+    "um", "uh", "hmm", "ah", "oh", "okay", "ok", "like",
+    "well", "just", "really", "very", "quite", "actually",
+    "basically", "literally", "perhaps", "maybe",
+})
+_BLOCKED_WORDS: frozenset[str] = frozenset(
+    w.replace("\u2019", "'") for w in STOP_WORDS
+) | _FILLER_WORDS
+
+
+def _light_stem(word: str) -> str:
+    """Fast, conservative stemmer for grouping simple plural/verb echoes (sword/swords, walked/walking)."""
+    if "'" in word or len(word) < 5:
+        return word
+    if word.endswith("ies") and len(word) > 5:
+        return word[:-3] + "y"
+    if word.endswith("ing") and len(word) > 6:
+        base = word[:-3]
+        if len(base) >= 4 and base[-1] == base[-2] and base[-1] not in "lsz":
+            return base[:-1]
+        return base
+    if word.endswith("ed") and len(word) > 5:
+        base = word[:-2]
+        if len(base) >= 4 and base[-1] == base[-2] and base[-1] not in "lsz":
+            return base[:-1]
+        return base
+    if word.endswith("es") and len(word) > 5 and word[-3] in ("s", "x", "z", "h"):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) >= 5:
+        return word[:-1]
+    return word
 
 
 def analyze_echo_radar(
     content: str,
     window_words: int,
     progress_callback: Callable[[int], None] | None = None,
+    ignore_words: set[str] | None = None,
 ) -> dict[str, Any]:
     """Scans for identical word stems occurring within a moving word window sensitivity."""
     if not content.strip():
@@ -18,22 +52,21 @@ def analyze_echo_radar(
             progress_callback(100)
         return {"ranges": [], "word_counts": {}, "token_hits": [], "groups": {}}
 
-    filler_words = {
-        "um", "uh", "hmm", "ah", "oh", "okay", "ok", "like",
-        "well", "just", "really", "very", "quite", "actually",
-        "basically", "literally", "perhaps", "maybe",
-    }
-    blocked_words = {w.replace("\u2019", "'") for w in STOP_WORDS}
-    blocked_words.update(filler_words)
+    extra_ignored = expand_pov_name_tokens(ignore_words)
+    extra_ignored_stems = {_light_stem(w) for w in extra_ignored} if extra_ignored else set()
 
     tokens: list[tuple[str, int, int, int]] = []
     total_chars = max(1, len(content))
     for i, m in enumerate(_WORD_RE.finditer(content)):
         word = m.group(0).lower().replace("\u2019", "'")
         clean = word.replace("'", "")
-        # Filter: length >= 4, alphabetic characters, and not a stop/filler word
-        if clean.isalpha() and len(clean) >= 4 and word not in blocked_words:
-            tokens.append((word, m.start(), m.end(), len(tokens)))
+        # Filter: length >= 4, alphabetic characters, and not a stop/filler/ignored word
+        if clean.isalpha() and len(clean) >= 4 and word not in _BLOCKED_WORDS:
+            base_word = word.split("'", 1)[0] if "'" in word else word
+            if extra_ignored and (word in extra_ignored or base_word in extra_ignored or _light_stem(base_word) in extra_ignored_stems):
+                pass
+            else:
+                tokens.append((_light_stem(word), m.start(), m.end(), len(tokens)))
         if progress_callback is not None and i % 250 == 0:
             progress_callback(int((m.end() / total_chars) * 55))
 

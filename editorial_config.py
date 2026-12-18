@@ -1,7 +1,7 @@
 """editorial_config.py — Static configurations, parameters, and style schemes."""
 
 APP_NAME = "Editorial"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.7.1"
 COMPANY_NAME = "Foolish Designs"
 CREATOR_NAME = "John Bowden"
 SUPPORT_EMAIL = "johnbowden@foolishdesigns.com"
@@ -80,21 +80,26 @@ EDITOR_MODE_REDUNDANCY = "redundancies"
 EDITOR_MODE_PASSIVE = "passive_voice"
 EDITOR_MODE_ARCH = "sentence_architecture"
 EDITOR_MODE_SPELL = "spelling_checker"
+EDITOR_MODE_CONSISTENCY = "consistency_checker"
 
 EDITOR_MODES: list[tuple[str, str]] = [
     ("Editor Off", EDITOR_MODE_OFF),
+    # Line Edit / Immersion
     ("Filter Words", EDITOR_MODE_FILTER),
-    ("Weak Modifiers", EDITOR_MODE_WEAK),
-    ("Punctuation", EDITOR_MODE_PUNCT),
-    ("Dialogue Tags", EDITOR_MODE_DTAG),
     ("Emotion Catcher", EDITOR_MODE_EMOTION),
-    ("Proximity Echo Radar", EDITOR_MODE_ECHO),
+    ("Passive Voice", EDITOR_MODE_PASSIVE),
+    ("Weak Modifiers", EDITOR_MODE_WEAK),
+    # Rhythm & Repetition
     ("Rhythm & Pacing", EDITOR_MODE_PACING),
+    ("Sentence Architecture", EDITOR_MODE_ARCH),
+    ("Proximity Echo Radar", EDITOR_MODE_ECHO),
     ("Cliches", EDITOR_MODE_CLICHE),
     ("Redundancies", EDITOR_MODE_REDUNDANCY),
-    ("Passive Voice", EDITOR_MODE_PASSIVE),
-    ("Sentence Architecture", EDITOR_MODE_ARCH),
+    # Copyedit / Mechanics
+    ("Dialogue Tags", EDITOR_MODE_DTAG),
+    ("Punctuation", EDITOR_MODE_PUNCT),
     ("Spelling Checker", EDITOR_MODE_SPELL),
+    ("Consistency Checker", EDITOR_MODE_CONSISTENCY),
 ]
 
 ARCH_TAG_STYLES: tuple[tuple[str, str, str, bool], ...] = (

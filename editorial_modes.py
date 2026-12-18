@@ -91,6 +91,7 @@ class ModeSubsystem:
         self._lbl_filter.config(text="Weak modifiers - analyzing...")
 
         content = self.text.get("1.0", "end-1c")
+        pov_names = self._get_all_pov_names()
         self._clear_weak_modifiers()
 
         def worker() -> None:
@@ -99,7 +100,7 @@ class ModeSubsystem:
                     ui_pct = 2 + int((max(0, min(100, raw_pct)) / 100) * 52)
                     self.root.after(0, lambda p=ui_pct: self._set_editor_progress(p, "Weak"))
 
-                hits = analyze_weak_modifiers(content, progress_callback=on_scan_progress)
+                hits = analyze_weak_modifiers(content, progress_callback=on_scan_progress, pov_names=pov_names)
                 if hasattr(self, "_mode_ignore_subsystem"):
                     hits = self._mode_ignore_subsystem.filter_hits("weak_modifiers", content, hits)
                 self.root.after(0, lambda: self._complete_weak_mod_analysis(run_id, hits, None))
@@ -489,6 +490,11 @@ class ModeSubsystem:
             self._mark_passive_voice_needs_update()
         elif getattr(self, "_arch_active", False):
             self._mark_arch_needs_update()
+        elif getattr(self, "_consistency_active", False):
+            self._mark_consistency_needs_update()
+
+        if getattr(self, "_analysis_visible", False) and getattr(self, "_ngram_matches", None):
+            self._mark_ngram_stale()
 
     def _on_filter_refresh_clicked(self) -> None:
         if self._is_editor_processing():
@@ -537,6 +543,14 @@ class ModeSubsystem:
         if getattr(self, "_arch_active", False):
             self._arch_update_needed = False
             self._run_arch_mode()
+            return
+        if getattr(self, "_spellcheck_active", False):
+            self._spellcheck_update_needed = False
+            self._run_spellchecker()
+            return
+        if getattr(self, "_consistency_active", False):
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
             return
 
     def _finish_filter_processing(self) -> None:

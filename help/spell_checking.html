@@ -248,21 +248,19 @@ code {
         <p><strong>How it works</strong>: Real-time checks underline spelling errors with red squiggles. Right-clicking a flagged word opens a menu with spelling alternatives, an option to ignore the word for the session, add it permanently to your custom dictionary, or add it to your POV Names list.</p>
 
         <h2>Word Confusion Detection</h2>
-        <p>In addition to standard spell checking, the Spelling Checker also detects commonly confused word pairs that are correctly spelled but wrongly used. These are flagged with an orange underline and a right-click explanation and suggestion.</p>
-        <p>Detection uses two layers: fast regex rules for unambiguous fixed patterns, and spaCy part-of-speech analysis for context-sensitive cases where the grammar of the surrounding sentence is needed to make a reliable judgment.</p>
+        <p>In addition to standard spell checking, the Spelling Checker also detects commonly confused words, homophones, and misused idioms that are correctly spelled but wrongly used in context. These are flagged with a blue underline and a right-click explanation and case-aware suggestion.</p>
+        <p>Detection uses two layers: high-precision regex rules (supporting both straight and curly apostrophes, inflected forms, and multi-word idioms) and spaCy part-of-speech analysis for context-sensitive grammar checks.</p>
 
-        <h3>Detected Pairs</h3>
+        <h3>Detected Categories</h3>
         <ul>
-            <li><strong>their / there / they're</strong> — Flags <em>their</em> used where existential <em>there</em> is needed (e.g. "their was a noise"), and <em>there</em> used as a possessive before a noun (e.g. "there coats"). Also catches <em>they're</em> before a noun where <em>their</em> is meant.</li>
-            <li><strong>its / it's</strong> — Flags <em>its</em> before a verb or auxiliary where the contraction is likely intended (e.g. "its raining"), and <em>it's</em> before possessive nouns (e.g. "it's tail").</li>
-            <li><strong>your / you're</strong> — Flags <em>your</em> immediately before a verb (e.g. "your going"), where <em>you're</em> is likely the intent.</li>
-            <li><strong>then / than</strong> — Flags <em>then</em> after a comparative adjective or adverb (e.g. "better then" → "better than").</li>
-            <li><strong>loose / lose</strong> — Flags <em>loose</em> when used as a verb (e.g. "don't loose it" → "don't lose it").</li>
-            <li><strong>passed / past</strong> — Flags <em>passed</em> after a motion verb used as a directional preposition (e.g. "walked passed me" → "walked past me").</li>
+            <li><strong>Contractions &amp; Possessives</strong> — Bidirectional checks for <em>their / there / they're</em>, <em>its / it's</em>, <em>your / you're</em>, and <em>whose / who's</em>.</li>
+            <li><strong>Grammar &amp; Usage Pairs</strong> — <em>to / too</em>, <em>then / than</em>, <em>loose / lose</em>, <em>passed / past</em>, <em>breath / breathe</em>, <em>affect / effect</em>, <em>lay / lie</em>, <em>lead / led</em>, <em>less / fewer</em>, <em>farther / further</em>, <em>bring / take</em>, <em>imply / infer</em>, and <em>advice / advise</em>.</li>
+            <li><strong>Fiction Homophones</strong> — <em>aloud / allowed</em>, <em>altar / alter</em>, <em>aisle / isle</em>, <em>allusion / illusion</em>, <em>bare / bear</em>, <em>brake / break</em>, <em>coarse / course</em>, <em>compliment / complement</em>, <em>defuse / diffuse</em>, <em>desert / dessert</em>, <em>discreet / discrete</em>, <em>dual / duel</em>, <em>elicit / illicit</em>, <em>flair / flare</em>, <em>hoard / horde</em>, <em>mantel / mantle</em>, <em>peak / peek / pique</em>, <em>phase / faze</em>, <em>plain / plane</em>, <em>pore / pour</em>, <em>principal / principle</em>, <em>reign / rein</em>, <em>role / roll</em>, <em>sight / site</em>, <em>stationary / stationery</em>, <em>waist / waste</em>, <em>wary / weary</em>, <em>weather / whether</em>, and <em>wreak / wreck</em>.</li>
+            <li><strong>Idioms &amp; Eggcorns</strong> — <em>could of / would of / should of</em>, <em>free reign</em>, <em>baited breath</em>, <em>tow the line</em>, <em>beckon call</em>, <em>for all intensive purposes</em>, <em>nip it in the butt</em>, <em>mute point</em>, <em>piece of mind</em>, <em>case and point</em>, and <em>a part from</em>.</li>
         </ul>
 
         <h3>Dismissing False Positives</h3>
-        <p>Word confusion checks are heuristic and occasionally flag valid constructions — particularly in sentence fragments or unconventional prose styles. Right-click any flagged confusion and choose <strong>Ignore</strong> to dismiss it for the current session without adding it to your dictionary.</p>
+        <p>Word confusion checks are heuristic and occasionally flag valid constructions — particularly in dialogue, sentence fragments, or stylized prose. Right-click any flagged confusion and choose <strong>Ignore this check</strong> (which stays ignored even if you edit earlier in the draft) or <strong>Ignore all of this rule (session)</strong> to silence a specific rule for the current editing session.</p>
 
         </main>
 </body>

@@ -2,38 +2,60 @@
 
 import re
 
+_OPEN_PREV_CHARS = frozenset({"", " ", "\t", "\r", "\n", "(", "[", "{", "<", "\u2014", "\u2013", "-"})
+# Common leading-apostrophe contractions/elisions where "'" is a right single quote (apostrophe), not an opener.
+_LEADING_APOSTROPHE_RE = re.compile(
+    r"^(?:[0-9]{2}s?\b|tis\b|twas\b|twere\b|em\b|cause\b|til\b|bout\b|round\b|neath\b|n'\b|fraid\b|gainst\b)",
+    re.IGNORECASE,
+)
+
 
 def smarten_straight_quotes(text: str) -> str:
-    """Convert straight quotes to curly (smart) quotes contextually."""
-    # First normalize smart quotes to straight quotes so conversion is deterministic.
+    """Convert straight quotes to curly (smart) quotes contextually.
+
+    Handles:
+    - Multi-paragraph dialogue (opening quote at start of a new paragraph stays an opener)
+    - Contractions ("don't") and plural possessives ("knights' swords")
+    - Leading elisions ("'90s", "'tis", "'em")
+    """
     src = text.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
     out: list[str] = []
-    open_double = True
-    open_single = True
+    n = len(src)
 
     for idx, ch in enumerate(src):
         prev_ch = src[idx - 1] if idx > 0 else ""
-        next_ch = src[idx + 1] if idx + 1 < len(src) else ""
+        next_ch = src[idx + 1] if idx + 1 < n else ""
 
         if ch == '"':
-            if open_double:
+            # Opening double quote if preceded by start/whitespace/opening-bracket/dash/single-open
+            # and followed by a non-whitespace character.
+            if (prev_ch in _OPEN_PREV_CHARS or prev_ch == "'") and next_ch not in ("", " ", "\t", "\r", "\n"):
                 out.append("\u201c")
             else:
                 out.append("\u201d")
-            open_double = not open_double
             continue
 
         if ch == "'":
-            # Apostrophe in words: don't treat as quote pair delimiter.
-            if prev_ch.isalpha() and next_ch.isalpha():
+            # Mid-word apostrophe (contractions like don't, O'Brien)
+            if prev_ch.isalnum() and next_ch.isalnum():
                 out.append("\u2019")
                 continue
 
-            if open_single:
+            # Plural possessive or trailing elision (knights' swords, goin' home)
+            if prev_ch.isalnum() and (next_ch == "" or next_ch.isspace() or next_ch in ",.!?;:)]}\"'"):
+                out.append("\u2019")
+                continue
+
+            # Leading elision ('90s, 'tis, 'em)
+            if (prev_ch in _OPEN_PREV_CHARS or prev_ch == '"') and _LEADING_APOSTROPHE_RE.match(src[idx + 1:idx + 10]):
+                out.append("\u2019")
+                continue
+
+            # Opening single quote
+            if (prev_ch in _OPEN_PREV_CHARS or prev_ch == '"') and next_ch not in ("", " ", "\t", "\r", "\n"):
                 out.append("\u2018")
             else:
                 out.append("\u2019")
-            open_single = not open_single
             continue
 
         out.append(ch)
@@ -63,7 +85,5 @@ def convert_ellipses_char(text: str) -> str:
 
 def clean_whitespace(text: str) -> str:
     """Remove trailing spaces, collapse multiple spaces into one."""
-    # Remove trailing spaces
     new_text = re.sub(r'[ \t]+$', '', text, flags=re.MULTILINE)
-    # Collapse multiple spaces into one
     return re.sub(r'[ \t]{2,}', ' ', new_text)

@@ -4,6 +4,8 @@ import re
 from typing import Callable
 from spacy_helper import _get_nlp
 
+_PARA_BREAK_RE = re.compile(r"\r?\n+")
+
 
 def _classify_span(span) -> str | None:
     tokens = [t for t in span if not t.is_punct and not t.is_space]
@@ -110,33 +112,41 @@ def analyze_sentence_architecture(
     results: list[tuple[int, int, str]] = []
     total_chars = max(1, len(text))
 
+    # Collect non-empty paragraphs in O(N) without copying text slices.
+    blocks: list[tuple[int, str, int]] = []
     cursor = 0
-    while cursor < len(text):
-        match = re.search(r"\r?\n+", text[cursor:])
+    text_len = len(text)
+    while cursor < text_len:
+        match = _PARA_BREAK_RE.search(text, cursor)
         if match is None:
-            block_end = len(text)
-            next_cursor = len(text)
+            block_end = text_len
+            next_cursor = text_len
         else:
-            block_end = cursor + match.start()
-            next_cursor = cursor + match.end()
+            block_end = match.start()
+            next_cursor = match.end()
 
         block = text[cursor:block_end]
-        block_offset = cursor
-
         if block.strip():
-            doc = nlp(block)
-            for sent in doc.sents:
-                tag = _classify_span(sent)
-                if tag:
-                    start_char = block_offset + sent.start_char
-                    end_char = block_offset + sent.end_char
-                    results.append((start_char, end_char, tag))
+            blocks.append((cursor, block, next_cursor))
+        cursor = next_cursor
+
+    disable_pipes = [p for p in ("ner",) if p in getattr(nlp, "pipe_names", ())]
+    docs_iter = nlp.pipe((blk for _, blk, _ in blocks), batch_size=64, disable=disable_pipes)
+    last_progress = -1
+
+    for (block_offset, _block, next_cursor), doc in zip(blocks, docs_iter):
+        for sent in doc.sents:
+            tag = _classify_span(sent)
+            if tag:
+                start_char = block_offset + sent.start_char
+                end_char = block_offset + sent.end_char
+                results.append((start_char, end_char, tag))
 
         if progress_callback is not None:
             pct = max(1, min(99, int((next_cursor / total_chars) * 100)))
-            progress_callback(pct)
-
-        cursor = next_cursor
+            if pct != last_progress:
+                progress_callback(pct)
+                last_progress = pct
 
     sorted_hits = sorted(results, key=lambda x: x[0])
     stacked_indices = set()

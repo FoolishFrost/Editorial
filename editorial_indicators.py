@@ -189,6 +189,43 @@ class IndicatorSubsystem:
             elif getattr(self.app, "_passive_voice_active", False):
                 source_fracs = getattr(self.app, "_passive_voice_hit_fracs", [])
                 fill_color = "#f06292" # Passive voice color
+            elif getattr(self.app, "_consistency_active", False):
+                focused_group = getattr(self.app, "_consistency_focused_group", None)
+                if focused_group:
+                    # Dual-color focus heatmap: GREEN_FG for majority form, ORANGE_FG for minority form
+                    maj_fracs = getattr(self.app, "_consistency_focus_maj_fracs", [])
+                    min_fracs = getattr(self.app, "_consistency_focus_min_fracs", [])
+                    maj_counts = [0 for _ in range(pages)]
+                    min_counts = [0 for _ in range(pages)]
+                    for frac in maj_fracs:
+                        page_idx = min(pages - 1, max(0, int(frac * pages)))
+                        maj_counts[page_idx] += 1
+                    for frac in min_fracs:
+                        page_idx = min(pages - 1, max(0, int(frac * pages)))
+                        min_counts[page_idx] += 1
+                    totals = [maj_counts[i] + min_counts[i] for i in range(pages)]
+                    max_total = max(totals, default=0)
+                    avail_w = max(1, width - 2)
+                    for i in range(pages):
+                        y1 = int((i * height) / pages)
+                        y2 = max(y1 + 1, int(((i + 1) * height) / pages))
+                        total = totals[i]
+                        if total <= 0 or max_total <= 0:
+                            continue
+                        row_w = max(1, int((total / max_total) * avail_w))
+                        min_w = int(row_w * (min_counts[i] / total))
+                        if min_counts[i] > 0 and min_w == 0:
+                            min_w = 1
+                        maj_w = max(0, row_w - min_w)
+                        x = 1
+                        if min_w > 0:
+                            self.app._density.create_rectangle(x, y1, x + min_w, y2, fill="#f9e2af", outline="")
+                            x += min_w
+                        if maj_w > 0:
+                            self.app._density.create_rectangle(x, y1, x + maj_w, y2, fill="#a6e3a1", outline="")
+                else:
+                    source_fracs = getattr(self.app, "_consistency_hit_fracs", [])
+                    fill_color = "#74c7ec" # Consistency checker color
             elif getattr(self.app, "_spellcheck_active", False):
                 # Multiple colors for spellchecking heatmap (RED_FG for typos, BLUE_FG for confusions)
                 m_fracs = getattr(self.app, "_spellcheck_hit_fracs", [])
@@ -273,6 +310,7 @@ class IndicatorSubsystem:
 
             if (not getattr(self.app, "_arch_active", False) and 
                 not getattr(self.app, "_spellcheck_active", False) and 
+                not (getattr(self.app, "_consistency_active", False) and getattr(self.app, "_consistency_focused_group", None)) and
                 getattr(self.app, "_selected_ngram", None) is None):
                 page_counts: list[int] = [0 for _ in range(pages)]
                 for frac in source_fracs:

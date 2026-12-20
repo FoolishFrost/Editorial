@@ -18,6 +18,7 @@ from editorial_config import (
     EDITOR_MODE_SPELL,
     EDITOR_MODE_CONSISTENCY,
     EDITOR_MODE_STICKY,
+    EDITOR_MODE_CRUTCH,
 )
 
 from filter_analyzer import (
@@ -81,7 +82,8 @@ def collect_export_ranges(
         if not getattr(app, "_cliche_update_needed", False) and getattr(app, "_cliche_hits", None):
             return sorted([(ws, we, "cliche_hit") for ws, we in app._cliche_hits], key=lambda x: x[0])
         from filter_analyzer import analyze_cliches
-        hits = analyze_cliches(text)
+        ignore_dlg = bool(app._cliche_ignore_dialogue_var.get()) if getattr(app, "_cliche_ignore_dialogue_var", None) else False
+        hits = analyze_cliches(text, ignore_dialogue=ignore_dlg)
         if hasattr(app, "_mode_ignore_subsystem"):
             hits = app._mode_ignore_subsystem.filter_hits("cliches", text, hits)
         return sorted(
@@ -92,7 +94,8 @@ def collect_export_ranges(
         if not getattr(app, "_redundancy_update_needed", False) and getattr(app, "_redundancy_hits", None):
             return sorted([(ws, we, "redundancy_hit") for ws, we in app._redundancy_hits], key=lambda x: x[0])
         from filter_analyzer import analyze_redundancies
-        hits = analyze_redundancies(text)
+        ignore_dlg = bool(app._redundancy_ignore_dialogue_var.get()) if getattr(app, "_redundancy_ignore_dialogue_var", None) else False
+        hits = analyze_redundancies(text, ignore_dialogue=ignore_dlg)
         if hasattr(app, "_mode_ignore_subsystem"):
             hits = app._mode_ignore_subsystem.filter_hits("redundancies", text, hits)
         return sorted(
@@ -172,7 +175,14 @@ def collect_export_ranges(
         from mode_consistency import analyze_consistency
         ignored = getattr(app, "_consistency_ignored_groups", set())
         check_cap = bool(app._consistency_check_cap_var.get()) if getattr(app, "_consistency_check_cap_var", None) else True
-        result = analyze_consistency(text, ignored_groups=ignored, check_capitalization=check_cap)
+        check_fuzzy = bool(app._consistency_check_fuzzy_var.get()) if getattr(app, "_consistency_check_fuzzy_var", None) else True
+        result = analyze_consistency(
+            text,
+            ignored_groups=ignored,
+            check_capitalization=check_cap,
+            check_fuzzy_names=check_fuzzy,
+            pov_names=pov_names,
+        )
         return sorted([(ws, we, "consistency_hit") for ws, we in result["ranges"]], key=lambda x: x[0])
     if mode == EDITOR_MODE_STICKY:
         from mode_sticky_sentences import (
@@ -185,6 +195,11 @@ def collect_export_ranges(
         ignore_dlg = bool(app._sticky_ignore_dialogue_var.get()) if getattr(app, "_sticky_ignore_dialogue_var", None) else True
         result = analyze_sticky_sentences(text, threshold_pct=thresh, ignore_dialogue=ignore_dlg, min_words=min_w)
         return sorted([(ws, we, tier) for ws, we, tier, _, _, _ in result["hits"]], key=lambda x: x[0])
+    if mode == EDITOR_MODE_CRUTCH:
+        from mode_crutch_words import analyze_crutch_words
+        ignore_dlg = bool(app._crutch_ignore_dialogue_var.get()) if getattr(app, "_crutch_ignore_dialogue_var", None) else True
+        hits = analyze_crutch_words(text, ignore_dialogue=ignore_dlg)
+        return sorted([(ws, we, "crutch_hit") for ws, we, _cls in hits], key=lambda x: x[0])
     return []
 
 
@@ -247,6 +262,7 @@ def build_rtf_export(text: str, ranges: list[tuple[int, int, str]]) -> str:
         "consistency_hit": (7, 8),    # BLUE_FG on BLUE_BG
         "sticky_warn": (3, 4),        # ORANGE_FG on ORANGE_BG
         "sticky_high": (1, 2),        # RED_FG on RED_BG
+        "crutch_hit": (23, 24),       # Lavender/mauve on dark violet
         # Arch: Normal tags
         "arch_subject_first":          (19, 20),   # #a8c8f8 on #1e2d3e
         "arch_participial_launch":     (21, 22),   # #f9d87a on #382d10

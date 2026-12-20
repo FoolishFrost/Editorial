@@ -64,6 +64,12 @@ from mode_sticky_sentences import (
     DEFAULT_STICKY_THRESHOLD_PCT,
     MIN_SENTENCE_WORDS,
 )
+from mode_crutch_words import (
+    analyze_crutch_words,
+    CRUTCH_WORDS_LIST,
+    _DEFAULT_CRUTCH_WORDS,
+    reload_crutch_words,
+)
 from project_settings import load_project_settings, save_project_settings
 from autosave_subsystem import AutosaveSubsystem
 
@@ -120,6 +126,7 @@ from editorial_config import (
     EDITOR_MODE_SPELL,
     EDITOR_MODE_CONSISTENCY,
     EDITOR_MODE_STICKY,
+    EDITOR_MODE_CRUTCH,
     EDITOR_MODES,
     ARCH_TAG_STYLES,
     ARCH_EXPORT_LABELS,
@@ -276,6 +283,14 @@ class EditorialApp:
         self._consistency_focus_maj_fracs: list[float] = []
         self._consistency_focus_min_fracs: list[float] = []
         self._consistency_check_cap_var = tk.BooleanVar(value=True)
+        self._consistency_check_fuzzy_var = tk.BooleanVar(value=True)
+        self._cliche_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._redundancy_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._crutch_active: bool = False
+        self._crutch_update_needed: bool = False
+        self._crutch_hits: list[tuple[int, int]] = []
+        self._crutch_hit_fracs: list[float] = []
+        self._crutch_ignore_dialogue_var = tk.BooleanVar(value=True)
         self._sticky_active: bool = False
         self._sticky_update_needed: bool = False
         self._sticky_hits: list[tuple[int, int, str, int, int, int]] = []
@@ -449,6 +464,13 @@ class EditorialApp:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Sticky Sentences", EDITOR_MODE_STICKY))
+        tm.add_radiobutton(
+            label="Crutch Words",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_CRUTCH,
+            command=self._on_tools_mode_selected,
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Crutch Words", EDITOR_MODE_CRUTCH))
         tm.add_radiobutton(
             label="Proximity Echo Radar",
             variable=self._editor_mode_var,
@@ -747,6 +769,70 @@ class EditorialApp:
             cursor="hand2",
         )
 
+        self._consistency_check_fuzzy_check = tk.Checkbutton(
+            self._toolbar,
+            text="Check Near-Miss Names",
+            variable=self._consistency_check_fuzzy_var,
+            command=self._on_consistency_check_fuzzy_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+        self._cliche_ignore_dialogue_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore Dialogue",
+            variable=self._cliche_ignore_dialogue_var,
+            command=self._on_cliche_ignore_dialogue_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+        self._redundancy_ignore_dialogue_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore Dialogue",
+            variable=self._redundancy_ignore_dialogue_var,
+            command=self._on_redundancy_ignore_dialogue_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+        self._crutch_ignore_dialogue_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore Dialogue",
+            variable=self._crutch_ignore_dialogue_var,
+            command=self._on_crutch_ignore_dialogue_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
         self._consistency_clear_focus_btn = tk.Button(
             self._toolbar,
             text="Clear Focus",
@@ -1026,6 +1112,9 @@ class EditorialApp:
         self._single_tree.bind("<<TreeviewSelect>>", self._on_ngram_select)
         self._pairs_tree.bind("<<TreeviewSelect>>", self._on_ngram_select)
         self._triples_tree.bind("<<TreeviewSelect>>", self._on_ngram_select)
+        self._single_tree.bind("<Button-3>", self._on_ngram_right_click)
+        self._pairs_tree.bind("<Button-3>", self._on_ngram_right_click)
+        self._triples_tree.bind("<Button-3>", self._on_ngram_right_click)
         self._analysis_visible = False
 
         # Density mini-map canvas (red filter hits)
@@ -1175,6 +1264,11 @@ class EditorialApp:
             background="#183040",
             foreground="#74c7ec",
             underline=1,
+        )
+        self.text.tag_configure(
+            "crutch_hit",
+            background="#38254d",
+            foreground="#cba6f7",
         )
         self.text.tag_configure(
             "consistency_focus_majority",
@@ -1603,6 +1697,7 @@ class EditorialApp:
                 "passive_voice_hit": ("passive_voice", "Passive Voice"),
                 "emotion_hit": ("emotion_catcher", "Emotion Catcher"),
                 "dialogue_tag": ("dialogue_tags", "Dialogue Tags"),
+                "crutch_hit": ("crutch_words", "Crutch Words"),
             }
             PUNCT_TAGS = {"punct_dash", "punct_ellipsis", "punct_loud"}
             REDUNDANCY_QUICK_FIXES = {
@@ -1723,13 +1818,73 @@ class EditorialApp:
                                 if has_quick_fix:
                                     menu.add_separator()
 
+                                if matched_tag == "crutch_hit":
+                                    menu.add_command(
+                                        label=f"Remove '{text_val}' from Crutch Words",
+                                        command=lambda w=text_val: self._remove_from_crutch_words(w),
+                                    )
+
                                 menu.add_command(
                                     label=f"Ignore '{text_val}' in {mode_label}",
                                     command=lambda m=mode_key, w=text_val: self._ignore_mode_word(m, w)
                                 )
                                 menu.tk_popup(event.x_root, event.y_root)
+                                return
                 except tk.TclError:
                     pass
+
+            # Selection fallback: allow adding a selected word/phrase (1-5 words) to Editorial lists
+            try:
+                if self.text.tag_ranges(tk.SEL):
+                    sel_text = self.text.get(tk.SEL_FIRST, tk.SEL_LAST).strip()
+                    words_in_sel = sel_text.split()
+                    if sel_text and "\n" not in sel_text and 1 <= len(words_in_sel) <= 5 and len(sel_text) <= 45:
+                        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                        is_single = len(words_in_sel) == 1
+
+                        if "," not in sel_text and len(words_in_sel) <= 3:
+                            menu.add_command(
+                                label=f"Add '{sel_text}' to POV Names",
+                                command=lambda w=sel_text: self._add_to_pov_names(w),
+                            )
+                        if is_single:
+                            menu.add_command(
+                                label=f"Add '{sel_text}' to Custom Dictionary",
+                                command=lambda w=sel_text: self._add_to_dictionary(w),
+                            )
+                        menu.add_command(
+                            label=f"Add '{sel_text}' to Crutch Words",
+                            command=lambda w=sel_text: self._add_to_crutch_words(w),
+                        )
+
+                        more = tk.Menu(menu, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                        if is_single:
+                            more.add_command(
+                                label="Filter Words",
+                                command=lambda w=sel_text: self._add_to_custom_mode_list("filter_words.txt", w),
+                            )
+                            more.add_command(
+                                label="Emotion Catcher",
+                                command=lambda w=sel_text: self._add_to_custom_mode_list("emotions.txt", w),
+                            )
+                            more.add_command(
+                                label="Sticky Glue Words",
+                                command=lambda w=sel_text: self._add_to_custom_mode_list("glue_words.txt", w),
+                            )
+                        else:
+                            more.add_command(
+                                label="Cliches",
+                                command=lambda w=sel_text: self._add_to_custom_mode_list("cliches.txt", w),
+                            )
+                            more.add_command(
+                                label="Redundancies",
+                                command=lambda w=sel_text: self._add_to_custom_mode_list("redundancies.txt", w),
+                            )
+                        menu.add_separator()
+                        menu.add_cascade(label=f"Add '{sel_text}' to Other List", menu=more)
+                        menu.tk_popup(event.x_root, event.y_root)
+            except tk.TclError:
+                pass
 
     def _ignore_mode_word(self, mode: str, word: str) -> None:
         self._mode_ignore_subsystem.add_ignore(mode, word)
@@ -1757,6 +1912,15 @@ class EditorialApp:
         elif getattr(self, "_passive_voice_active", False):
             self._passive_voice_update_needed = False
             self._run_passive_voice_mode()
+        elif getattr(self, "_crutch_active", False):
+            self._crutch_update_needed = False
+            self._run_crutch_mode()
+        elif getattr(self, "_consistency_active", False):
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
+        elif getattr(self, "_sticky_active", False):
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
 
     def _add_to_dictionary(self, word: str) -> None:
         self._spellcheck_subsystem.add_to_dictionary(word)
@@ -1830,6 +1994,112 @@ class EditorialApp:
         if self._consistency_active:
             self._consistency_update_needed = False
             self._run_consistency_mode()
+
+    def _on_consistency_check_fuzzy_changed(self) -> None:
+        self._save_user_settings()
+        if self._consistency_active:
+            self._consistency_update_needed = False
+            self._run_consistency_mode()
+
+    def _on_cliche_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        if getattr(self, "_cliche_active", False):
+            self._cliche_update_needed = False
+            self._run_cliche_mode()
+
+    def _on_redundancy_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        if getattr(self, "_redundancy_active", False):
+            self._redundancy_update_needed = False
+            self._run_redundancy_mode()
+
+    def _on_crutch_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        if self._crutch_active:
+            self._crutch_update_needed = False
+            self._run_crutch_mode()
+
+    def _add_to_custom_mode_list(self, filename: str, phrase: str) -> None:
+        cleaned = phrase.strip().lower()
+        if not cleaned:
+            return
+        from analysis_utils import _get_base_dir
+        path = os.path.join(_get_base_dir(), filename)
+        existing: list[str] = []
+        try:
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as fh:
+                    existing = [line.strip() for line in fh if line.strip()]
+        except OSError:
+            existing = []
+        if cleaned not in {w.lower() for w in existing}:
+            existing.append(cleaned)
+            existing.sort(key=lambda x: x.lower())
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    for it in existing:
+                        fh.write(f"{it}\n")
+            except OSError:
+                return
+        if filename == "filter_words.txt":
+            from mode_filter_words import reload_filter_words
+            reload_filter_words()
+        elif filename == "emotions.txt":
+            from mode_emotion_catcher import reload_emotion_words
+            reload_emotion_words()
+        elif filename == "cliches.txt":
+            from mode_cliches import reload_cliches
+            reload_cliches()
+        elif filename == "redundancies.txt":
+            from mode_redundancies import reload_redundancies
+            reload_redundancies()
+        elif filename == "glue_words.txt":
+            from mode_sticky_sentences import reload_glue_words
+            reload_glue_words()
+        elif filename == "crutch_words.txt":
+            reload_crutch_words()
+        self._run_active_mode_immediately()
+
+    def _add_to_crutch_words(self, phrase: str) -> None:
+        cleaned = phrase.strip().lower()
+        if not cleaned:
+            return
+        from analysis_utils import _get_base_dir
+        import mode_crutch_words
+        items = list(mode_crutch_words.CRUTCH_WORDS_LIST)
+        if cleaned not in {w.lower() for w in items}:
+            items.append(cleaned)
+            items.sort(key=lambda x: x.lower())
+            path = os.path.join(_get_base_dir(), "crutch_words.txt")
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    for it in items:
+                        fh.write(f"{it}\n")
+                reload_crutch_words()
+            except OSError:
+                pass
+        if self._crutch_active:
+            self._crutch_update_needed = False
+            self._run_crutch_mode()
+
+    def _remove_from_crutch_words(self, phrase: str) -> None:
+        cleaned = phrase.strip().lower()
+        if not cleaned:
+            return
+        from analysis_utils import _get_base_dir
+        import mode_crutch_words
+        items = [w for w in mode_crutch_words.CRUTCH_WORDS_LIST if w.lower() != cleaned]
+        path = os.path.join(_get_base_dir(), "crutch_words.txt")
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                for it in items:
+                    fh.write(f"{it}\n")
+            reload_crutch_words()
+        except OSError:
+            pass
+        if self._crutch_active:
+            self._crutch_update_needed = False
+            self._run_crutch_mode()
 
     def _focus_consistency_group(self, group_key: str) -> None:
         grp = self._consistency_groups.get(group_key)
@@ -1950,6 +2220,65 @@ class EditorialApp:
             return
         for gram, count in items:
             table.insert("", tk.END, values=(gram, str(count)))
+
+    def _get_ngram_surface_variants(self, gram: str, max_variants: int = 4) -> list[tuple[str, int]]:
+        """Return top (surface_phrase, count) variants matched by *gram* in the current text."""
+        from collections import Counter
+
+        ranges = self._ngram_matches.get(gram, [])
+        if not ranges:
+            return [(gram, 0)] if gram else []
+        content = self.text.get("1.0", "end-1c")
+        text_len = len(content)
+        counts: Counter[str] = Counter()
+        for ws, we in ranges:
+            if 0 <= ws < we <= text_len:
+                raw = re.sub(r"\s+", " ", content[ws:we]).strip(" \t\r\n.,!?;:\"'()\u201c\u201d\u2018\u2019")
+                low = raw.lower()
+                if low:
+                    counts[low] += 1
+        if not counts:
+            return [(gram, 0)]
+        return counts.most_common(max_variants)
+
+    def _on_ngram_right_click(self, event) -> None:
+        tree = event.widget
+        row_id = tree.identify_row(event.y)
+        if not row_id:
+            return
+        values = tree.item(row_id, "values")
+        if not values:
+            return
+        gram = str(values[0]).strip()
+        if not gram or gram == "(none)":
+            return
+
+        variants = self._get_ngram_surface_variants(gram, max_variants=4)
+        if not variants:
+            return
+
+        menu = tk.Menu(
+            self.root,
+            tearoff=0,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+        )
+        for phrase, cnt in variants:
+            suffix = f" ({cnt}\u00d7)" if cnt > 0 else ""
+            menu.add_command(
+                label=f"Add '{phrase}' to Crutch Words{suffix}",
+                command=lambda p=phrase: self._add_to_crutch_words(p),
+            )
+        if len(variants) > 1:
+            menu.add_separator()
+            all_phrases = [p for p, _ in variants]
+            menu.add_command(
+                label=f"Add all {len(all_phrases)} variants to Crutch Words",
+                command=lambda ps=all_phrases: [self._add_to_crutch_words(p) for p in ps],
+            )
+        menu.tk_popup(event.x_root, event.y_root)
 
     def _on_ngram_select(self, event) -> None:
         # Update UI visually immediately before doing any heavy operations
@@ -2225,6 +2554,9 @@ class EditorialApp:
         if self._sticky_active:
             self._clear_sticky_highlights()
             self._mark_sticky_needs_update()
+        if self._crutch_active:
+            self._clear_crutch_highlights()
+            self._mark_crutch_needs_update()
 
     def _toggle_editor_mode_shortcut(self, mode: str) -> None:
         current = self._active_editor_mode
@@ -2285,6 +2617,7 @@ class EditorialApp:
             or getattr(self, "_spellcheck_active", False)
             or getattr(self, "_consistency_active", False)
             or getattr(self, "_sticky_active", False)
+            or getattr(self, "_crutch_active", False)
             or (self._analysis_visible and getattr(self, "_selected_ngram", None) is not None)
         )
 
@@ -2367,17 +2700,42 @@ class EditorialApp:
         if mode == EDITOR_MODE_CONSISTENCY:
             if not self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+            if not self._consistency_check_fuzzy_check.winfo_manager():
+                self._consistency_check_fuzzy_check.pack(side=tk.LEFT, padx=(4, 6), after=self._consistency_check_cap_check)
             if self._consistency_focused_group:
                 if not self._consistency_clear_focus_btn.winfo_manager():
-                    self._consistency_clear_focus_btn.pack(side=tk.LEFT, padx=(4, 6), after=self._consistency_check_cap_check)
+                    self._consistency_clear_focus_btn.pack(side=tk.LEFT, padx=(4, 6), after=self._consistency_check_fuzzy_check)
             else:
                 if self._consistency_clear_focus_btn.winfo_manager():
                     self._consistency_clear_focus_btn.pack_forget()
         else:
             if self._consistency_clear_focus_btn.winfo_manager():
                 self._consistency_clear_focus_btn.pack_forget()
+            if self._consistency_check_fuzzy_check.winfo_manager():
+                self._consistency_check_fuzzy_check.pack_forget()
             if self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack_forget()
+
+        if mode == EDITOR_MODE_CLICHE:
+            if not self._cliche_ignore_dialogue_check.winfo_manager():
+                self._cliche_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+        else:
+            if self._cliche_ignore_dialogue_check.winfo_manager():
+                self._cliche_ignore_dialogue_check.pack_forget()
+
+        if mode == EDITOR_MODE_REDUNDANCY:
+            if not self._redundancy_ignore_dialogue_check.winfo_manager():
+                self._redundancy_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+        else:
+            if self._redundancy_ignore_dialogue_check.winfo_manager():
+                self._redundancy_ignore_dialogue_check.pack_forget()
+
+        if mode == EDITOR_MODE_CRUTCH:
+            if not self._crutch_ignore_dialogue_check.winfo_manager():
+                self._crutch_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+        else:
+            if self._crutch_ignore_dialogue_check.winfo_manager():
+                self._crutch_ignore_dialogue_check.pack_forget()
 
         if mode == EDITOR_MODE_STICKY:
             if not self._sticky_slider_label.winfo_manager():
@@ -2444,6 +2802,8 @@ class EditorialApp:
             return ("consistency_hit",)
         if mode == EDITOR_MODE_STICKY:
             return ("sticky_high", "sticky_warn")
+        if mode == EDITOR_MODE_CRUTCH:
+            return ("crutch_hit",)
         if mode == EDITOR_MODE_ARCH:
             return (
                 "arch_subject_first_stacked",
@@ -2554,6 +2914,7 @@ class EditorialApp:
         self._arch_update_needed = False
         self._consistency_update_needed = False
         self._sticky_update_needed = False
+        self._crutch_update_needed = False
         self._hide_filter_refresh_button()
 
         self.filter_active = False
@@ -2570,6 +2931,7 @@ class EditorialApp:
         self._spellcheck_active = False
         self._consistency_active = False
         self._sticky_active = False
+        self._crutch_active = False
 
         self._clear_filter()
         self._clear_weak_modifiers()
@@ -2588,6 +2950,7 @@ class EditorialApp:
         self._clear_arch_highlights()
         self._clear_consistency_highlights()
         self._clear_sticky_highlights()
+        self._clear_crutch_highlights()
         self._hide_quote_band()
         if mode != EDITOR_MODE_OFF:
             self.text.tag_remove("ngram_hit", "1.0", "end")
@@ -2689,6 +3052,12 @@ class EditorialApp:
             self._run_sticky_mode()
             return
 
+        if mode == EDITOR_MODE_CRUTCH:
+            self._show_density_band()
+            self._crutch_active = True
+            self._run_crutch_mode()
+            return
+
     def save_file(self) -> None:
         if self.current_file:
             self._write(self.current_file)
@@ -2772,6 +3141,8 @@ class EditorialApp:
                 label_map = {"consistency_hit": "CONSISTENCY"}
             elif mode == EDITOR_MODE_STICKY:
                 label_map = {"sticky_warn": "STICKY", "sticky_high": "STICKY_HIGH"}
+            elif mode == EDITOR_MODE_CRUTCH:
+                label_map = {"crutch_hit": "CRUTCH"}
             tagged = build_tagged_export(text, ranges, label_map)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(tagged)
@@ -3093,6 +3464,8 @@ class EditorialApp:
     def _run_consistency_mode(self) -> None:
         ignored = set(self._consistency_ignored_groups)
         check_cap = bool(self._consistency_check_cap_var.get())
+        check_fuzzy = bool(self._consistency_check_fuzzy_var.get())
+        pov_names = self._get_all_pov_names()
 
         def analyze_worker(content: str, progress_cb):
             return analyze_consistency(
@@ -3100,6 +3473,8 @@ class EditorialApp:
                 progress_callback=progress_cb,
                 ignored_groups=ignored,
                 check_capitalization=check_cap,
+                check_fuzzy_names=check_fuzzy,
+                pov_names=pov_names,
             )
 
         def apply_worker(run_id: int, result: dict[str, object], done) -> None:
@@ -3260,6 +3635,59 @@ class EditorialApp:
             error_title="Sticky Sentences Error",
         )
 
+    def _clear_crutch_highlights(self) -> None:
+        self.text.tag_remove("crutch_hit", "1.0", tk.END)
+        self._crutch_hits = []
+        self._crutch_hit_fracs = []
+
+    def _mark_crutch_needs_update(self) -> None:
+        if not self._crutch_active:
+            return
+        self._crutch_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Crutch words - changes pending (click Refresh)")
+
+    def _run_crutch_mode(self) -> None:
+        ignore_dialogue = bool(self._crutch_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            hits = analyze_crutch_words(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("crutch_words", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._crutch_hits = ranges
+
+            def wrapped_done() -> None:
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._crutch_hit_fracs = fracs
+                    if ranges:
+                        done(f"Crutch words - {len(ranges)} hit(s)")
+                    else:
+                        done("Crutch words - no crutch words found")
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Crutch Words", ranges, "crutch_hit", wrapped_done)
+
+        self._crutch_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Crutch Words",
+            active_check=lambda: self._crutch_active,
+            clear_before=self._clear_crutch_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Crutch Words Error",
+        )
+
     def _schedule_autosave(self) -> None:
         if self._autosave_job is not None:
             try:
@@ -3336,6 +3764,18 @@ class EditorialApp:
         if "consistency_check_capitalization" in data:
             self._consistency_check_cap_var.set(bool(data["consistency_check_capitalization"]))
 
+        if "consistency_check_fuzzy_names" in data:
+            self._consistency_check_fuzzy_var.set(bool(data["consistency_check_fuzzy_names"]))
+
+        if "cliche_ignore_dialogue" in data:
+            self._cliche_ignore_dialogue_var.set(bool(data["cliche_ignore_dialogue"]))
+
+        if "redundancy_ignore_dialogue" in data:
+            self._redundancy_ignore_dialogue_var.set(bool(data["redundancy_ignore_dialogue"]))
+
+        if "crutch_ignore_dialogue" in data:
+            self._crutch_ignore_dialogue_var.set(bool(data["crutch_ignore_dialogue"]))
+
         ignored = data.get("consistency_ignored_groups")
         if isinstance(ignored, list):
             self._consistency_ignored_groups = {str(item) for item in ignored if item}
@@ -3375,7 +3815,11 @@ class EditorialApp:
             "echo_range": int(self._echo_focus_window_words),
             "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
             "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+            "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
             "consistency_ignored_groups": sorted(self._consistency_ignored_groups),
+            "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+            "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+            "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
             "sticky_threshold_pct": int(self._sticky_threshold_pct),
             "sticky_min_words": int(self._sticky_min_words),
             "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
@@ -3870,12 +4314,14 @@ class EditorialApp:
         return
 
     def _run_cliche_mode(self) -> None:
+        ignore_dialogue = bool(self._cliche_ignore_dialogue_var.get())
+
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
             from filter_analyzer import analyze_cliches
-            hits = analyze_cliches(content, progress_callback=progress_cb)
+            hits = analyze_cliches(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
             if hasattr(self, "_mode_ignore_subsystem"):
                 hits = self._mode_ignore_subsystem.filter_hits("cliches", content, hits)
             raw_ranges = [(ws, we) for ws, we, _cls in hits]
@@ -3914,12 +4360,14 @@ class EditorialApp:
         )
 
     def _run_redundancy_mode(self) -> None:
+        ignore_dialogue = bool(self._redundancy_ignore_dialogue_var.get())
+
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
             from filter_analyzer import analyze_redundancies
-            hits = analyze_redundancies(content, progress_callback=progress_cb)
+            hits = analyze_redundancies(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
             if hasattr(self, "_mode_ignore_subsystem"):
                 hits = self._mode_ignore_subsystem.filter_hits("redundancies", content, hits)
             raw_ranges = [(ws, we) for ws, we, _cls in hits]
@@ -4520,6 +4968,18 @@ class EditorialApp:
         consistency_check_cap = data.get("consistency_check_capitalization", True)
         self._consistency_check_cap_var.set(bool(consistency_check_cap))
 
+        consistency_check_fuzzy = data.get("consistency_check_fuzzy_names", True)
+        self._consistency_check_fuzzy_var.set(bool(consistency_check_fuzzy))
+
+        cliche_ignore_dlg = data.get("cliche_ignore_dialogue", True)
+        self._cliche_ignore_dialogue_var.set(bool(cliche_ignore_dlg))
+
+        redundancy_ignore_dlg = data.get("redundancy_ignore_dialogue", True)
+        self._redundancy_ignore_dialogue_var.set(bool(redundancy_ignore_dlg))
+
+        crutch_ignore_dlg = data.get("crutch_ignore_dialogue", True)
+        self._crutch_ignore_dialogue_var.set(bool(crutch_ignore_dlg))
+
         pacing_limit = data.get("pacing_limit", 19)
         if isinstance(pacing_limit, (int, float)):
             int_pacing = int(pacing_limit)
@@ -4559,6 +5019,10 @@ class EditorialApp:
                 "echo_range": int(self._echo_focus_window_words),
                 "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
                 "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+                "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
+                "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+                "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+                "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
                 "sticky_threshold_pct": int(self._sticky_threshold_pct),
@@ -4725,6 +5189,10 @@ class EditorialApp:
         temp_pacing_limit = tk.IntVar(value=self._pacing_long_words)
         temp_arch_ignore_dialogue = tk.BooleanVar(value=self._arch_ignore_dialogue_var.get())
         temp_consistency_check_cap = tk.BooleanVar(value=self._consistency_check_cap_var.get())
+        temp_consistency_check_fuzzy = tk.BooleanVar(value=self._consistency_check_fuzzy_var.get())
+        temp_cliche_ignore_dialogue = tk.BooleanVar(value=self._cliche_ignore_dialogue_var.get())
+        temp_redundancy_ignore_dialogue = tk.BooleanVar(value=self._redundancy_ignore_dialogue_var.get())
+        temp_crutch_ignore_dialogue = tk.BooleanVar(value=self._crutch_ignore_dialogue_var.get())
         temp_sticky_threshold = tk.IntVar(value=self._sticky_threshold_pct)
         temp_sticky_min_words = tk.IntVar(value=self._sticky_min_words)
         temp_sticky_ignore_dialogue = tk.BooleanVar(value=self._sticky_ignore_dialogue_var.get())
@@ -4736,6 +5204,7 @@ class EditorialApp:
         from mode_redundancies import REDUNDANCIES_LIST
         from mode_emotion_catcher import EMOTION_WORDS
         from mode_sticky_sentences import GLUE_WORDS_LIST, DEFAULT_GLUE_WORDS
+        import mode_crutch_words
 
         temp_mode_lists: dict[str, list[str]] = {
             "POV Names": list(temp_pov_names_list),
@@ -4744,6 +5213,7 @@ class EditorialApp:
             "Redundancies": sorted(list(REDUNDANCIES_LIST)),
             "Emotion Catcher": sorted(list(EMOTION_WORDS)),
             "Sticky Glue Words": sorted(list(GLUE_WORDS_LIST)),
+            "Crutch Words": sorted(list(mode_crutch_words.CRUTCH_WORDS_LIST)),
         }
 
         # Defaults for Mode Lists tab
@@ -4774,6 +5244,7 @@ class EditorialApp:
                 "jealous", "envy", "envious", "resentful"
             ],
             "Sticky Glue Words": sorted(list(DEFAULT_GLUE_WORDS)),
+            "Crutch Words": sorted(list(_DEFAULT_CRUTCH_WORDS)),
         }
 
         # Configure style for TNotebook to match the dark Catppuccin theme
@@ -5091,13 +5562,69 @@ class EditorialApp:
         )
         combo_pov.pack(anchor="w", pady=(4, 0))
 
-        # Consistency Checker Setting
-        sec_cons = tk.Frame(modes_container, bg=BG_SURFACE, pady=6)
+        # Consistency Checker Settings
+        sec_cons = tk.Frame(modes_container, bg=BG_SURFACE, pady=4)
         sec_cons.pack(fill=tk.X)
         tk.Checkbutton(
             sec_cons,
             text="Consistency Checker: Check mid-sentence capitalization conflicts",
             variable=temp_consistency_check_cap,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+        tk.Checkbutton(
+            sec_cons,
+            text="Consistency Checker: Check near-miss proper-noun typos",
+            variable=temp_consistency_check_fuzzy,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+
+        # Dialogue Ignore toggles for Cliches, Redundancies, and Crutch Words
+        sec_dlg = tk.Frame(modes_container, bg=BG_SURFACE, pady=4)
+        sec_dlg.pack(fill=tk.X)
+        tk.Checkbutton(
+            sec_dlg,
+            text="Cliches: Ignore Dialogue text during analysis",
+            variable=temp_cliche_ignore_dialogue,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+        tk.Checkbutton(
+            sec_dlg,
+            text="Redundancies: Ignore Dialogue text during analysis",
+            variable=temp_redundancy_ignore_dialogue,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+        tk.Checkbutton(
+            sec_dlg,
+            text="Crutch Words: Ignore Dialogue text during analysis",
+            variable=temp_crutch_ignore_dialogue,
             bg=BG_SURFACE,
             fg=TEXT,
             selectcolor=BG_SURFACE,
@@ -5218,6 +5745,7 @@ class EditorialApp:
             "Redundancies",
             "Emotion Catcher",
             "Sticky Glue Words",
+            "Crutch Words",
         ]
 
         selected_list_label = tk.StringVar(value="POV Names")
@@ -5458,6 +5986,10 @@ class EditorialApp:
             self._on_arch_ignore_dialogue_changed()
 
             self._consistency_check_cap_var.set(bool(temp_consistency_check_cap.get()))
+            self._consistency_check_fuzzy_var.set(bool(temp_consistency_check_fuzzy.get()))
+            self._cliche_ignore_dialogue_var.set(bool(temp_cliche_ignore_dialogue.get()))
+            self._redundancy_ignore_dialogue_var.set(bool(temp_redundancy_ignore_dialogue.get()))
+            self._crutch_ignore_dialogue_var.set(bool(temp_crutch_ignore_dialogue.get()))
 
             new_sticky_pct = max(40, min(75, int(temp_sticky_threshold.get())))
             self._sticky_threshold_pct = new_sticky_pct
@@ -5499,6 +6031,9 @@ class EditorialApp:
             from mode_sticky_sentences import reload_glue_words
             reload_glue_words()
 
+            save_list_file("crutch_words.txt", temp_mode_lists["Crutch Words"])
+            reload_crutch_words()
+
             self._run_active_mode_immediately()
 
             # Save to configuration JSON
@@ -5526,6 +6061,10 @@ class EditorialApp:
             lbl_pacing_val.config(text="19")
             temp_arch_ignore_dialogue.set(False)
             temp_consistency_check_cap.set(True)
+            temp_consistency_check_fuzzy.set(True)
+            temp_cliche_ignore_dialogue.set(True)
+            temp_redundancy_ignore_dialogue.set(True)
+            temp_crutch_ignore_dialogue.set(True)
             temp_sticky_threshold.set(DEFAULT_STICKY_THRESHOLD_PCT)
             lbl_sticky_val.config(text=f"{DEFAULT_STICKY_THRESHOLD_PCT}%")
             temp_sticky_min_words.set(MIN_SENTENCE_WORDS)
@@ -5790,6 +6329,7 @@ class EditorialApp:
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
             EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
             EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
+            EDITOR_MODE_CRUTCH: [("#cba6f7", "Crutch Word")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -5859,6 +6399,7 @@ class EditorialApp:
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
             EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
             EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
+            EDITOR_MODE_CRUTCH: [("#cba6f7", "Crutch Word")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -5934,6 +6475,7 @@ class EditorialApp:
             "spell-checking": "spell_checking.html",
             "consistency": "consistency.html",
             "sticky-sentences": "sticky_sentences.html",
+            "crutch-words": "crutch_words.html",
             "n-gram-scan": "n_gram_scan.html",
             "file-menu": "file_menu.html",
             "edit-menu": "edit_menu.html",
@@ -5969,6 +6511,7 @@ class EditorialApp:
             EDITOR_MODE_SPELL: "spell-checking",
             EDITOR_MODE_CONSISTENCY: "consistency",
             EDITOR_MODE_STICKY: "sticky-sentences",
+            EDITOR_MODE_CRUTCH: "crutch-words",
         }
         anchor = anchor_map.get(mode, "")
         self.open_local_help(anchor)

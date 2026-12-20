@@ -3,9 +3,9 @@
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v1.8.4/Editorial-Setup-1.8.4.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v1.8.4/Editorial-1.8.4-portable.zip
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v1.8.4
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v1.9.3/Editorial-Setup-1.9.3.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v1.9.3/Editorial-1.9.3-portable.zip
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v1.9.3
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
@@ -24,14 +24,15 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Sentence Architecture**: Analyzes the structural blueprint of your prose across 5 opening patterns (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous Setup) and Fragments, with 3+ consecutive stacked-run detection and an option to ignore dialogue.
 - **Proximity Echo Radar**: Detects nearby word and stem repetitions (`sword`/`swords`, `door`/`doors`) within a configurable sliding window (1-100 words distance, default 20), with an **Ignore POV Names** toggle and contraction/`said` filtering.
 - **Sticky Sentences**: Surfaces wordy sentences overloaded with structural "glue" words (default 55%+ amber, 65%+ red, minimum 12 words), with adjustable **Glue Limit**, **Min Words**, **Ignore Dialogue**, right-click glue breakdown, and an editable `glue_words.txt` list.
-- **Cliches**: Scans text against 92 fiction prose clichés and idioms (`cliches.txt`, fully customizable) using lemma-aware matching.
-- **Redundancies**: Highlights duplicate or redundant wording patterns (`redundancies.txt`) with one-click right-click replacements.
+- **Crutch Words ("Pet Tics")**: Highlights your personal watchlist of habitual gestures and filler phrases (`crutch_words.txt`) in lavender, with an **Ignore Dialogue** toggle, right-click Add/Remove from any editor selection, and right-click promotion of real surface variants straight from **N-gram Scan**.
+- **Cliches**: Scans text against 92 fiction prose clichés and idioms (`cliches.txt`, fully customizable) using lemma-aware matching, with an **Ignore Dialogue** toggle.
+- **Redundancies**: Highlights duplicate or redundant wording patterns (`redundancies.txt`) with one-click right-click replacements and an **Ignore Dialogue** toggle.
 
 ### Copyedit / Mechanics
 - **Dialogue Tags**: Highlights suspect dialogue tag patterns, adverbial tags (`said angrily`), comma-spliced action beats (`"No," she laughed`), inverted tags, and capitalization/punctuation slips, with right-click Quick Fixes.
 - **Punctuation**: Flags dialogue quote anomalies, spaced dashes, double/triple hyphens, spaced or irregular ellipses, and loud punctuation (`!!`, `?!`), with right-click Quick Fixes.
 - **Spelling Checker & Word Confusion**: Highlights typos in red and contextual word confusions in blue using 68 fiction-focused rules plus bidirectional spaCy POS analysis (supporting curly apostrophes, case/tense preservation, custom dictionaries, POV names, and session rule ignores).
-- **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), and optional mid-sentence capitalization (`Check Capitalization` toggle). Right-click any conflict to fix one, standardize all, or highlight & heatmap every occurrence of that pair across the book.
+- **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), optional mid-sentence capitalization (`Check Capitalization`), and optional near-miss proper-noun typos (`Check Near-Miss Names`, enhanced by your **POV Names** list). Right-click any conflict to fix one, standardize all, or highlight & heatmap every occurrence of that pair across the book.
 
 ### Companion Tools & Manuscript Safety
 - **N-gram Scan**: Analyzes overused single words, word pairs, and word triples in a persistent companion drawer. Clicking any phrase highlights all matches and plots occurrence ticks in the left density gutter.

@@ -35,6 +35,10 @@ _INVERTED_TAG_RE = re.compile(
 _UPPER_NON_I_PRONOUNS = {"He", "She", "They", "We", "You", "It"}
 _STANDARD_TAG_VERBS = {"said", "asked"}
 _ADVERB_IGNORE = {"only", "early", "daily", "friendly", "lovely", "likely", "reply", "ally"}
+# When these verbs appear after terminal punctuation and are followed by "to <verb>" or "-ing",
+# they start a new action sentence ("..." He continued to talk.) rather than a dialogue tag.
+_ACTION_CONTINUATION_RE = re.compile(r"^[ \t]+(?:to\b|[a-z]+ing\b)", re.IGNORECASE)
+_CONTINUATION_CAPABLE_VERBS = {"continued", "added", "called"}
 
 
 def analyze_dialogue_tags(text: str) -> list[tuple[int, int, str]]:
@@ -51,6 +55,10 @@ def analyze_dialogue_tags(text: str) -> list[tuple[int, int, str]]:
 
     # "Stop!" He yelled. -> uppercase pronoun often indicates tag capitalization issue.
     for match in _UPPER_TAG_PRONOUN_RE.finditer(text):
+        # Skip genuine action sentences like '"..." He continued to talk.'
+        tail_verb = match.group(0).split()[-1].lower()
+        if tail_verb in _CONTINUATION_CAPABLE_VERBS and _ACTION_CONTINUATION_RE.match(text[match.end():]):
+            continue
         s, e = match.span("pronoun")
         hits.append((s, e, "tag"))
 
@@ -60,6 +68,10 @@ def analyze_dialogue_tags(text: str) -> list[tuple[int, int, str]]:
         subject = match.group("subject")
         verb = match.group("verb").lower()
         adverb = match.group("adverb")
+
+        if prepunct in (".", "!", "?", "\u2026") and verb in _CONTINUATION_CAPABLE_VERBS:
+            if _ACTION_CONTINUATION_RE.match(text[match.end("verb"):]):
+                continue
 
         is_action_beat = verb in _ACTION_BEAT_VERBS
 

@@ -192,6 +192,9 @@ class IndicatorSubsystem:
             elif getattr(self.app, "_sticky_active", False):
                 source_fracs = getattr(self.app, "_sticky_hit_fracs", [])
                 fill_color = self.colors["ORANGE_FG"]
+            elif getattr(self.app, "_crutch_active", False):
+                source_fracs = getattr(self.app, "_crutch_hit_fracs", [])
+                fill_color = "#cba6f7" # Crutch words color (lavender/mauve)
             elif getattr(self.app, "_consistency_active", False):
                 focused_group = getattr(self.app, "_consistency_focused_group", None)
                 if focused_group:

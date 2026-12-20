@@ -4,6 +4,7 @@ import re
 from typing import Callable
 from spacy_helper import _get_nlp
 from analysis_utils import load_or_create_list
+from dialogue_masker import _scan_dialogue, _mask_dialogue_spans
 
 _DEFAULT_CLICHES = [
     # Classic idioms
@@ -137,6 +138,7 @@ def _iter_paragraph_chunks(text: str, prefilter_re=None) -> list[tuple[int, str]
 def analyze_cliches(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
+    ignore_dialogue: bool = False,
 ) -> list[tuple[int, int, str]]:
     """Return cliche matches as (start, end, class) tuples."""
     if not text.strip():
@@ -144,9 +146,15 @@ def analyze_cliches(
             progress_callback(100)
         return []
 
+    scan_text = text
+    if ignore_dialogue:
+        dialogue_spans, _ = _scan_dialogue(text)
+        if dialogue_spans:
+            scan_text = _mask_dialogue_spans(text, dialogue_spans)
+
     nlp = _get_nlp()
     matcher = _get_cliches_matcher(nlp)
-    chunks = _iter_paragraph_chunks(text, _CLICHES_PREFILTER_RE)
+    chunks = _iter_paragraph_chunks(scan_text, _CLICHES_PREFILTER_RE)
     if not chunks:
         if progress_callback is not None:
             progress_callback(100)

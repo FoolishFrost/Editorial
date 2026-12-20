@@ -1,7 +1,7 @@
 """editorial_config.py — Static configurations, parameters, and style schemes."""
 
 APP_NAME = "Editorial"
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.9.3"
 COMPANY_NAME = "Foolish Designs"
 CREATOR_NAME = "John Bowden"
 SUPPORT_EMAIL = "johnbowden@foolishdesigns.com"
@@ -82,6 +82,7 @@ EDITOR_MODE_ARCH = "sentence_architecture"
 EDITOR_MODE_SPELL = "spelling_checker"
 EDITOR_MODE_CONSISTENCY = "consistency_checker"
 EDITOR_MODE_STICKY = "sticky_sentences"
+EDITOR_MODE_CRUTCH = "crutch_words"
 
 EDITOR_MODES: list[tuple[str, str]] = [
     ("Editor Off", EDITOR_MODE_OFF),
@@ -94,6 +95,7 @@ EDITOR_MODES: list[tuple[str, str]] = [
     ("Rhythm & Pacing", EDITOR_MODE_PACING),
     ("Sentence Architecture", EDITOR_MODE_ARCH),
     ("Sticky Sentences", EDITOR_MODE_STICKY),
+    ("Crutch Words", EDITOR_MODE_CRUTCH),
     ("Proximity Echo Radar", EDITOR_MODE_ECHO),
     ("Cliches", EDITOR_MODE_CLICHE),
     ("Redundancies", EDITOR_MODE_REDUNDANCY),

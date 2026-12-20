@@ -189,11 +189,68 @@ def _pick_minority_forms(form_spans: dict[str, list[tuple[int, int]]]) -> list[t
     return out
 
 
+_DICT_WORDS_CACHE: frozenset[str] | None = None
+
+
+def _get_english_dict_words() -> frozenset[str]:
+    """Lazily load standard English words from pyspellchecker's bundled dictionary."""
+    global _DICT_WORDS_CACHE
+    if _DICT_WORDS_CACHE is not None:
+        return _DICT_WORDS_CACHE
+    try:
+        import gzip
+        import json
+        import pkgutil
+        raw = pkgutil.get_data("spellchecker", "resources/en.json.gz")
+        if raw:
+            data = json.loads(gzip.decompress(raw).decode("utf-8"))
+            if isinstance(data, dict):
+                _DICT_WORDS_CACHE = frozenset(k.lower() for k in data.keys())
+                return _DICT_WORDS_CACHE
+    except Exception:
+        pass
+    _DICT_WORDS_CACHE = frozenset()
+    return _DICT_WORDS_CACHE
+
+
+def _is_edit_distance_one(a: str, b: str) -> bool:
+    """Return True iff Damerau-Levenshtein distance between *a* and *b* is exactly 1."""
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diffs = [i for i in range(la) if a[i] != b[i]]
+        if len(diffs) == 1:
+            return True
+        if len(diffs) == 2:
+            i, j = diffs
+            return j == i + 1 and a[i] == b[j] and a[j] == b[i]
+        return False
+    # Insertion / deletion
+    shorter, longer = (a, b) if la < lb else (b, a)
+    i = j = 0
+    found_diff = False
+    while i < len(shorter) and j < len(longer):
+        if shorter[i] == longer[j]:
+            i += 1
+            j += 1
+        else:
+            if found_diff:
+                return False
+            found_diff = True
+            j += 1
+    return True
+
+
 def analyze_consistency(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
     ignored_groups: set[str] | None = None,
     check_capitalization: bool = True,
+    check_fuzzy_names: bool = True,
+    pov_names: set[str] | None = None,
 ) -> dict[str, Any]:
     """Scan *text* for internal spelling, hyphenation, and optional mid-sentence capitalization conflicts.
 
@@ -364,6 +421,113 @@ def analyze_consistency(
                 )
                 for ws, we in form_spans[cur_form]:
                     hits.append((ws, we, group_key, "capitalization", cur_form, pref_form, pref_cnt, cur_cnt, explanation))
+
+    # ------------------------------------------------------------------
+    # Pass 4: Fuzzy proper-noun consistency (near-miss character/place typos)
+    # ------------------------------------------------------------------
+    if check_fuzzy_names:
+        dict_words = _get_english_dict_words()
+        # Expand user POV names into individual lowercase tokens (len >= 4) so
+        # real-world / dictionary-word character names (e.g. "Thomas", "Hope", "Lizz")
+        # are guaranteed anchors for near-miss typo detection.
+        pov_tokens: set[str] = set()
+        if pov_names:
+            for raw_name in pov_names:
+                for tok in _ALPHA_WORD_RE.findall(raw_name):
+                    if len(tok) >= 4:
+                        pov_tokens.add(tok.lower())
+
+        # Track lowercase occurrences to skip common nouns that also appear lowercase
+        lower_seen: set[str] = set()
+        proper_spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        mid_sent_proper: set[str] = set()
+
+        for m in _ALPHA_WORD_RE.finditer(text):
+            word = m.group(0)
+            if word.islower():
+                lower_seen.add(word)
+                continue
+            if len(word) >= 4 and word[0].isupper() and word[1:].islower():
+                proper_spans[word].append((m.start(), m.end()))
+                if _is_mid_sentence(text, m.start()):
+                    mid_sent_proper.add(word)
+
+        # Anchor candidates:
+        # - Standard: non-dictionary proper nouns (len >= 5) appearing mid-sentence, never lowercase.
+        # - POV boost: any Title-Case word in pov_tokens (len >= 4) appearing mid-sentence.
+        non_dict_proper = {
+            w for w in proper_spans
+            if w in mid_sent_proper and w.lower() not in lower_seen and w.lower() not in dict_words
+        }
+        pov_proper = {
+            w for w in proper_spans
+            if w in mid_sent_proper and w.lower() in pov_tokens
+        }
+        candidates = [w for w in non_dict_proper if len(w) >= 5] + [
+            w for w in pov_proper if w not in non_dict_proper or len(w) < 5
+        ]
+        # Also allow 4-letter non-dictionary typos to match against a 4- or 5-letter POV anchor
+        if pov_proper:
+            for w in non_dict_proper:
+                if len(w) == 4 and w not in candidates:
+                    candidates.append(w)
+
+        # Bucket by first letter for O(k^2) per bucket where k is small (~10-40 names)
+        by_first: dict[str, list[str]] = defaultdict(list)
+        for w in candidates:
+            by_first[w[0]].append(w)
+
+        for _letter, bucket in by_first.items():
+            if len(bucket) < 2:
+                continue
+            # Sort descending by frequency so dominant names come first
+            bucket.sort(key=lambda w: (-len(proper_spans[w]), w))
+            paired: set[tuple[str, str]] = set()
+            for i in range(len(bucket)):
+                maj = bucket[i]
+                maj_cnt = len(proper_spans[maj])
+                if maj_cnt < 3:
+                    break
+                maj_is_pov = maj in pov_proper
+                for j in range(i + 1, len(bucket)):
+                    mn = bucket[j]
+                    # Only flag a minority form if it is NOT a standard English dictionary word
+                    # (prevents flagging "Hope" vs "Home" when "Hope" is a POV name).
+                    if mn not in non_dict_proper:
+                        continue
+                    # Enforce len >= 5 unless the majority anchor is an explicit POV name
+                    if not maj_is_pov and (len(maj) < 5 or len(mn) < 5):
+                        continue
+                    mn_cnt = len(proper_spans[mn])
+                    # Require strong dominance (>= 3x) so two distinct recurring characters
+                    # with similar names (e.g. Mara 30x & Marla 25x) are never false-flagged.
+                    if maj_cnt < mn_cnt * 3:
+                        continue
+                    # Ignore simple plural +s
+                    if maj + "s" == mn or mn + "s" == maj:
+                        continue
+                    if not _is_edit_distance_one(maj.lower(), mn.lower()):
+                        continue
+                    pair_key = (min(maj, mn), max(maj, mn))
+                    if pair_key in paired:
+                        continue
+                    paired.add(pair_key)
+                    group_key = f"name:{pair_key[0].lower()}/{pair_key[1].lower()}"
+                    if group_key in ignored:
+                        continue
+                    conflict_keys.add(group_key)
+                    form_map = {maj: list(proper_spans[maj]), mn: list(proper_spans[mn])}
+                    groups_data[group_key] = {
+                        "category": "name",
+                        "preferred_form": maj,
+                        "forms": form_map,
+                    }
+                    explanation = (
+                        f"Near-miss proper noun: '{mn}' ({mn_cnt}\u00d7) is 1 edit from "
+                        f"'{maj}' ({maj_cnt}\u00d7) in this draft."
+                    )
+                    for ws, we in proper_spans[mn]:
+                        hits.append((ws, we, group_key, "name", mn, maj, maj_cnt, mn_cnt, explanation))
 
     # Deduplicate overlapping spans (keep earliest)
     hits.sort(key=lambda item: (item[0], item[1]))

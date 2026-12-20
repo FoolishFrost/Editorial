@@ -17,6 +17,7 @@ from editorial_config import (
     EDITOR_MODE_ARCH,
     EDITOR_MODE_SPELL,
     EDITOR_MODE_CONSISTENCY,
+    EDITOR_MODE_STICKY,
 )
 
 from filter_analyzer import (
@@ -173,6 +174,17 @@ def collect_export_ranges(
         check_cap = bool(app._consistency_check_cap_var.get()) if getattr(app, "_consistency_check_cap_var", None) else True
         result = analyze_consistency(text, ignored_groups=ignored, check_capitalization=check_cap)
         return sorted([(ws, we, "consistency_hit") for ws, we in result["ranges"]], key=lambda x: x[0])
+    if mode == EDITOR_MODE_STICKY:
+        from mode_sticky_sentences import (
+            analyze_sticky_sentences,
+            DEFAULT_STICKY_THRESHOLD_PCT,
+            MIN_SENTENCE_WORDS,
+        )
+        thresh = int(getattr(app, "_sticky_threshold_pct", DEFAULT_STICKY_THRESHOLD_PCT))
+        min_w = int(getattr(app, "_sticky_min_words", MIN_SENTENCE_WORDS))
+        ignore_dlg = bool(app._sticky_ignore_dialogue_var.get()) if getattr(app, "_sticky_ignore_dialogue_var", None) else True
+        result = analyze_sticky_sentences(text, threshold_pct=thresh, ignore_dialogue=ignore_dlg, min_words=min_w)
+        return sorted([(ws, we, tier) for ws, we, tier, _, _, _ in result["hits"]], key=lambda x: x[0])
     return []
 
 
@@ -233,6 +245,8 @@ def build_rtf_export(text: str, ranges: list[tuple[int, int, str]]) -> str:
         "misspelled": (1, 2),         # RED_FG on RED_BG
         "word_confusion": (7, 8),     # BLUE_FG on BLUE_BG
         "consistency_hit": (7, 8),    # BLUE_FG on BLUE_BG
+        "sticky_warn": (3, 4),        # ORANGE_FG on ORANGE_BG
+        "sticky_high": (1, 2),        # RED_FG on RED_BG
         # Arch: Normal tags
         "arch_subject_first":          (19, 20),   # #a8c8f8 on #1e2d3e
         "arch_participial_launch":     (21, 22),   # #f9d87a on #382d10

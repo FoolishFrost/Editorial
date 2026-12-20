@@ -150,27 +150,28 @@ def analyze_sentence_architecture(
 
     sorted_hits = sorted(results, key=lambda x: x[0])
     stacked_indices = set()
-    by_tag = {}
-    for idx, (_, _, tag) in enumerate(sorted_hits):
-        by_tag.setdefault(tag, []).append(idx)
-
-    for tag, indices in by_tag.items():
-        if len(indices) < 3:
-            continue
-        n = len(indices)
-        for i in range(n):
-            for j in range(i + 2, n):
-                idx_start = indices[i]
-                idx_end = indices[j]
-                char_start = sorted_hits[idx_start][0]
-                char_end = sorted_hits[idx_end][1]
-                span_text = text[char_start:char_end]
-                word_count = len(span_text.split())
-                if word_count <= 100:
-                    for k in range(i, j + 1):
-                        stacked_indices.add(indices[k])
-                else:
-                    break
+    # Mark a "syntax stack" when the same structural archetype repeats 3+ times
+    # consecutively (no intervening different archetype) within a 100-word span.
+    n_hits = len(sorted_hits)
+    run_start = 0
+    while run_start < n_hits:
+        run_tag = sorted_hits[run_start][2]
+        run_end = run_start + 1
+        while run_end < n_hits and sorted_hits[run_end][2] == run_tag:
+            run_end += 1
+        run_len = run_end - run_start
+        if run_len >= 3:
+            for i in range(run_start, run_end - 2):
+                for j in range(i + 2, run_end):
+                    char_start = sorted_hits[i][0]
+                    char_end = sorted_hits[j][1]
+                    word_count = len(text[char_start:char_end].split())
+                    if word_count <= 100:
+                        for k in range(i, j + 1):
+                            stacked_indices.add(k)
+                    else:
+                        break
+        run_start = run_end
 
     final_results = []
     for idx, (ws, we, tag) in enumerate(sorted_hits):

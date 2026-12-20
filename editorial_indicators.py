@@ -189,6 +189,9 @@ class IndicatorSubsystem:
             elif getattr(self.app, "_passive_voice_active", False):
                 source_fracs = getattr(self.app, "_passive_voice_hit_fracs", [])
                 fill_color = "#f06292" # Passive voice color
+            elif getattr(self.app, "_sticky_active", False):
+                source_fracs = getattr(self.app, "_sticky_hit_fracs", [])
+                fill_color = self.colors["ORANGE_FG"]
             elif getattr(self.app, "_consistency_active", False):
                 focused_group = getattr(self.app, "_consistency_focused_group", None)
                 if focused_group:

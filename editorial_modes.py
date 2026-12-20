@@ -492,6 +492,8 @@ class ModeSubsystem:
             self._mark_arch_needs_update()
         elif getattr(self, "_consistency_active", False):
             self._mark_consistency_needs_update()
+        elif getattr(self, "_sticky_active", False):
+            self._mark_sticky_needs_update()
 
         if getattr(self, "_analysis_visible", False) and getattr(self, "_ngram_matches", None):
             self._mark_ngram_stale()
@@ -551,6 +553,10 @@ class ModeSubsystem:
         if getattr(self, "_consistency_active", False):
             self._consistency_update_needed = False
             self._run_consistency_mode()
+            return
+        if getattr(self, "_sticky_active", False):
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
             return
 
     def _finish_filter_processing(self) -> None:

@@ -237,6 +237,7 @@ code {
             <li><a href="spell_checking.html">12. Spell Checking</a></li>
             <li><a href="n_gram_scan.html">13. N-gram Scan</a></li>
             <li><a href="consistency.html">14. Consistency Checker</a></li>
+            <li><a href="sticky_sentences.html">15. Sticky Sentences</a></li>
         </ul>
 
     </nav>
@@ -248,11 +249,11 @@ code {
         
         <h2>Typical Revision Workflow</h2>
         <ol>
-            <li>Open or paste your draft into the editor.</li>
-            <li>Pick an analysis mode from the **Editorial Mode** dropdown in the toolbar, or trigger an **N-gram Scan**.</li>
-            <li>Review the colored highlights in the editor text and the matching ticks/bars in the left-gutter heatmap.</li>
-            <li>Edit your text. If a mode's highlights change, the status indicator will flag it as pending. Click **Refresh** to re-run the analyzer on your updated draft.</li>
-            <li>Export your work using the File menu when you are ready to compile.</li>
+            <li>Open or paste your draft into the editor. If a manuscript has a <code>&lt;manuscript&gt;.editorial.json</code> sidecar, its book-specific POV names and mode thresholds load automatically.</li>
+            <li>Pick an analysis mode from the <strong>Editorial Mode</strong> dropdown in the toolbar, or trigger an <strong>N-gram Scan</strong>.</li>
+            <li>Review the colored highlights in the editor text and the matching ticks/bars in the left-gutter density map, stepping through hits with <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span>.</li>
+            <li>Edit your text. If a mode's highlights change, the status indicator will flag it as pending. Click <strong>Refresh</strong> (<span class="shortcut">F5</span>) to re-run the analyzer on your updated draft.</li>
+            <li>Silent auto-save writes local crash-recovery snapshots every 60 seconds while you work, and saving writes your manuscript atomically.</li>
         </ol>
         </main>
 </body>

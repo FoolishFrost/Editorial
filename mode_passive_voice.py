@@ -6,6 +6,15 @@ from spacy_helper import _get_nlp
 from dialogue_masker import _scan_dialogue, _mask_dialogue_spans, _is_in_dialogue
 
 _PARA_RE = re.compile(r"[^\n]+")
+# Common stative adjectives that look like past participles ("was dressed", "was gone", "was done").
+# Still flagged if paired with an explicit passive "by ..." agent.
+_STATIVE_PARTICIPLES: frozenset[str] = frozenset({
+    "gone", "done", "dressed", "stuck", "tired", "exhausted", "finished",
+    "married", "crowded", "bored", "confused", "worried", "scared",
+    "surprised", "pleased", "satisfied", "relieved", "amazed", "annoyed",
+    "frustrated", "embarrassed", "disappointed", "interested", "excited",
+    "convinced", "determined", "prepared", "seated", "drunk",
+})
 _MAX_CHUNK_CHARS = 45000
 # Fast pre-filter: passive constructions require a form of "be" or "get" auxiliary.
 _PASSIVE_AUX_RE = re.compile(
@@ -81,6 +90,11 @@ def analyze_passive_voice(
                     continue
 
                 if token.dep_ == "auxpass" or (token.dep_ == "aux" and token.head.tag_ == "VBN" and token.lemma_ == "be"):
+                    head_low = token.head.text.lower()
+                    if head_low in _STATIVE_PARTICIPLES:
+                        has_agent = any(c.dep_ == "agent" for c in token.head.children)
+                        if not has_agent:
+                            continue
                     aux_start = offset + token.idx
                     verb_end = offset + token.head.idx + len(token.head.text)
 

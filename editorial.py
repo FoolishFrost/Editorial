@@ -59,6 +59,13 @@ from ngram_subsystem import calculate_ngrams
 import formatting_subsystem
 from mode_echo_radar import analyze_echo_radar
 from mode_consistency import analyze_consistency
+from mode_sticky_sentences import (
+    analyze_sticky_sentences,
+    DEFAULT_STICKY_THRESHOLD_PCT,
+    MIN_SENTENCE_WORDS,
+)
+from project_settings import load_project_settings, save_project_settings
+from autosave_subsystem import AutosaveSubsystem
 
 
 
@@ -112,6 +119,7 @@ from editorial_config import (
     EDITOR_MODE_ARCH,
     EDITOR_MODE_SPELL,
     EDITOR_MODE_CONSISTENCY,
+    EDITOR_MODE_STICKY,
     EDITOR_MODES,
     ARCH_TAG_STYLES,
     ARCH_EXPORT_LABELS,
@@ -268,7 +276,18 @@ class EditorialApp:
         self._consistency_focus_maj_fracs: list[float] = []
         self._consistency_focus_min_fracs: list[float] = []
         self._consistency_check_cap_var = tk.BooleanVar(value=True)
+        self._sticky_active: bool = False
+        self._sticky_update_needed: bool = False
+        self._sticky_hits: list[tuple[int, int, str, int, int, int]] = []
+        self._sticky_hit_fracs: list[float] = []
+        self._sticky_threshold_pct: int = DEFAULT_STICKY_THRESHOLD_PCT
+        self._sticky_slider_var = tk.IntVar(value=DEFAULT_STICKY_THRESHOLD_PCT)
+        self._sticky_min_words: int = MIN_SENTENCE_WORDS
+        self._sticky_min_words_var = tk.IntVar(value=MIN_SENTENCE_WORDS)
+        self._sticky_ignore_dialogue_var = tk.BooleanVar(value=True)
         self._settings_path = self._get_settings_path()
+        self._autosave = AutosaveSubsystem(os.path.join(os.path.dirname(self._settings_path), "autosave"))
+        self._autosave_job: str | None = None
         self._load_user_settings()
         self._modes = ModeSubsystem(self)
 
@@ -423,6 +442,13 @@ class EditorialApp:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Sentence Architecture", EDITOR_MODE_ARCH))
+        tm.add_radiobutton(
+            label="Sticky Sentences",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_STICKY,
+            command=self._on_tools_mode_selected,
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Sticky Sentences", EDITOR_MODE_STICKY))
         tm.add_radiobutton(
             label="Proximity Echo Radar",
             variable=self._editor_mode_var,
@@ -737,6 +763,69 @@ class EditorialApp:
             font=("Segoe UI", 9, "bold"),
         )
         ToolTip(self._consistency_clear_focus_btn, "Return to showing all consistency conflicts")
+
+        self._sticky_slider_label = tk.Label(
+            self._toolbar,
+            text=f"Glue \u2265 {self._sticky_threshold_pct}%",
+            bg=BG_SURFACE,
+            fg=TEXT_SUBTLE,
+            font=("Segoe UI", 9),
+        )
+
+        self._sticky_slider = ttk.Scale(
+            self._toolbar,
+            from_=40,
+            to=75,
+            orient=tk.HORIZONTAL,
+            variable=self._sticky_slider_var,
+            length=100,
+            command=self._on_sticky_threshold_changed,
+            style="Horizontal.TScale",
+        )
+
+        self._sticky_min_words_label = tk.Label(
+            self._toolbar,
+            text="Min Words:",
+            bg=BG_SURFACE,
+            fg=TEXT_SUBTLE,
+            font=("Segoe UI", 9),
+        )
+
+        self._sticky_min_words_spin = tk.Spinbox(
+            self._toolbar,
+            from_=6,
+            to=25,
+            width=3,
+            textvariable=self._sticky_min_words_var,
+            command=self._on_sticky_min_words_changed,
+            bg=BG,
+            fg=TEXT,
+            buttonbackground=BG_OVERLAY,
+            insertbackground=ACCENT,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=BG_OVERLAY,
+            highlightcolor=ACCENT,
+            font=("Segoe UI", 9),
+        )
+        self._sticky_min_words_spin.bind("<Return>", lambda _e: self._on_sticky_min_words_changed())
+        self._sticky_min_words_spin.bind("<FocusOut>", lambda _e: self._on_sticky_min_words_changed())
+
+        self._sticky_ignore_dialogue_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore Dialogue",
+            variable=self._sticky_ignore_dialogue_var,
+            command=self._on_sticky_ignore_dialogue_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
 
         self._ngram_btn = tk.Button(
             self._toolbar,
@@ -1100,6 +1189,18 @@ class EditorialApp:
             underline=1,
         )
         self.text.tag_configure(
+            "sticky_warn",
+            background=ORANGE_BG,
+            foreground=ORANGE_FG,
+            underline=1,
+        )
+        self.text.tag_configure(
+            "sticky_high",
+            background=RED_BG,
+            foreground=RED_FG,
+            underline=1,
+        )
+        self.text.tag_configure(
             "dialogue_tag",
             background=ORANGE_BG,
             foreground=ORANGE_FG,
@@ -1161,6 +1262,9 @@ class EditorialApp:
 
         # Initial spellcheck
         self._schedule_spellcheck()
+        # Silent periodic crash-recovery snapshots (60s) & startup recovery check
+        self._schedule_autosave()
+        self.root.after(400, self._check_startup_recovery)
 
     def _toggle_spellcheck(self) -> None:
         self._spellcheck_active = bool(self._spellcheck_toggle_var.get())
@@ -1463,6 +1567,31 @@ class EditorialApp:
                 return
             menu.tk_popup(event.x_root, event.y_root)
 
+        elif ("sticky_warn" in tags or "sticky_high" in tags):
+            try:
+                char_idx = int(self.text.count("1.0", index, "chars")[0])
+            except Exception:
+                return
+            found_sticky = None
+            for item in self._sticky_hits:
+                if item[0] <= char_idx < item[1]:
+                    found_sticky = item
+                    break
+            if not found_sticky:
+                return
+            _ws, _we, tier, glue_pct, glue_cnt, wc = found_sticky
+            severity = "Very sticky sentence" if tier == "sticky_high" else "Sticky sentence"
+            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            menu.add_command(
+                label=f"{severity}: {glue_pct}% glue ({glue_cnt} of {wc} words)",
+                state="disabled",
+            )
+            menu.add_command(
+                label="Tip: Trim filler prepositions/auxiliaries or tighten the main verb.",
+                state="disabled",
+            )
+            menu.tk_popup(event.x_root, event.y_root)
+
         else:
             # Check for Quick-Fix & ignored-word context menu for other analysis modes
             TAG_TO_MODE = {
@@ -1691,6 +1820,7 @@ class EditorialApp:
         self._consistency_ignored_groups.add(group_key)
         if self._consistency_focused_group == group_key:
             self._consistency_focused_group = None
+        self._save_current_project_settings()
         if self._consistency_active:
             self._consistency_update_needed = False
             self._run_consistency_mode()
@@ -2012,11 +2142,15 @@ class EditorialApp:
     def new_file(self) -> None:
         if not self._confirm_discard():
             return
+        self._autosave.clear_snapshot(self.current_file)
         self.text.delete("1.0", tk.END)
         self._clear_pacing_highlights()
         self._apply_first_line_indent()
         self.text.edit_reset()
+        self.text.edit_modified(False)
         self.current_file = None
+        self._consistency_ignored_groups.clear()
+        self._load_user_settings()
         self._set_title("Untitled")
         self.set_editor_mode(EDITOR_MODE_OFF)
 
@@ -2035,12 +2169,32 @@ class EditorialApp:
         except OSError as exc:
             messagebox.showerror("Open Error", str(exc))
             return
+
+        restored_from_autosave = False
+        recovery = self._autosave.has_newer_recovery(path, disk_content=content)
+        if recovery is not None and self.root.winfo_viewable():
+            saved_at = recovery.get("saved_at", "earlier")
+            restore = messagebox.askyesno(
+                "Recover Unsaved Changes",
+                f"An auto-saved recovery snapshot ({saved_at}) was found for:\n{os.path.basename(path)}\n\n"
+                "Restore the auto-saved draft instead of the last saved file?",
+            )
+            if restore:
+                content = str(recovery["content"])
+                restored_from_autosave = True
+            else:
+                self._autosave.clear_snapshot(path)
+
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", content)
         self._clear_pacing_highlights()
         self._apply_first_line_indent()
         self.text.edit_reset()
+        self.text.edit_modified(restored_from_autosave)
         self.current_file = path
+        self._consistency_ignored_groups.clear()
+        self._load_user_settings()
+        self._apply_project_settings_for_file(path)
         self._set_title(os.path.basename(path))
         self._update_status()
         self._update_word_char_count()
@@ -2065,6 +2219,12 @@ class EditorialApp:
         if self._dialogue_tag_active:
             self._clear_dialogue_tag_highlights()
             self._mark_dialogue_tags_needs_update()
+        if self._consistency_active:
+            self._clear_consistency_highlights()
+            self._mark_consistency_needs_update()
+        if self._sticky_active:
+            self._clear_sticky_highlights()
+            self._mark_sticky_needs_update()
 
     def _toggle_editor_mode_shortcut(self, mode: str) -> None:
         current = self._active_editor_mode
@@ -2124,6 +2284,7 @@ class EditorialApp:
             or getattr(self, "_arch_active", False)
             or getattr(self, "_spellcheck_active", False)
             or getattr(self, "_consistency_active", False)
+            or getattr(self, "_sticky_active", False)
             or (self._analysis_visible and getattr(self, "_selected_ngram", None) is not None)
         )
 
@@ -2218,6 +2379,29 @@ class EditorialApp:
             if self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack_forget()
 
+        if mode == EDITOR_MODE_STICKY:
+            if not self._sticky_slider_label.winfo_manager():
+                self._sticky_slider_label.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+            if not self._sticky_slider.winfo_manager():
+                self._sticky_slider.pack(side=tk.LEFT, padx=(0, 6), after=self._sticky_slider_label)
+            if not self._sticky_min_words_label.winfo_manager():
+                self._sticky_min_words_label.pack(side=tk.LEFT, padx=(4, 4), after=self._sticky_slider)
+            if not self._sticky_min_words_spin.winfo_manager():
+                self._sticky_min_words_spin.pack(side=tk.LEFT, padx=(0, 6), after=self._sticky_min_words_label)
+            if not self._sticky_ignore_dialogue_check.winfo_manager():
+                self._sticky_ignore_dialogue_check.pack(side=tk.LEFT, padx=(4, 6), after=self._sticky_min_words_spin)
+        else:
+            if self._sticky_ignore_dialogue_check.winfo_manager():
+                self._sticky_ignore_dialogue_check.pack_forget()
+            if self._sticky_min_words_spin.winfo_manager():
+                self._sticky_min_words_spin.pack_forget()
+            if self._sticky_min_words_label.winfo_manager():
+                self._sticky_min_words_label.pack_forget()
+            if self._sticky_slider.winfo_manager():
+                self._sticky_slider.pack_forget()
+            if self._sticky_slider_label.winfo_manager():
+                self._sticky_slider_label.pack_forget()
+
         if hasattr(self, "_nav_prev_btn") and hasattr(self, "_nav_next_btn"):
             if mode not in (EDITOR_MODE_OFF, EDITOR_MODE_PACING):
                 if not self._nav_prev_btn.winfo_manager():
@@ -2258,6 +2442,8 @@ class EditorialApp:
             if self._consistency_focused_group:
                 return ("consistency_focus_minority", "consistency_focus_majority")
             return ("consistency_hit",)
+        if mode == EDITOR_MODE_STICKY:
+            return ("sticky_high", "sticky_warn")
         if mode == EDITOR_MODE_ARCH:
             return (
                 "arch_subject_first_stacked",
@@ -2367,6 +2553,7 @@ class EditorialApp:
         self._passive_voice_update_needed = False
         self._arch_update_needed = False
         self._consistency_update_needed = False
+        self._sticky_update_needed = False
         self._hide_filter_refresh_button()
 
         self.filter_active = False
@@ -2382,6 +2569,7 @@ class EditorialApp:
         self._arch_active = False
         self._spellcheck_active = False
         self._consistency_active = False
+        self._sticky_active = False
 
         self._clear_filter()
         self._clear_weak_modifiers()
@@ -2399,6 +2587,7 @@ class EditorialApp:
         self._clear_passive_voice_highlights()
         self._clear_arch_highlights()
         self._clear_consistency_highlights()
+        self._clear_sticky_highlights()
         self._hide_quote_band()
         if mode != EDITOR_MODE_OFF:
             self.text.tag_remove("ngram_hit", "1.0", "end")
@@ -2494,6 +2683,12 @@ class EditorialApp:
             self._run_consistency_mode()
             return
 
+        if mode == EDITOR_MODE_STICKY:
+            self._show_density_band()
+            self._sticky_active = True
+            self._run_sticky_mode()
+            return
+
     def save_file(self) -> None:
         if self.current_file:
             self._write(self.current_file)
@@ -2575,6 +2770,8 @@ class EditorialApp:
                 label_map = {"misspelled": "SPELL", "word_confusion": "CONFUSE"}
             elif mode == EDITOR_MODE_CONSISTENCY:
                 label_map = {"consistency_hit": "CONSISTENCY"}
+            elif mode == EDITOR_MODE_STICKY:
+                label_map = {"sticky_warn": "STICKY", "sticky_high": "STICKY_HIGH"}
             tagged = build_tagged_export(text, ranges, label_map)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(tagged)
@@ -2693,9 +2890,23 @@ class EditorialApp:
     def _write(self, path: str) -> None:
         try:
             content = self.text.get("1.0", "end-1c")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(content)
+            tmp_path = path + ".tmp"
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+                os.replace(tmp_path, path)
+            except OSError:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(content)
             self.text.edit_modified(False)
+            if self.current_file is None:
+                self._autosave.clear_snapshot(None)
+            self._autosave.clear_snapshot(path)
+            prev = self.current_file
+            self.current_file = path
+            self._save_current_project_settings()
+            if prev is None:
+                self.current_file = path
         except OSError as exc:
             messagebox.showerror("Save Error", str(exc))
 
@@ -2714,6 +2925,13 @@ class EditorialApp:
 
     def quit_app(self) -> None:
         if self._confirm_discard():
+            if self._autosave_job is not None:
+                try:
+                    self.root.after_cancel(self._autosave_job)
+                except Exception:
+                    pass
+                self._autosave_job = None
+            self._autosave.clear_snapshot(self.current_file)
             self.root.destroy()
 
     # ---------------------------------------------------------- edit actions
@@ -2929,6 +3147,240 @@ class EditorialApp:
             apply_worker=apply_worker,
             error_title="Consistency Checker Error",
         )
+
+    def _clear_sticky_highlights(self) -> None:
+        self.text.tag_remove("sticky_warn", "1.0", tk.END)
+        self.text.tag_remove("sticky_high", "1.0", tk.END)
+        self._sticky_hits = []
+        self._sticky_hit_fracs = []
+
+    def _mark_sticky_needs_update(self) -> None:
+        if not self._sticky_active:
+            return
+        self._sticky_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Sticky sentences - changes pending (click Refresh)")
+
+    def _on_sticky_threshold_changed(self, value: str | float | int) -> None:
+        try:
+            pct = max(40, min(75, int(round(float(value)))))
+        except Exception:
+            return
+        if pct == self._sticky_threshold_pct:
+            return
+        self._sticky_threshold_pct = pct
+        if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+            self._sticky_slider_label.config(text=f"Glue \u2265 {pct}%")
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _on_sticky_min_words_changed(self) -> None:
+        try:
+            mw = max(6, min(25, int(self._sticky_min_words_var.get())))
+        except Exception:
+            mw = self._sticky_min_words
+            self._sticky_min_words_var.set(mw)
+            return
+        self._sticky_min_words_var.set(mw)
+        if mw == self._sticky_min_words:
+            return
+        self._sticky_min_words = mw
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _on_sticky_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _run_sticky_mode(self) -> None:
+        threshold_pct = int(self._sticky_threshold_pct)
+        min_words = int(self._sticky_min_words)
+        ignore_dialogue = bool(self._sticky_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            return analyze_sticky_sentences(
+                content,
+                threshold_pct=threshold_pct,
+                ignore_dialogue=ignore_dialogue,
+                min_words=min_words,
+                progress_callback=progress_cb,
+            )
+
+        def apply_worker(run_id: int, result: dict[str, object], done) -> None:
+            hits = list(result.get("hits", []))
+            ranges = list(result.get("ranges", []))
+            self._sticky_hits = hits
+            self._sticky_hit_fracs = []
+
+            warn_ranges = [(s, e) for s, e, tier, _gp, _gc, _wc in hits if tier == "sticky_warn"]
+            high_ranges = [(s, e) for s, e, tier, _gp, _gc, _wc in hits if tier == "sticky_high"]
+
+            def finish_all() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                if hits:
+                    lbl = "sentence" if len(hits) == 1 else "sentences"
+                    done(f"Sticky sentences: {len(hits)} {lbl} ({threshold_pct}%+ glue)")
+                else:
+                    done(f"Sticky sentences: clean (<{threshold_pct}% glue)")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._sticky_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self.root.after(
+                    1,
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs),
+                )
+
+            def apply_high() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                self._apply_tag_ranges_progressive(run_id, "Sticky Sentences", high_ranges, "sticky_high", finish_all)
+
+            self._apply_tag_ranges_progressive(run_id, "Sticky Sentences", warn_ranges, "sticky_warn", apply_high)
+
+        self._sticky_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Sticky Sentences",
+            active_check=lambda: self._sticky_active,
+            clear_before=self._clear_sticky_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Sticky Sentences Error",
+        )
+
+    def _schedule_autosave(self) -> None:
+        if self._autosave_job is not None:
+            try:
+                self.root.after_cancel(self._autosave_job)
+            except Exception:
+                pass
+        self._autosave_job = self.root.after(60000, self._perform_autosave)
+
+    def _perform_autosave(self) -> None:
+        self._autosave_job = None
+        try:
+            if hasattr(self, "text") and self.text.edit_modified():
+                content = self.text.get("1.0", "end-1c")
+                if content.strip():
+                    self._autosave.save_snapshot(self.current_file, content)
+        except Exception:
+            pass
+        self._schedule_autosave()
+
+    def _check_startup_recovery(self) -> None:
+        try:
+            if not self.root.winfo_viewable():
+                return
+            if self.current_file is not None:
+                return
+            if self.text.get("1.0", "end-1c").strip():
+                return
+            recovery = self._autosave.has_newer_recovery(None)
+            if recovery is None:
+                return
+            saved_at = recovery.get("saved_at", "earlier")
+            restore = messagebox.askyesno(
+                "Recover Unsaved Draft",
+                f"An auto-saved recovery snapshot ({saved_at}) was found from a previous untitled session.\n\n"
+                "Would you like to restore it?",
+            )
+            if restore:
+                self.text.delete("1.0", tk.END)
+                self.text.insert("1.0", str(recovery["content"]))
+                self._apply_first_line_indent()
+                self.text.edit_reset()
+                self.text.edit_modified(True)
+                self._update_status()
+                self._update_word_char_count()
+                self._redraw_lineno()
+            else:
+                self._autosave.clear_snapshot(None)
+        except Exception:
+            pass
+
+    def _apply_project_settings_for_file(self, path: str) -> None:
+        data = load_project_settings(path)
+        if not data:
+            return
+        names = data.get("pov_names")
+        if isinstance(names, str):
+            self._pov_names_var.set(names)
+
+        pov_choice = data.get("pov_choice")
+        if isinstance(pov_choice, str) and pov_choice in POV_PRONOUN_MAP:
+            self._pov_choice.set(pov_choice)
+
+        echo_range = data.get("echo_range")
+        if isinstance(echo_range, (int, float)):
+            int_echo = int(echo_range)
+            self._echo_focus_window_words = int_echo
+            self._echo_slider_var.set(int_echo)
+            if hasattr(self, "_echo_slider_label") and self._echo_slider_label:
+                self._echo_slider_label.config(text=f"Echo Range: {int_echo}")
+
+        if "echo_ignore_pov" in data:
+            self._echo_ignore_pov_var.set(bool(data["echo_ignore_pov"]))
+
+        if "consistency_check_capitalization" in data:
+            self._consistency_check_cap_var.set(bool(data["consistency_check_capitalization"]))
+
+        ignored = data.get("consistency_ignored_groups")
+        if isinstance(ignored, list):
+            self._consistency_ignored_groups = {str(item) for item in ignored if item}
+
+        sticky_pct = data.get("sticky_threshold_pct")
+        if isinstance(sticky_pct, (int, float)):
+            int_sticky = max(40, min(75, int(sticky_pct)))
+            self._sticky_threshold_pct = int_sticky
+            self._sticky_slider_var.set(int_sticky)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {int_sticky}%")
+
+        sticky_min_w = data.get("sticky_min_words")
+        if isinstance(sticky_min_w, (int, float)):
+            int_min_w = max(6, min(25, int(sticky_min_w)))
+            self._sticky_min_words = int_min_w
+            self._sticky_min_words_var.set(int_min_w)
+
+        if "sticky_ignore_dialogue" in data:
+            self._sticky_ignore_dialogue_var.set(bool(data["sticky_ignore_dialogue"]))
+
+        custom_words = data.get("custom_dict_words")
+        if isinstance(custom_words, list) and hasattr(self, "_spellcheck_subsystem"):
+            words = [str(w).strip().lower() for w in custom_words if str(w).strip()]
+            if words:
+                try:
+                    self._spellcheck_subsystem.spellchecker.word_frequency.load_words(words)
+                except Exception:
+                    pass
+
+    def _save_current_project_settings(self) -> None:
+        if not self.current_file:
+            return
+        data = {
+            "pov_names": self._pov_names_var.get().strip(),
+            "pov_choice": self._pov_choice.get(),
+            "echo_range": int(self._echo_focus_window_words),
+            "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+            "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+            "consistency_ignored_groups": sorted(self._consistency_ignored_groups),
+            "sticky_threshold_pct": int(self._sticky_threshold_pct),
+            "sticky_min_words": int(self._sticky_min_words),
+            "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
+        }
+        save_project_settings(self.current_file, data)
 
     def _clear_typography_highlights(self) -> None:
         self.text.tag_remove("typography_hit", "1.0", tk.END)
@@ -4081,6 +4533,23 @@ class EditorialApp:
         arch_ignore = data.get("arch_ignore_dialogue", False)
         self._arch_ignore_dialogue_var.set(bool(arch_ignore))
 
+        sticky_pct = data.get("sticky_threshold_pct", DEFAULT_STICKY_THRESHOLD_PCT)
+        if isinstance(sticky_pct, (int, float)):
+            int_sticky = max(40, min(75, int(sticky_pct)))
+            self._sticky_threshold_pct = int_sticky
+            self._sticky_slider_var.set(int_sticky)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {int_sticky}%")
+
+        sticky_min_w = data.get("sticky_min_words", MIN_SENTENCE_WORDS)
+        if isinstance(sticky_min_w, (int, float)):
+            int_min_w = max(6, min(25, int(sticky_min_w)))
+            self._sticky_min_words = int_min_w
+            self._sticky_min_words_var.set(int_min_w)
+
+        sticky_ignore_dialogue = data.get("sticky_ignore_dialogue", True)
+        self._sticky_ignore_dialogue_var.set(bool(sticky_ignore_dialogue))
+
     def _save_user_settings(self) -> None:
         try:
             os.makedirs(os.path.dirname(self._settings_path), exist_ok=True)
@@ -4088,16 +4557,21 @@ class EditorialApp:
                 "pov_names": self._pov_names_var.get().strip(),
                 "pov_choice": self._pov_choice.get(),
                 "echo_range": int(self._echo_focus_window_words),
-            "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
-            "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+                "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+                "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
+                "sticky_threshold_pct": int(self._sticky_threshold_pct),
+                "sticky_min_words": int(self._sticky_min_words),
+                "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
                 "highlight_word_confusions": bool(self._highlight_word_confusions),
             }
             with open(self._settings_path, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2)
         except Exception:
             pass
+        if self.current_file:
+            self._save_current_project_settings()
 
     def _get_active_pov_names(self) -> set[str]:
         if self._pov_choice.get() == "First Person (I/We)":
@@ -4247,15 +4721,21 @@ class EditorialApp:
         temp_custom_words = sorted(list(self._spellcheck_subsystem.custom_dict_words))
         temp_pov_choice = tk.StringVar(value=self._pov_choice.get())
         temp_echo_range = tk.IntVar(value=self._echo_focus_window_words)
+        temp_echo_ignore_pov = tk.BooleanVar(value=self._echo_ignore_pov_var.get())
         temp_pacing_limit = tk.IntVar(value=self._pacing_long_words)
         temp_arch_ignore_dialogue = tk.BooleanVar(value=self._arch_ignore_dialogue_var.get())
+        temp_consistency_check_cap = tk.BooleanVar(value=self._consistency_check_cap_var.get())
+        temp_sticky_threshold = tk.IntVar(value=self._sticky_threshold_pct)
+        temp_sticky_min_words = tk.IntVar(value=self._sticky_min_words)
+        temp_sticky_ignore_dialogue = tk.BooleanVar(value=self._sticky_ignore_dialogue_var.get())
         temp_pov_names_list = sorted([name.strip() for name in self._pov_names_var.get().split(",") if name.strip()])
 
         # Load customizable lists for Mode Lists tab
         from mode_filter_words import FILTER_LEMMAS
-        from mode_cliches import CLICHES_LIST
+        from mode_cliches import CLICHES_LIST, _DEFAULT_CLICHES
         from mode_redundancies import REDUNDANCIES_LIST
         from mode_emotion_catcher import EMOTION_WORDS
+        from mode_sticky_sentences import GLUE_WORDS_LIST, DEFAULT_GLUE_WORDS
 
         temp_mode_lists: dict[str, list[str]] = {
             "POV Names": list(temp_pov_names_list),
@@ -4263,6 +4743,7 @@ class EditorialApp:
             "Cliches": sorted(list(CLICHES_LIST)),
             "Redundancies": sorted(list(REDUNDANCIES_LIST)),
             "Emotion Catcher": sorted(list(EMOTION_WORDS)),
+            "Sticky Glue Words": sorted(list(GLUE_WORDS_LIST)),
         }
 
         # Defaults for Mode Lists tab
@@ -4272,22 +4753,7 @@ class EditorialApp:
                 "see", "look", "hear", "feel", "smell", "taste", "notice", "watch",
                 "observe", "realize", "think", "know", "wonder", "decide", "note"
             ],
-            "Cliches": [
-                "avoid like the plague", "fit as a fiddle", "at the end of the day",
-                "piece of cake", "barking up the wrong tree", "bite the bullet",
-                "break the ice", "call it a day", "cut corners", "get out of hand",
-                "hang in there", "hit the sack", "let the cat out of the bag",
-                "make a long story short", "miss the boat", "no pain, no gain",
-                "on the ball", "pull someone's leg", "so far so good",
-                "speak of the devil", "that's the last straw", "the best of both worlds",
-                "time flies", "under the weather", "wrap my head around", "elephant in the room",
-                "better late than never", "add insult to injury", "bite off more than you can chew",
-                "burning the midnight oil", "cost an arm and a leg", "cutting edge", "dime a dozen",
-                "don't judge a book by its cover", "every cloud has a silver lining", "ignorance is bliss",
-                "it takes two to tango", "jump on the bandwagon", "leave no stone unturned",
-                "once in a blue moon", "play devil's advocate", "spill the beans", "take with a grain of salt",
-                "the early bird catches the worm", "the writing on the wall", "throw caution to the wind"
-            ],
+            "Cliches": sorted(list(_DEFAULT_CLICHES)),
             "Redundancies": [
                 "shrugged his shoulders", "nodded her head", "whispered softly", "sudden crisis",
                 "past history", "added bonus", "advance warning", "basic fundamentals",
@@ -4306,7 +4772,8 @@ class EditorialApp:
                 "terrified", "afraid", "fearful", "scared", "panic", "anxious",
                 "happy", "joyful", "glad", "delighted", "elated", "cheerful",
                 "jealous", "envy", "envious", "resentful"
-            ]
+            ],
+            "Sticky Glue Words": sorted(list(DEFAULT_GLUE_WORDS)),
         }
 
         # Configure style for TNotebook to match the dark Catppuccin theme
@@ -4534,6 +5001,19 @@ class EditorialApp:
             style="Horizontal.TScale",
         )
         scale_echo.pack(fill=tk.X, pady=(4, 0))
+        tk.Checkbutton(
+            sec_echo,
+            text="Echo Radar: Ignore POV Names",
+            variable=temp_echo_ignore_pov,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w", pady=(4, 0))
 
         # Rhythm & Pacing Limit Slider
         sec_pacing = tk.Frame(modes_container, bg=BG_SURFACE, pady=6)
@@ -4611,6 +5091,108 @@ class EditorialApp:
         )
         combo_pov.pack(anchor="w", pady=(4, 0))
 
+        # Consistency Checker Setting
+        sec_cons = tk.Frame(modes_container, bg=BG_SURFACE, pady=6)
+        sec_cons.pack(fill=tk.X)
+        tk.Checkbutton(
+            sec_cons,
+            text="Consistency Checker: Check mid-sentence capitalization conflicts",
+            variable=temp_consistency_check_cap,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+
+        # Sticky Sentences Settings
+        sec_sticky = tk.Frame(modes_container, bg=BG_SURFACE, pady=6)
+        sec_sticky.pack(fill=tk.X)
+        lbl_sticky_hdr = tk.Frame(sec_sticky, bg=BG_SURFACE)
+        lbl_sticky_hdr.pack(fill=tk.X)
+        tk.Label(
+            lbl_sticky_hdr,
+            text="Sticky Sentences: Glue Word Threshold (%)",
+            bg=BG_SURFACE,
+            fg=ACCENT,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        lbl_sticky_val = tk.Label(
+            lbl_sticky_hdr,
+            text=f"{temp_sticky_threshold.get()}%",
+            bg=BG_SURFACE,
+            fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+        )
+        lbl_sticky_val.pack(side=tk.RIGHT, padx=5)
+
+        def on_temp_sticky_thresh_change(val):
+            int_val = int(round(float(val)))
+            lbl_sticky_val.config(text=f"{int_val}%")
+            temp_sticky_threshold.set(int_val)
+
+        ttk.Scale(
+            sec_sticky,
+            from_=40,
+            to=75,
+            orient=tk.HORIZONTAL,
+            variable=temp_sticky_threshold,
+            command=on_temp_sticky_thresh_change,
+            style="Horizontal.TScale",
+        ).pack(fill=tk.X, pady=(4, 6))
+
+        lbl_sticky_mw_hdr = tk.Frame(sec_sticky, bg=BG_SURFACE)
+        lbl_sticky_mw_hdr.pack(fill=tk.X)
+        tk.Label(
+            lbl_sticky_mw_hdr,
+            text="Sticky Sentences: Minimum Sentence Length (Words)",
+            bg=BG_SURFACE,
+            fg=ACCENT,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        lbl_sticky_mw_val = tk.Label(
+            lbl_sticky_mw_hdr,
+            text=str(temp_sticky_min_words.get()),
+            bg=BG_SURFACE,
+            fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+        )
+        lbl_sticky_mw_val.pack(side=tk.RIGHT, padx=5)
+
+        def on_temp_sticky_mw_change(val):
+            int_val = int(round(float(val)))
+            lbl_sticky_mw_val.config(text=str(int_val))
+            temp_sticky_min_words.set(int_val)
+
+        ttk.Scale(
+            sec_sticky,
+            from_=6,
+            to=25,
+            orient=tk.HORIZONTAL,
+            variable=temp_sticky_min_words,
+            command=on_temp_sticky_mw_change,
+            style="Horizontal.TScale",
+        ).pack(fill=tk.X, pady=(4, 4))
+
+        tk.Checkbutton(
+            sec_sticky,
+            text="Sticky Sentences: Ignore Dialogue text during analysis",
+            variable=temp_sticky_ignore_dialogue,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        ).pack(anchor="w")
+
         # ------------------------------------------------------------- Tab 3: Mode Lists
         tab_lists = tk.Frame(notebook, bg=BG_SURFACE)
         notebook.add(tab_lists, text="Mode Lists")
@@ -4635,6 +5217,7 @@ class EditorialApp:
             "Cliches",
             "Redundancies",
             "Emotion Catcher",
+            "Sticky Glue Words",
         ]
 
         selected_list_label = tk.StringVar(value="POV Names")
@@ -4858,20 +5441,34 @@ class EditorialApp:
             self._pov_choice.set(new_pov)
             self._on_pov_changed()
 
-            # 4. Apply Echo range
+            # 4. Apply Echo range & ignore POV
             new_echo = temp_echo_range.get()
             self._on_echo_range_changed(new_echo)
             self._echo_slider_var.set(new_echo)
+            self._echo_ignore_pov_var.set(bool(temp_echo_ignore_pov.get()))
 
             # 5. Apply Pacing limit
             new_pacing = temp_pacing_limit.get()
             self._on_pacing_limit_changed(new_pacing)
             self._pacing_slider_var.set(new_pacing)
 
-            # 6. Apply Sentence Architecture ignore dialogue
+            # 6. Apply Sentence Architecture, Consistency, and Sticky Sentences settings
             new_arch_ignore = temp_arch_ignore_dialogue.get()
             self._arch_ignore_dialogue_var.set(new_arch_ignore)
             self._on_arch_ignore_dialogue_changed()
+
+            self._consistency_check_cap_var.set(bool(temp_consistency_check_cap.get()))
+
+            new_sticky_pct = max(40, min(75, int(temp_sticky_threshold.get())))
+            self._sticky_threshold_pct = new_sticky_pct
+            self._sticky_slider_var.set(new_sticky_pct)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {new_sticky_pct}%")
+
+            new_sticky_mw = max(6, min(25, int(temp_sticky_min_words.get())))
+            self._sticky_min_words = new_sticky_mw
+            self._sticky_min_words_var.set(new_sticky_mw)
+            self._sticky_ignore_dialogue_var.set(bool(temp_sticky_ignore_dialogue.get()))
 
             # Helper to save items to txt files
             def save_list_file(filename: str, items: list[str]) -> None:
@@ -4898,6 +5495,10 @@ class EditorialApp:
             from mode_emotion_catcher import reload_emotion_words
             reload_emotion_words()
 
+            save_list_file("glue_words.txt", temp_mode_lists["Sticky Glue Words"])
+            from mode_sticky_sentences import reload_glue_words
+            reload_glue_words()
+
             self._run_active_mode_immediately()
 
             # Save to configuration JSON
@@ -4905,6 +5506,33 @@ class EditorialApp:
 
             cancel_action()
 
+        def reset_settings_action():
+            confirm = messagebox.askokcancel(
+                "Reset Settings to Defaults",
+                "Reset all Mode Settings and Spellchecker options to their default values?\n"
+                "(Your custom dictionary and Mode Lists are kept; use Mode Lists -> Reset to Defaults to reset lists.)\n\n"
+                "Click 'Save and Close' afterward to apply.",
+                parent=dlg,
+                icon=messagebox.WARNING,
+            )
+            if not confirm:
+                return
+            temp_highlight_confusions.set(True)
+            temp_pov_choice.set("All Pronouns (Broad Scan)")
+            temp_echo_range.set(20)
+            lbl_echo_val.config(text="20")
+            temp_echo_ignore_pov.set(True)
+            temp_pacing_limit.set(19)
+            lbl_pacing_val.config(text="19")
+            temp_arch_ignore_dialogue.set(False)
+            temp_consistency_check_cap.set(True)
+            temp_sticky_threshold.set(DEFAULT_STICKY_THRESHOLD_PCT)
+            lbl_sticky_val.config(text=f"{DEFAULT_STICKY_THRESHOLD_PCT}%")
+            temp_sticky_min_words.set(MIN_SENTENCE_WORDS)
+            lbl_sticky_mw_val.config(text=str(MIN_SENTENCE_WORDS))
+            temp_sticky_ignore_dialogue.set(True)
+
+        tk.Button(btn_row, text="Reset to Defaults", command=reset_settings_action, **bkw).pack(side=tk.LEFT)
         tk.Button(btn_row, text="Cancel", command=cancel_action, **bkw).pack(side=tk.RIGHT)
         tk.Button(btn_row, text="Save and Close", command=save_action, **bkw).pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -5161,6 +5789,7 @@ class EditorialApp:
             EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
             EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
+            EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -5229,6 +5858,7 @@ class EditorialApp:
             EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
             EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
             EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
+            EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
             EDITOR_MODE_PACING: [
                 ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
                 (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
@@ -5303,6 +5933,7 @@ class EditorialApp:
             "sentence-architecture": "sentence_architecture.html",
             "spell-checking": "spell_checking.html",
             "consistency": "consistency.html",
+            "sticky-sentences": "sticky_sentences.html",
             "n-gram-scan": "n_gram_scan.html",
             "file-menu": "file_menu.html",
             "edit-menu": "edit_menu.html",
@@ -5337,6 +5968,7 @@ class EditorialApp:
             EDITOR_MODE_ARCH: "sentence-architecture",
             EDITOR_MODE_SPELL: "spell-checking",
             EDITOR_MODE_CONSISTENCY: "consistency",
+            EDITOR_MODE_STICKY: "sticky-sentences",
         }
         anchor = anchor_map.get(mode, "")
         self.open_local_help(anchor)

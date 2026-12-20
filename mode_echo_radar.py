@@ -11,6 +11,10 @@ _FILLER_WORDS: frozenset[str] = frozenset({
     "um", "uh", "hmm", "ah", "oh", "okay", "ok", "like",
     "well", "just", "really", "very", "quite", "actually",
     "basically", "literally", "perhaps", "maybe",
+    "said", "asked",
+    "didn't", "don't", "doesn't", "can't", "won't",
+    "couldn't", "wouldn't", "shouldn't", "wasn't", "weren't",
+    "isn't", "aren't", "hasn't", "haven't", "hadn't", "ain't",
 })
 _BLOCKED_WORDS: frozenset[str] = frozenset(
     w.replace("\u2019", "'") for w in STOP_WORDS

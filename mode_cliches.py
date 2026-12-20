@@ -6,6 +6,7 @@ from spacy_helper import _get_nlp
 from analysis_utils import load_or_create_list
 
 _DEFAULT_CLICHES = [
+    # Classic idioms
     "avoid like the plague", "fit as a fiddle", "at the end of the day",
     "piece of cake", "barking up the wrong tree", "bite the bullet",
     "break the ice", "call it a day", "cut corners", "get out of hand",
@@ -19,7 +20,21 @@ _DEFAULT_CLICHES = [
     "don't judge a book by its cover", "every cloud has a silver lining", "ignorance is bliss",
     "it takes two to tango", "jump on the bandwagon", "leave no stone unturned",
     "once in a blue moon", "play devil's advocate", "spill the beans", "take with a grain of salt",
-    "the early bird catches the worm", "the writing on the wall", "throw caution to the wind"
+    "the early bird catches the worm", "the writing on the wall", "throw caution to the wind",
+    # Fiction prose clichés
+    "heart hammered", "heart pounded", "heart raced", "heart skipped a beat",
+    "blood ran cold", "blood boiled", "breath caught", "let out a breath",
+    "held his breath", "held her breath", "stomach dropped", "knuckles turned white",
+    "cold sweat", "deafening silence", "dead silence", "time stood still",
+    "silence stretched", "shivers down his spine", "shivers down her spine",
+    "chill ran down", "eyes widened", "jaw dropped", "gritted his teeth",
+    "gritted her teeth", "clenched his jaw", "clenched her jaw",
+    "clenched his fists", "clenched her fists", "swallowed hard",
+    "lump in his throat", "lump in her throat", "piercing gaze", "steely gaze",
+    "darkness swallowed", "world went dark", "white as a sheet", "pale as a ghost",
+    "quiet as a mouse", "frozen in place", "rooted to the spot",
+    "sigh of relief", "wave of relief", "calm before the storm",
+    "tip of the iceberg", "deer in headlights", "took a deep breath",
 ]
 
 CLICHES_LIST = load_or_create_list("cliches.txt", _DEFAULT_CLICHES)
@@ -27,13 +42,32 @@ CLICHES_LIST = load_or_create_list("cliches.txt", _DEFAULT_CLICHES)
 _CLICHES_MATCHER_PATTERNS = None
 _CLICHES_MATCHER = None
 _LAST_CLICHES_LIST = None
+_CLICHES_PREFILTER_RE = None
 
 _PARA_RE = re.compile(r"[^\n]+")
+_WORD_ALPHA_RE = re.compile(r"[a-z]+")
 _MAX_CHUNK_CHARS = 45000
 
 
+def _build_prefilter_regex(phrases: list[str]):
+    prefixes: set[str] = set()
+    for phrase in phrases:
+        words = _WORD_ALPHA_RE.findall(phrase.lower())
+        if not words:
+            continue
+        # Pick the longest word in the cliché (usually the distinctive noun/adjective)
+        # and take a conservative 4-char prefix so lemmatized inflections always pass.
+        anchor = max(words, key=len)
+        if len(anchor) < 4:
+            return None  # Too short to safely pre-filter
+        prefixes.add(re.escape(anchor[:4]))
+    if not prefixes:
+        return None
+    return re.compile(r"\b(?:" + "|".join(sorted(prefixes)) + r")", re.IGNORECASE)
+
+
 def _get_cliches_matcher(nlp):
-    global _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST
+    global _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST, _CLICHES_PREFILTER_RE
     if _CLICHES_MATCHER is None or _LAST_CLICHES_LIST != CLICHES_LIST:
         from spacy.matcher import Matcher
 
@@ -43,6 +77,7 @@ def _get_cliches_matcher(nlp):
 
         disable_pipes = [p for p in ("parser", "ner") if p in getattr(nlp, "pipe_names", ())]
         clean_phrases = [p.strip().lower() for p in CLICHES_LIST if p.strip()]
+        _CLICHES_PREFILTER_RE = _build_prefilter_regex(clean_phrases)
         for phrase_clean, phrase_doc in zip(
             clean_phrases,
             nlp.pipe(clean_phrases, batch_size=64, disable=disable_pipes),
@@ -67,18 +102,21 @@ def _get_cliches_matcher(nlp):
 
 
 def reload_cliches() -> None:
-    global CLICHES_LIST, _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST
+    global CLICHES_LIST, _CLICHES_MATCHER_PATTERNS, _CLICHES_MATCHER, _LAST_CLICHES_LIST, _CLICHES_PREFILTER_RE
     CLICHES_LIST = load_or_create_list("cliches.txt", _DEFAULT_CLICHES)
     _CLICHES_MATCHER_PATTERNS = None
     _CLICHES_MATCHER = None
     _LAST_CLICHES_LIST = None
+    _CLICHES_PREFILTER_RE = None
 
 
-def _iter_paragraph_chunks(text: str) -> list[tuple[int, str]]:
+def _iter_paragraph_chunks(text: str, prefilter_re=None) -> list[tuple[int, str]]:
     chunks: list[tuple[int, str]] = []
     for m in _PARA_RE.finditer(text):
         para = m.group(0)
         if not para.strip():
+            continue
+        if prefilter_re is not None and not prefilter_re.search(para):
             continue
         base = m.start()
         if len(para) <= _MAX_CHUNK_CHARS:
@@ -108,7 +146,7 @@ def analyze_cliches(
 
     nlp = _get_nlp()
     matcher = _get_cliches_matcher(nlp)
-    chunks = _iter_paragraph_chunks(text)
+    chunks = _iter_paragraph_chunks(text, _CLICHES_PREFILTER_RE)
     if not chunks:
         if progress_callback is not None:
             progress_callback(100)

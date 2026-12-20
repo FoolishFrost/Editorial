@@ -237,6 +237,7 @@ code {
             <li><a href="spell_checking.html">12. Spell Checking</a></li>
             <li><a href="n_gram_scan.html">13. N-gram Scan</a></li>
             <li><a href="consistency.html">14. Consistency Checker</a></li>
+            <li><a href="sticky_sentences.html">15. Sticky Sentences</a></li>
         </ul>
 
     </nav>
@@ -246,16 +247,17 @@ code {
         <p>Manages file operations, document exports, and application shutdown.</p>
         <ul>
             <li><strong>New</strong> <span class="shortcut">Ctrl + N</span>: Clears the editor to begin a new document. If you have unsaved changes, the app asks to confirm.</li>
-            <li><strong>Open...</strong> <span class="shortcut">Ctrl + O</span>: Opens a text document (`.txt`, `.md`, or `.py`) from disk.</li>
-            <li><strong>Save</strong> <span class="shortcut">Ctrl + S</span>: Saves the current file. Prompts for a location if the file is new.</li>
+            <li><strong>Open...</strong> <span class="shortcut">Ctrl + O</span>: Opens a text document (<code>.txt</code> or <code>.md</code>) from disk. If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists alongside the file, book-specific POV names and mode settings are loaded automatically.</li>
+            <li><strong>Save</strong> <span class="shortcut">Ctrl + S</span>: Atomically saves the current file, clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar settings. Prompts for a location if the file is new.</li>
             <li><strong>Save As...</strong> <span class="shortcut">Ctrl + Shift + S</span>: Saves the current file under a new name or location.</li>
+            <li><strong>Silent Auto-Save &amp; Crash Recovery</strong>: Every 60 seconds, if you have unsaved edits, Editorial writes a local recovery snapshot to its AppData autosave folder. Clean saves and clean exits remove the snapshot automatically.</li>
             <li><strong>Export</strong>: Contains sub-commands:
                 <ul>
-                    <li><strong>Highlighted RTF...</strong>: Compiles the current editor view (with all formatting colors of the active mode) into a Rich Text Format (`.rtf`) file. Great for importing highlights directly into Word, Scrivener, or LibreOffice.</li>
-                    <li><strong>Tagged Text...</strong>: Compiles the document with bracketed XML-like tags (e.g. `[weak]very[/weak]`) inserted at the highlight coordinates. Useful for plain-text compilation pipeline tasks. (Disabled for Rhythm & Pacing and Sentence Architecture).</li>
+                    <li><strong>Highlighted RTF...</strong>: Compiles the current editor view (with all formatting colors of the active mode) into a Rich Text Format (<code>.rtf</code>) file. Great for importing highlights directly into Word, Scrivener, or LibreOffice.</li>
+                    <li><strong>Tagged Text...</strong>: Compiles the document with bracketed tags (e.g. <code>[STICKY_HIGH:...]</code>) inserted at the highlight coordinates. Useful for plain-text compilation pipeline tasks.</li>
                 </ul>
             </li>
-            <li><strong>Settings...</strong>: Opens the application-wide configuration panel to modify Spelling settings, adjust active Mode parameters, and set POV characters.</li>
+            <li><strong>Settings...</strong>: Opens the configuration panel with three tabs — <strong>Spelling Checker</strong>, <strong>Mode Settings</strong> (Echo Radar, Rhythm &amp; Pacing, Sticky Sentences, Consistency Checker, Sentence Architecture, Filter Words POV), and <strong>Mode Lists</strong> (POV Names, Filter Words, Cliches, Redundancies, Emotion Catcher, Sticky Glue Words) — plus a <strong>Reset to Defaults</strong> button.</li>
             <li><strong>Exit</strong>: Closes the application.</li>
         </ul>
         </main>

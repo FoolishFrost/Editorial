@@ -614,7 +614,7 @@ class WordConfusionSubsystem:
             # 7. passed / past
             # ----------------------------------------------------------------
             elif word_lower == "passed":
-                if prv is not None and prv.text.lower() in _MOTION_VERBS:
+                if prv is not None and prv.pos_ == "VERB" and prv.text.lower() in _MOTION_VERBS:
                     self._add_spacy_hit(
                         candidates, content, norm_content, t_start, t_end,
                         "past",

@@ -2,6 +2,8 @@ import os
 import json
 import re
 import gzip
+import threading
+import time
 from spellchecker import SpellChecker
 from analysis_utils import _get_base_dir, expand_pov_name_tokens
 from word_confusion_subsystem import WordConfusionSubsystem
@@ -63,55 +65,69 @@ class SpellcheckSubsystem:
 
     def __init__(self, custom_dict_path: str, local_dict_path: str | None = None) -> None:
         self.local_dict_path = local_dict_path
-        if local_dict_path and os.path.exists(local_dict_path):
-            try:
-                self.spellchecker = SpellChecker(language=None, local_dictionary=local_dict_path)
-            except Exception:
-                try:
-                    self.spellchecker = SpellChecker(language="en")
-                except Exception:
-                    self.spellchecker = SpellChecker()
-        else:
-            try:
-                self.spellchecker = SpellChecker(language="en")
-            except Exception:
-                self.spellchecker = SpellChecker()
-
         self.custom_dict_path = os.path.abspath(custom_dict_path)
         self.custom_dict_words: set[str] = set()
         self.ignored_words: set[str] = set()
         self._confusion_engine = WordConfusionSubsystem()
-        self.load_custom_dictionary()
+        self._spellchecker: SpellChecker | None = None
+        self._ready_event = threading.Event()
+        self._init_lock = threading.Lock()
+        threading.Thread(target=self._init_spellchecker_bg, daemon=True).start()
+
+    def _build_spellchecker_instance(self) -> SpellChecker:
+        if self.local_dict_path and os.path.exists(self.local_dict_path):
+            try:
+                return SpellChecker(language=None, local_dictionary=self.local_dict_path)
+            except Exception:
+                pass
+        try:
+            return SpellChecker(language="en")
+        except Exception:
+            return SpellChecker()
+
+    def _init_spellchecker_bg(self) -> None:
+        with self._init_lock:
+            if self._spellchecker is None:
+                sc = self._build_spellchecker_instance()
+                self._spellchecker = sc
+                self._load_custom_dictionary_into(sc)
+            self._ready_event.set()
+
+    @property
+    def spellchecker(self) -> SpellChecker:
+        if not self._ready_event.is_set():
+            self._ready_event.wait()
+        assert self._spellchecker is not None
+        return self._spellchecker
+
+    @spellchecker.setter
+    def spellchecker(self, value: SpellChecker) -> None:
+        with self._init_lock:
+            self._spellchecker = value
+            self._ready_event.set()
 
     def reinit_spellchecker(self) -> None:
         """Re-initialize the spellchecker instance to discard removed words."""
-        if self.local_dict_path and os.path.exists(self.local_dict_path):
-            try:
-                self.spellchecker = SpellChecker(language=None, local_dictionary=self.local_dict_path)
-            except Exception:
-                try:
-                    self.spellchecker = SpellChecker(language="en")
-                except Exception:
-                    self.spellchecker = SpellChecker()
-        else:
-            try:
-                self.spellchecker = SpellChecker(language="en")
-            except Exception:
-                self.spellchecker = SpellChecker()
-        self.load_custom_dictionary()
+        with self._init_lock:
+            sc = self._build_spellchecker_instance()
+            self._spellchecker = sc
+            self._load_custom_dictionary_into(sc)
+            self._ready_event.set()
 
-
-    def load_custom_dictionary(self) -> None:
-        """Load the user's custom dictionary words from file."""
+    def _load_custom_dictionary_into(self, sc: SpellChecker) -> None:
         try:
             if os.path.exists(self.custom_dict_path):
                 with open(self.custom_dict_path, "r", encoding="utf-8") as fh:
                     words = json.load(fh)
                     if isinstance(words, list):
                         self.custom_dict_words = set(words)
-                        self.spellchecker.word_frequency.load_words(words)
+                        sc.word_frequency.load_words(words)
         except Exception:
             pass
+
+    def load_custom_dictionary(self) -> None:
+        """Load the user's custom dictionary words from file."""
+        self._load_custom_dictionary_into(self.spellchecker)
 
     def save_custom_dictionary(self) -> None:
         """Save the custom dictionary words to file."""
@@ -159,8 +175,16 @@ class SpellcheckSubsystem:
             if w.lower() not in self.ignored_words and w.lower() not in pov_names_lower
         }
 
-        # Query spellchecker for unknown words among the unique candidates
-        unknown_unique = self.spellchecker.unknown(list(unique_words))
+        # Query spellchecker in cooperative chunks so large vocabularies don't starve the UI
+        sc = self.spellchecker
+        unique_list = list(unique_words)
+        unknown_unique: set[str] = set()
+        last_yield = time.perf_counter()
+        for i in range(0, len(unique_list), 1500):
+            unknown_unique.update(sc.unknown(unique_list[i:i + 1500]))
+            if (time.perf_counter() - last_yield) >= 0.025:
+                time.sleep(0.004)
+                last_yield = time.perf_counter()
 
         # Check if any unknown word containing an apostrophe is actually a valid contraction
         known_contractions = set()
@@ -212,9 +236,9 @@ class SpellcheckSubsystem:
     def load_word_confusions(self) -> None:
         self._confusion_engine.load_rules()
 
-    def check_word_confusion(self, content: str) -> list[tuple[int, int, str, str]]:
+    def check_word_confusion(self, content: str, progress_callback=None) -> list[tuple[int, int, str, str]]:
         """Detect word confusions using regex rules and spaCy POS/dependency analysis."""
-        return self._confusion_engine.check_word_confusion(content)
+        return self._confusion_engine.check_word_confusion(content, progress_callback=progress_callback)
 
     def ignore_confusion(self, start: int, end: int, content: str | None = None) -> None:
         self._confusion_engine.ignore_confusion(start, end, content=content)

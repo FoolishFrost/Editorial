@@ -12,7 +12,6 @@ import tkinter as tk
 from autosave_subsystem import AutosaveSubsystem
 from editorial import EditorialApp
 from editorial_config import EDITOR_MODE_OFF, EDITOR_MODE_STICKY
-from editorial_export import build_rtf_export, build_tagged_export, collect_export_ranges
 from mode_sticky_sentences import analyze_sticky_sentences
 from project_settings import get_sidecar_path, load_project_settings, save_project_settings
 
@@ -196,21 +195,6 @@ def test_sticky_mode_gui_and_export(tmp_path):
         assert len(app._sticky_hits) == 1
         assert app.text.tag_ranges("sticky_high")
         assert app.navigate_next_hit() is True
-
-        # Export ranges + tagged + RTF
-        ranges = collect_export_ranges(app, EDITOR_MODE_STICKY, sample, [], set())
-        assert len(ranges) == 1
-        assert ranges[0][2] == "sticky_high"
-
-        tagged = build_tagged_export(
-            sample,
-            ranges,
-            {"sticky_warn": "STICKY", "sticky_high": "STICKY_HIGH"},
-        )
-        assert "[STICKY_HIGH:" in tagged and "]" in tagged
-
-        rtf = build_rtf_export(sample, ranges)
-        assert rtf.startswith("{\\rtf1")
 
         # Project settings save/load via EditorialApp
         doc_path = str(tmp_path / "manuscript.txt")

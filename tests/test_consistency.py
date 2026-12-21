@@ -6,7 +6,6 @@ import pytest
 
 from editorial import EditorialApp
 from editorial_config import EDITOR_MODE_CONSISTENCY
-from editorial_export import build_rtf_export, build_tagged_export, collect_export_ranges
 from mode_consistency import analyze_consistency
 
 
@@ -150,12 +149,6 @@ def test_consistency_mode_gui_and_export() -> None:
         try:
             assert app._consistency_active is True
             assert len(app.text.tag_ranges("consistency_hit")) > 0
-            # Verify export parity
-            ranges = collect_export_ranges(app, EDITOR_MODE_CONSISTENCY, sample, [], set())
-            tagged = build_tagged_export(sample, ranges, {"consistency_hit": "CONSISTENCY"})
-            rtf = build_rtf_export(sample, ranges)
-            assert "[CONSISTENCY:" in tagged
-            assert r"\cf7\highlight8" in rtf
             outcome["ok"] = True
         except Exception as exc:
             outcome["err"] = exc
@@ -173,3 +166,52 @@ def test_consistency_mode_gui_and_export() -> None:
     if outcome["err"] is not None:
         raise outcome["err"]
     assert outcome["ok"], "Consistency mode GUI test timed out"
+
+
+def test_consistency_standardize_both_directions() -> None:
+    try:
+        root = tk.Tk()
+        root.withdraw()
+    except Exception as exc:
+        pytest.skip(f"Tk unavailable: {exc}")
+
+    try:
+        app = EditorialApp(root)
+        # 1. Majority -> Minority (untagged majority "Nina" -> "Nita")
+        sample = "Nina opened the gate. Nina smiled at Nita. Later, Nina waved."
+        app.text.insert("1.0", sample)
+        nita_pos = sample.index("Nita")
+        app.text.tag_add("consistency_hit", f"1.0 + {nita_pos}c", f"1.0 + {nita_pos + 4}c")
+        app._standardize_all_consistency("fuzzy:Nina/Nita", "Nina", "Nita", "fuzzy_name")
+        assert app.text.get("1.0", "end-1c") == "Nita opened the gate. Nita smiled at Nita. Later, Nita waved."
+
+        # 2. Minority -> Majority ("Nita" -> "Nina")
+        app.text.delete("1.0", "end")
+        app.text.insert("1.0", sample)
+        app.text.tag_add("consistency_hit", f"1.0 + {nita_pos}c", f"1.0 + {nita_pos + 4}c")
+        app._standardize_all_consistency("name:nina/nita", "Nita", "Nina", "name")
+        assert app.text.get("1.0", "end-1c") == "Nina opened the gate. Nina smiled at Nina. Later, Nina waved."
+    finally:
+        root.destroy()
+
+
+def test_pov_name_flags_dictionary_near_miss_nita_nina() -> None:
+    # Both "nita" and "nina" are in pyspellchecker's English dictionary;
+    # when "Nita" is a POV name, mid-sentence Title-Case "Nina" must be flagged!
+    text = (
+        "He looked at Nita and smiled. Then he called for Nina across the yard. "
+        "Later, he handed Nina the lantern and waited for Nina to answer."
+    )
+    res = analyze_consistency(text, pov_names={"Nita"}, check_fuzzy_names=True)
+    name_hits = [h for h in res["hits"] if h[3] == "name"]
+    assert len(name_hits) == 3
+    assert all(h[4] == "Nina" and h[5] == "Nita" for h in name_hits)
+
+    # If BOTH Nita and Nina are listed as POV names, neither should be flagged
+    res_both = analyze_consistency(text, pov_names={"Nita", "Nina"}, check_fuzzy_names=True)
+    assert [h for h in res_both["hits"] if h[3] == "name"] == []
+
+    # Common word appearing lowercase ("home") must NOT be flagged against POV name "Hope"
+    hope_text = "She went home early. He told Hope to stay at Home tonight."
+    res_hope = analyze_consistency(hope_text, pov_names={"Hope"}, check_fuzzy_names=True)
+    assert [h for h in res_hope["hits"] if h[3] == "name"] == []

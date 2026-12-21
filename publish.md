@@ -29,7 +29,7 @@ Watch Files (Publish-Critical)
 Preflight Checklist
 -------------------
 - Confirm app version is finalized and consistent:
-  - editorial.py -> APP_VERSION
+  - editorial_config.py -> APP_VERSION
   - scripts/package.ps1 -> default Version
   - installer/Editorial.iss -> MyAppVersion
 - Confirm local build artifacts exist and launch:
@@ -98,7 +98,7 @@ Step 4: Update Wiki Manual
   - Troubleshooting
 - If the wiki only has Home, create the missing pages and add links from Home.
 - Sync all release references to the current version and asset filenames.
-- Document any new features, menu items, export behavior, and troubleshooting changes.
+- Document any new features, menu items, and troubleshooting changes.
 - Ensure install/update instructions match current release assets.
 - Ensure troubleshooting includes current guidance for:
   - Windows SmartScreen prompts

@@ -1,6 +1,6 @@
 # Editorial: Fiction-Focused Prose Editor
 
-Editorial is a lightweight, offline-first desktop editor designed specifically for fiction writers. Unlike traditional word processors (such as Microsoft Word) or generic code editors, Editorial blends a focused drafting environment with twelve customized prose analysis passes to help writers spot mechanical errors, stylistic ruts, and cadential monotony.
+Editorial is a lightweight, offline-first, zero-AI desktop editor designed specifically for fiction writers. Unlike traditional word processors (such as Microsoft Word) or generic code editors, Editorial blends a focused drafting environment with fifteen customized prose analysis passes (plus a companion N-gram Scan drawer) to help writers spot mechanical errors, stylistic ruts, and cadential monotony.
 
 ---
 
@@ -17,9 +17,8 @@ Editorial is a lightweight, offline-first desktop editor designed specifically f
 
 * **Drafting Layout**: Includes paragraph-level first-line indent toggling (simulating a print book layout) and line numbering.
 * **Smart Punctuation Utilities**: Automated conversion between smart (curly) and straight quotes, spaced and unspaced ellipses, and clean whitespace operations.
-* **Flexible Exports**:
-  * **Highlighted RTF**: Compiles the draft with the active mode's color highlights preserved. The output opens directly in Word, Scrivener, or LibreOffice.
-  * **Tagged Text**: Exports plain text with bracketed markdown-style tags around active issues (e.g. `[DTAG:said angrily]`) for further script processing.
+* **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript.
+* **Silent Auto-Save & Crash Recovery**: Writes atomic local recovery snapshots every 60 seconds and prompts to restore unsaved work after unexpected shutdowns.
 
 ---
 
@@ -89,6 +88,18 @@ Editorial is a lightweight, offline-first desktop editor designed specifically f
 * **Mechanism**: Flags passive helper verb combinations (e.g. *was thrown*, *were chosen*) in Pink.
 * **Why it matters**: Direct action is usually more engaging than passive descriptions.
 
-### 12. Spell Checking
-* **Goal**: Inline typo spotting.
-* **Mechanism**: Underlines spelling errors in real-time. Right-click suggestions provide five alternatives, along with options to ignore the word or save it to a persistent custom user dictionary (`custom_dictionary.json`).
+### 12. Spell Checking & Word Confusion
+* **Goal**: Inline typo and homophone/word-confusion spotting.
+* **Mechanism**: Underlines spelling errors in red and contextual word confusions in blue using 68 fiction-focused rules plus spaCy POS analysis. Right-click suggestions provide alternatives, along with instant zero-freeze options to ignore the word, add it to POV Names, or save it to your custom user dictionary (`custom_dictionary.json`).
+
+### 13. Consistency Checker
+* **Goal**: Catch internal manuscript contradictions automatically.
+* **Mechanism**: Flags conflicting spelling variants (98 curated pairs like *gray/grey*, *toward/towards*), hyphenated compounds (*door-way/doorway*), optional mid-sentence capitalization, and optional near-miss proper-noun typos (including POV-anchored matching like *Nita/Nina*). Right-click to fix one, standardize all in either direction, or focus/heatmap all occurrences of a pair.
+
+### 14. Sticky Sentences
+* **Goal**: Expose wordy, sluggish prose overloaded with structural "glue" words.
+* **Mechanism**: Highlights sentences exceeding your configurable glue-word threshold (default 55% amber, 65% red, minimum 12 words) with right-click glue breakdowns and a customizable `glue_words.txt` list.
+
+### 15. Crutch Words ("Pet Tics")
+* **Goal**: Track habitual gestures, filler verbs, and personal writing tics.
+* **Mechanism**: Highlights your personal watchlist (`crutch_words.txt`) in lavender. Right-click any selection in the editor or any row in **N-gram Scan** to promote words/phrases directly to Crutch Words or other mode lists.

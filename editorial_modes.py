@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import threading
 import time
 import tkinter as tk
@@ -19,21 +20,12 @@ class ModeSubsystem:
         "_clear_weak_modifiers",
         "refresh_weak_modifiers",
         "_run_weak_modifiers",
-        "_complete_weak_mod_analysis",
-        "_apply_weak_modifiers_progressive",
-        "_finish_weak_mod_processing",
-        "_build_weak_density_cache_async",
-        "_finalize_weak_mod_processing",
         "_clear_dialogue_mechanics",
         "refresh_dialogue_mechanics",
         "_run_dialogue_mechanics",
-        "_complete_dialogue_mechanics",
-        "_apply_dialogue_mechanics_progressive",
         "_build_dialogue_dot_cache_async",
-        "_finalize_dialogue_mechanics",
         "toggle_weak_modifiers",
         "toggle_filter",
-        "_set_filter_processing",
         "_update_filter_btn",
         "_clear_filter",
         "_show_filter_refresh_button",
@@ -46,14 +38,9 @@ class ModeSubsystem:
         "_mark_redundancy_needs_update",
         "_mark_passive_voice_needs_update",
         "_on_filter_refresh_clicked",
-        "_finish_filter_processing",
-        "_finalize_filter_processing",
         "_acquire_ui_lock",
         "_release_ui_lock",
-        "_apply_visible_levels_progressive",
         "_run_filter",
-        "_start_filter_analysis_async",
-        "_complete_filter_analysis",
         "_rebuild_filter_line_cache_async",
     ]
 
@@ -75,124 +62,54 @@ class ModeSubsystem:
         self._weak_hit_fracs = []
 
     def refresh_weak_modifiers(self) -> None:
-        if not self._weak_mod_active or self._weak_mod_processing:
+        if not self._weak_mod_active or self._is_editor_processing():
             return
         self._run_weak_modifiers()
 
     def _run_weak_modifiers(self) -> None:
-        if not self._weak_mod_active or self._weak_mod_processing:
-            return
-
-        self._weak_mod_processing = True
-        self._weak_mod_run_seq += 1
-        run_id = self._weak_mod_run_seq
-        self._acquire_ui_lock()
-        self._set_editor_progress(2, "Weak")
-        self._lbl_filter.config(text="Weak modifiers - analyzing...")
-
-        content = self.text.get("1.0", "end-1c")
         pov_names = self._get_all_pov_names()
-        self._clear_weak_modifiers()
+        ignore_dialogue = bool(self._weak_ignore_dialogue_var.get()) if hasattr(self, "_weak_ignore_dialogue_var") else True
 
-        def worker() -> None:
-            try:
-                def on_scan_progress(raw_pct: int) -> None:
-                    ui_pct = 2 + int((max(0, min(100, raw_pct)) / 100) * 52)
-                    self.root.after(0, lambda p=ui_pct: self._set_editor_progress(p, "Weak"))
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            hits = analyze_weak_modifiers(
+                content,
+                progress_callback=progress_cb,
+                pov_names=pov_names,
+                ignore_dialogue=ignore_dialogue,
+            )
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("weak_modifiers", content, hits)
+            return [(ws, we) for ws, we, _cls in hits if we > ws]
 
-                hits = analyze_weak_modifiers(content, progress_callback=on_scan_progress, pov_names=pov_names)
-                if hasattr(self, "_mode_ignore_subsystem"):
-                    hits = self._mode_ignore_subsystem.filter_hits("weak_modifiers", content, hits)
-                self.root.after(0, lambda: self._complete_weak_mod_analysis(run_id, hits, None))
-            except Exception as exc:
-                self.root.after(0, lambda: self._complete_weak_mod_analysis(run_id, None, exc))
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._weak_mod_hits = ranges
 
-        threading.Thread(target=worker, daemon=True).start()
+            def wrapped_done() -> None:
+                done(
+                    f"Weak modifiers - {len(ranges)} highlighted",
+                    post_unlock=lambda: self._schedule_mode_heatmap(
+                        run_id,
+                        ranges,
+                        lambda f: setattr(self, "_weak_hit_fracs", f),
+                        active_check=lambda: self._weak_mod_active,
+                    ),
+                )
 
-    def _complete_weak_mod_analysis(
-        self,
-        run_id: int,
-        hits: list[tuple[int, int, str]] | None,
-        error: Exception | None,
-    ) -> None:
-        if run_id != self._weak_mod_run_seq:
-            return
+            self._apply_tag_ranges_progressive(run_id, "Weak", ranges, "filter_orange", wrapped_done)
 
-        if error is not None:
-            self._weak_mod_processing = False
-            self._weak_mod_active = False
-            self._set_editor_progress(None, "")
-            self._release_ui_lock()
-            self._lbl_filter.config(text="")
-            self.set_editor_mode("off")
-            messagebox.showerror("Weak Modifier Error", str(error))
-            return
-
-        resolved_hits = hits or []
-        self._set_editor_progress(55, "Weak")
-        self._apply_weak_modifiers_progressive(run_id, resolved_hits)
-
-    def _apply_weak_modifiers_progressive(
-        self,
-        run_id: int,
-        hits: list[tuple[int, int, str]],
-    ) -> None:
-        total = len(hits)
-        if total == 0:
-            self._weak_mod_hits = []
-            self._finish_weak_mod_processing(run_id)
-            return
-
-        self._weak_mod_hits = []
-        step = 600
-        idx = 0
-
-        def run_chunk() -> None:
-            nonlocal idx, step
-            if run_id != self._weak_mod_run_seq:
-                return
-            t0 = time.perf_counter()
-            end = min(idx + step, total)
-            flat_args: list[str] = []
-            for ws, we, _cls in hits[idx:end]:
-                flat_args.append(f"1.0 + {ws}c")
-                flat_args.append(f"1.0 + {we}c")
-                self._weak_mod_hits.append((ws, we))
-            if flat_args:
-                self.text.tk.call(self.text._w, "tag", "add", "filter_orange", *flat_args)
-            idx = end
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            if elapsed_ms > 0.5:
-                step = max(60, min(2000, int(step * 8.0 / elapsed_ms)))
-            pct = 55 + int((idx / total) * 43)
-            self._set_editor_progress(pct, "Weak")
-            if idx < total:
-                self.root.after(1, run_chunk)
-            else:
-                self._finish_weak_mod_processing(run_id)
-
-        run_chunk()
-
-    def _finish_weak_mod_processing(self, run_id: int) -> None:
-        self._build_weak_density_cache_async(run_id, lambda: self._finalize_weak_mod_processing(run_id))
-
-    def _build_weak_density_cache_async(self, run_id: int, done_callback) -> None:
-        self._weak_hit_fracs = self._compute_midpoint_fracs(self._weak_mod_hits)
-        def run_callback() -> None:
-            if run_id == self._weak_mod_run_seq:
-                self._request_density_redraw()
-                done_callback()
-        self.root.after(1, run_callback)
-
-    def _finalize_weak_mod_processing(self, run_id: int) -> None:
-        if run_id != self._weak_mod_run_seq:
-            return
-        self._weak_mod_processing = False
-        self._set_editor_progress(100, "Weak")
-        self._lbl_filter.config(text=f"Weak modifiers - {len(self._weak_mod_hits)} highlighted")
-        self._request_density_redraw()
-        self.root.after(120, lambda: self._set_editor_progress(None, ""))
-        self._release_ui_lock()
+        self._weak_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Weak",
+            active_check=lambda: self._weak_mod_active,
+            clear_before=self._clear_weak_modifiers,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Weak Modifier Error",
+        )
 
     def _clear_dialogue_mechanics(self) -> None:
         for tag in ("punct_quote", "punct_dash", "punct_ellipsis", "punct_loud"):
@@ -202,121 +119,80 @@ class ModeSubsystem:
             self._punct_dot_fracs[key] = []
 
     def refresh_dialogue_mechanics(self) -> None:
-        if not self._punct_active or self._punct_processing:
+        if not self._punct_active or self._is_editor_processing():
             return
         self._run_dialogue_mechanics()
 
     def _run_dialogue_mechanics(self) -> None:
-        if not self._punct_active or self._punct_processing:
-            return
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return {"quote": [], "dash": [], "ellipsis": [], "loud": []}
+            hits = analyze_dialogue_mechanics(content)
+            progress_cb(100)
+            grouped: dict[str, list[tuple[int, int]]] = {
+                "quote": [],
+                "dash": [],
+                "ellipsis": [],
+                "loud": [],
+            }
+            for ws, we, cls in hits:
+                if cls in grouped and we > ws:
+                    grouped[cls].append((ws, we))
+            return grouped
 
-        self._punct_processing = True
-        self._punct_run_seq += 1
-        run_id = self._punct_run_seq
-        self._acquire_ui_lock()
-        self._set_editor_progress(2, "Punct")
-        self._lbl_filter.config(text="Punctuation - analyzing...")
-        content = self.text.get("1.0", "end-1c")
-        self._clear_dialogue_mechanics()
+        def apply_worker(run_id: int, grouped: dict[str, list[tuple[int, int]]], done) -> None:
+            self._punct_hits = grouped
+            total = sum((len(v) for v in grouped.values()), 0)
+            tag_steps = [
+                ("punct_quote", grouped["quote"]),
+                ("punct_dash", grouped["dash"]),
+                ("punct_ellipsis", grouped["ellipsis"]),
+                ("punct_loud", grouped["loud"]),
+            ]
 
-        def worker() -> None:
-            try:
-                hits = analyze_dialogue_mechanics(content)
-                self.root.after(0, lambda: self._complete_dialogue_mechanics(run_id, hits, None))
-            except Exception as exc:
-                self.root.after(0, lambda: self._complete_dialogue_mechanics(run_id, None, exc))
+            def apply_step(step_idx: int) -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                if step_idx >= len(tag_steps):
+                    done(
+                        f"Punctuation - {total} highlighted",
+                        post_unlock=lambda: self._build_dialogue_dot_cache_async(
+                            run_id,
+                            lambda: self._request_density_redraw(),
+                        ),
+                    )
+                    return
+                tag_name, ranges = tag_steps[step_idx]
+                if not ranges:
+                    apply_step(step_idx + 1)
+                    return
+                self._apply_tag_ranges_progressive(
+                    run_id,
+                    "Punct",
+                    ranges,
+                    tag_name,
+                    lambda: apply_step(step_idx + 1),
+                )
 
-        threading.Thread(target=worker, daemon=True).start()
+            apply_step(0)
 
-    def _complete_dialogue_mechanics(
-        self,
-        run_id: int,
-        hits: list[tuple[int, int, str]] | None,
-        error: Exception | None,
-    ) -> None:
-        if run_id != self._punct_run_seq:
-            return
-
-        if error is not None:
-            self._punct_processing = False
-            self._punct_active = False
-            self._set_editor_progress(None, "")
-            self._release_ui_lock()
-            self._lbl_filter.config(text="")
-            self.set_editor_mode("off")
-            messagebox.showerror("Punctuation Error", str(error))
-            return
-
-        grouped: dict[str, list[tuple[int, int]]] = {
-            "quote": [],
-            "dash": [],
-            "ellipsis": [],
-            "loud": [],
-        }
-        for ws, we, cls in hits or []:
-            if cls in grouped:
-                grouped[cls].append((ws, we))
-        self._punct_hits = grouped
-        self._set_editor_progress(55, "Punct")
-        self._apply_dialogue_mechanics_progressive(run_id)
-
-    def _apply_dialogue_mechanics_progressive(self, run_id: int) -> None:
-        ops: list[tuple[str, int, int]] = []
-        tag_map = {
-            "quote": "punct_quote",
-            "dash": "punct_dash",
-            "ellipsis": "punct_ellipsis",
-            "loud": "punct_loud",
-        }
-        for cls, ranges in self._punct_hits.items():
-            for ws, we in ranges:
-                ops.append((tag_map[cls], ws, we))
-        total = len(ops)
-        if total == 0:
-            self._build_dialogue_dot_cache_async(run_id, lambda: self._finalize_dialogue_mechanics(run_id))
-            return
-
-        idx = 0
-        step = 600
-
-        def run_chunk() -> None:
-            nonlocal idx, step
-            if run_id != self._punct_run_seq:
-                return
-            t0 = time.perf_counter()
-            end = min(total, idx + step)
-            by_tag: dict[str, list[str]] = {}
-            for tag, ws, we in ops[idx:end]:
-                if tag not in by_tag:
-                    by_tag[tag] = []
-                by_tag[tag].append(f"1.0 + {ws}c")
-                by_tag[tag].append(f"1.0 + {we}c")
-            for t, flat in by_tag.items():
-                self.text.tk.call(self.text._w, "tag", "add", t, *flat)
-            idx = end
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            if elapsed_ms > 0.5:
-                step = max(60, min(2000, int(step * 8.0 / elapsed_ms)))
-            pct = 55 + int((idx / total) * 30)
-            self._set_editor_progress(pct, "Punct")
-            if idx < total:
-                self.root.after(1, run_chunk)
-            else:
-                self._build_dialogue_dot_cache_async(run_id, lambda: self._finalize_dialogue_mechanics(run_id))
-
-        run_chunk()
+        self._punct_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Punct",
+            active_check=lambda: self._punct_active,
+            clear_before=self._clear_dialogue_mechanics,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Punctuation Error",
+        )
 
     def _build_dialogue_dot_cache_async(self, run_id: int, done_callback) -> None:
         all_hits = sum((len(ranges) for ranges in self._punct_hits.values()), 0)
         if all_hits == 0:
             self.root.after(1, done_callback)
             return
-
-        try:
-            total_display_lines = int(self.text.count("1.0", "end-1c", "displaylines")[0])
-        except Exception:
-            total_display_lines = 1
-        total_display_lines = max(1, total_display_lines)
 
         for key in self._punct_dot_fracs:
             self._punct_dot_fracs[key] = []
@@ -327,59 +203,63 @@ class ModeSubsystem:
                 ops.append((cls, ws, we))
         ops.sort(key=lambda x: (x[1] + x[2]) // 2)
 
-        idx = 0
-        step = 600
-        total = len(ops)
-        prev_idx_str = "1.0"
-        prev_disp = 0
-
-        def run_chunk() -> None:
-            nonlocal idx, step, prev_idx_str, prev_disp
-            if run_id != self._punct_run_seq:
+        def _start() -> None:
+            if run_id != self._mode_wrapper_run_seq or not self._punct_active:
                 return
-            t0 = time.perf_counter()
-            end = min(total, idx + step)
-            for cls, ws, we in ops[idx:end]:
-                mid = (ws + we) // 2
-                try:
-                    idx_str = self.text.index(f"1.0 + {mid}c")
-                    delta = int(self.text.count(prev_idx_str, idx_str, "displaylines")[0])
-                    disp = prev_disp + max(0, delta)
-                except Exception:
-                    try:
-                        idx_str = self.text.index(f"1.0 + {mid}c")
-                        disp = int(self.text.count("1.0", idx_str, "displaylines")[0])
-                    except Exception:
-                        continue
+            try:
+                total_display_lines = int(self.text.count("1.0", "end-1c", "displaylines")[0])
+            except Exception:
+                total_display_lines = 1
+            total_display_lines = max(1, total_display_lines)
 
-                prev_idx_str = idx_str
-                prev_disp = disp
-                frac = max(0.0, min(0.999999, disp / total_display_lines))
-                self._punct_dot_fracs[cls].append(frac)
-            idx = end
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            if elapsed_ms > 0.5:
-                step = max(40, min(1500, int(step * 8.0 / elapsed_ms)))
-            pct = 86 + int((idx / total) * 14)
-            self._set_editor_progress(pct, "Punct")
-            if idx < total:
-                self.root.after(1, run_chunk)
-            else:
-                self._request_density_redraw()
-                done_callback()
+            line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+            idx = 0
+            total = len(ops)
+            prev_idx_str = "1.0"
+            prev_disp = 0
+            last_paint = time.perf_counter()
 
-        run_chunk()
+            def run_chunk() -> None:
+                nonlocal idx, prev_idx_str, prev_disp, last_paint
+                if run_id != self._mode_wrapper_run_seq or not self._punct_active:
+                    return
+                t0 = time.perf_counter()
+                while idx < total:
+                    cls, ws, we = ops[idx]
+                    mid = (ws + we) // 2
+                    line_no = max(1, bisect.bisect_right(line_starts, mid))
+                    idx_str = f"{line_no}.0"
+                    if idx_str == prev_idx_str:
+                        disp = prev_disp
+                    else:
+                        try:
+                            delta_res = self.text.count(prev_idx_str, idx_str, "displaylines")
+                            delta = int(delta_res[0]) if delta_res else 0
+                            disp = prev_disp + max(0, delta)
+                        except Exception:
+                            disp = prev_disp
 
-    def _finalize_dialogue_mechanics(self, run_id: int) -> None:
-        if run_id != self._punct_run_seq:
-            return
-        self._punct_processing = False
-        total = sum((len(v) for v in self._punct_hits.values()), 0)
-        self._set_editor_progress(100, "Punct")
-        self._lbl_filter.config(text=f"Punctuation - {total} highlighted")
-        self._request_density_redraw()
-        self.root.after(120, lambda: self._set_editor_progress(None, ""))
-        self._release_ui_lock()
+                    prev_idx_str = idx_str
+                    prev_disp = disp
+                    frac = max(0.0, min(0.999999, disp / total_display_lines))
+                    self._punct_dot_fracs[cls].append(frac)
+                    idx += 1
+                    if (idx & 15) == 0 and (time.perf_counter() - t0) >= 0.005:
+                        break
+                if idx < total:
+                    now = time.perf_counter()
+                    if (now - last_paint) >= 0.08:
+                        last_paint = now
+                        self._request_density_redraw()
+                    self.root.after(5, run_chunk)
+                else:
+                    self._request_density_redraw()
+                    if done_callback is not None:
+                        done_callback()
+
+            self.root.after(1, run_chunk)
+
+        self.root.after(1, _start)
 
     def toggle_weak_modifiers(self) -> None:
         next_mode = "off" if self._active_editor_mode == "weak_modifiers" else "weak_modifiers"
@@ -388,12 +268,6 @@ class ModeSubsystem:
     def toggle_filter(self) -> None:
         next_mode = "off" if self._active_editor_mode == "filter_words" else "filter_words"
         self.set_editor_mode(next_mode)
-
-    def _set_filter_processing(self, percent: int) -> None:
-        pct = max(0, min(100, int(percent)))
-        if self._filter_processing and self._editor_progress_pct is not None and pct < self._editor_progress_pct:
-            pct = self._editor_progress_pct
-        self._set_editor_progress(pct, "Filter")
 
     def _update_filter_btn(self) -> None:
         self._sync_editor_mode_ui()
@@ -565,23 +439,6 @@ class ModeSubsystem:
             self._run_crutch_mode()
             return
 
-    def _finish_filter_processing(self) -> None:
-        if self._needs_cache_rebuild:
-            self._set_filter_processing(85)
-            self._rebuild_filter_line_cache_async(self._finalize_filter_processing, show_progress=True)
-            return
-        self._finalize_filter_processing()
-
-    def _finalize_filter_processing(self) -> None:
-        self._filter_processing = False
-        self._needs_cache_rebuild = False
-        if self.filter_active:
-            self._update_filter_btn()
-        self._set_filter_processing(100)
-        self._request_density_redraw()
-        self.root.after(120, lambda: self._set_editor_progress(None, ""))
-        self._release_ui_lock()
-
     def _acquire_ui_lock(self) -> None:
         self._ui_lock_count += 1
         if self._ui_lock_count > 1:
@@ -595,10 +452,21 @@ class ModeSubsystem:
             self._ngram_btn,
             self._analysis_close,
         ]
-        if hasattr(self, "_echo_slider"):
-            controls.append(self._echo_slider)
-        if hasattr(self, "_pacing_slider"):
-            controls.append(self._pacing_slider)
+        for attr in (
+            "_echo_slider",
+            "_echo_range_spin",
+            "_echo_ignore_pov_check",
+            "_pacing_slider",
+            "_ignore_dialogue_check",
+            "_consistency_check_cap_check",
+            "_consistency_check_fuzzy_check",
+            "_consistency_clear_focus_btn",
+            "_nav_prev_btn",
+            "_nav_next_btn",
+        ):
+            w = getattr(self, attr, None)
+            if w is not None:
+                controls.append(w)
         for widget in controls:
             try:
                 state = str(widget.cget("state"))
@@ -658,131 +526,66 @@ class ModeSubsystem:
                     continue
             self._ui_menu_locked = False
 
-    def _apply_visible_levels_progressive(self, done_callback) -> None:
-        ops: list[tuple[str, int, int]] = []
-        for level, ranges in self._filter_hits.items():
-            for ws, we in ranges:
-                ops.append((f"filter_{level}", ws, we))
-
-        total = len(ops)
-        if total == 0:
-            self._set_filter_processing(100)
-            self.root.after(1, done_callback)
-            return
-
-        step = 600
-        idx = 0
-
-        def run_chunk() -> None:
-            nonlocal idx, step
-            t0 = time.perf_counter()
-            end = min(idx + step, total)
-            by_tag: dict[str, list[str]] = {}
-            for tag, ws, we in ops[idx:end]:
-                if tag not in by_tag:
-                    by_tag[tag] = []
-                by_tag[tag].append(f"1.0 + {ws}c")
-                by_tag[tag].append(f"1.0 + {we}c")
-            for t, flat in by_tag.items():
-                self.text.tk.call(self.text._w, "tag", "add", t, *flat)
-            idx = end
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            if elapsed_ms > 0.5:
-                step = max(60, min(2000, int(step * 8.0 / elapsed_ms)))
-            pct = 56 + int((idx / total) * 28)
-            self._set_filter_processing(pct)
-            if idx < total:
-                self.root.after(1, run_chunk)
-            else:
-                done_callback()
-
-        run_chunk()
-
     def _run_filter(self) -> None:
-        if not self.filter_active:
-            return
-        if self._filter_processing:
-            return
+        active_pov = self._get_active_pov_pronouns()
+        pov_names = self._get_active_pov_names()
+        ignore_dialogue = bool(self._filter_ignore_dialogue_var.get()) if hasattr(self, "_filter_ignore_dialogue_var") else True
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return {"red": [], "purple": []}
+            raw_hits = analyze_filter_words(
+                content,
+                pov_character_names=pov_names,
+                active_pov_pronouns=active_pov,
+                progress_callback=progress_cb,
+                ignore_dialogue=ignore_dialogue,
+            )
+            if hasattr(self, "_mode_ignore_subsystem"):
+                raw_hits = self._mode_ignore_subsystem.filter_hits("filter_words", content, raw_hits)
+            grouped: dict[str, list[tuple[int, int]]] = {"red": [], "purple": []}
+            for ws, we, cls in raw_hits:
+                if cls == "yellow":
+                    cls = "red"
+                if cls in grouped and we > ws:
+                    grouped[cls].append((ws, we))
+            return grouped
+
+        def apply_worker(run_id: int, grouped: dict[str, list[tuple[int, int]]], done) -> None:
+            self._filter_hits = grouped
+            red_ranges = grouped["red"]
+            purple_ranges = grouped["purple"]
+
+            def _after_purple() -> None:
+                done(
+                    f"Filter -  ● {len(red_ranges)} Filter Words",
+                    post_unlock=lambda: self._rebuild_filter_line_cache_async(
+                        lambda: self._request_density_redraw(),
+                        show_progress=False,
+                    ),
+                )
+
+            def _after_red() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                if purple_ranges:
+                    self._apply_tag_ranges_progressive(run_id, "Filter", purple_ranges, "filter_purple", _after_purple)
+                else:
+                    _after_purple()
+
+            self._apply_tag_ranges_progressive(run_id, "Filter", red_ranges, "filter_red", _after_red)
 
         self._filter_update_needed = False
         self._hide_filter_refresh_button()
-        self._acquire_ui_lock()
-        self._filter_processing = True
-        self._needs_cache_rebuild = True
-        self._filter_run_seq += 1
-        run_id = self._filter_run_seq
-        self._set_filter_processing(2)
-        self._lbl_filter.config(text="Filter - analyzing...")
-        self._start_filter_bootstrap_progress(run_id)
-        self._clear_filter()
-        content = self.text.get("1.0", tk.END)
-        active_pov = self._get_active_pov_pronouns()
-        pov_names = self._get_active_pov_names()
-        self._start_filter_analysis_async(run_id, content, active_pov, pov_names)
-
-    def _start_filter_analysis_async(
-        self,
-        run_id: int,
-        content: str,
-        active_pov: list[str],
-        pov_names: set[str],
-    ) -> None:
-        def worker() -> None:
-            try:
-                def on_scan_progress(raw_pct: int) -> None:
-                    ui_pct = 2 + int((max(0, min(100, raw_pct)) / 100) * 52)
-                    self.root.after(0, lambda p=ui_pct: self._set_filter_processing(p))
-
-                raw_hits = analyze_filter_words(
-                    content,
-                    pov_character_names=pov_names,
-                    active_pov_pronouns=active_pov,
-                    progress_callback=on_scan_progress,
-                )
-                if hasattr(self, "_mode_ignore_subsystem"):
-                    raw_hits = self._mode_ignore_subsystem.filter_hits("filter_words", content, raw_hits)
-                grouped: dict[str, list[tuple[int, int]]] = {"red": [], "purple": []}
-                for ws, we, cls in raw_hits:
-                    if cls == "yellow":
-                        cls = "red"
-                    if cls in grouped:
-                        grouped[cls].append((ws, we))
-                counts = {
-                    "red": len(grouped["red"]),
-                    "purple": len(grouped["purple"]),
-                }
-                self.root.after(0, lambda: self._complete_filter_analysis(run_id, grouped, counts, None))
-            except Exception as exc:
-                self.root.after(0, lambda: self._complete_filter_analysis(run_id, None, None, exc))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _complete_filter_analysis(self, run_id: int, grouped, counts, error: Exception | None) -> None:
-        if run_id != self._filter_run_seq:
-            return
-
-        if error is not None:
-            self._filter_processing = False
-            self.filter_active = False
-            self._hide_filter_refresh_button()
-            self._hide_quote_band()
-            self._hide_density_band()
-            self.set_editor_mode("off")
-            self._set_editor_progress(None, "")
-            self._lbl_filter.config(text="")
-            self._release_ui_lock()
-            messagebox.showerror("Filter Analyzer Error", str(error))
-            return
-
-        self._filter_hits = grouped
-        self._set_filter_processing(55)
-
-        self._lbl_filter.config(
-            text=(
-                f"Filter -  ● {counts['red']} Filter Words"
-            )
+        self._run_wrapped_mode_scan(
+            mode_label="Filter",
+            active_check=lambda: self.filter_active,
+            clear_before=self._clear_filter,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Filter Analyzer Error",
         )
-        self._apply_visible_levels_progressive(self._finish_filter_processing)
 
     def _rebuild_filter_line_cache_async(self, done_callback, show_progress: bool = False) -> None:
         self._cache_build_seq += 1
@@ -791,12 +594,6 @@ class ModeSubsystem:
         levels = ["red", "purple"]
         self._filter_hits_lines = {"red": [], "purple": []}
         self._filter_hit_fracs = {"red": [], "purple": []}
-
-        try:
-            total_display_lines = int(self.text.count("1.0", "end-1c", "displaylines")[0])
-        except Exception:
-            total_display_lines = 1
-        total_display_lines = max(1, total_display_lines)
 
         ops: list[tuple[str, int]] = []
         for lvl in levels:
@@ -811,50 +608,65 @@ class ModeSubsystem:
             self.root.after(1, done_callback)
             return
 
-        idx = 0
-        step = 600
-        prev_idx_str = "1.0"
-        prev_disp = 0
-
-        def run_chunk() -> None:
-            nonlocal idx, step, prev_idx_str, prev_disp
-            if build_seq != self._cache_build_seq:
+        def _start() -> None:
+            if build_seq != self._cache_build_seq or not self.filter_active:
                 return
+            try:
+                total_display_lines = int(self.text.count("1.0", "end-1c", "displaylines")[0])
+            except Exception:
+                total_display_lines = 1
+            total_display_lines = max(1, total_display_lines)
 
-            t0 = time.perf_counter()
-            end = min(total, idx + step)
-            for lvl, mid in ops[idx:end]:
-                try:
-                    idx_str = self.text.index(f"1.0 + {mid}c")
-                    line = int(idx_str.split(".")[0])
-                    delta = int(self.text.count(prev_idx_str, idx_str, "displaylines")[0])
-                    disp = prev_disp + max(0, delta)
-                except Exception:
-                    try:
-                        idx_str = self.text.index(f"1.0 + {mid}c")
-                        line = int(idx_str.split(".")[0])
-                        disp = int(self.text.count("1.0", idx_str, "displaylines")[0])
-                    except Exception:
-                        continue
+            line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+            idx = 0
+            prev_idx_str = "1.0"
+            prev_disp = 0
+            last_paint = time.perf_counter()
 
-                prev_idx_str = idx_str
-                prev_disp = disp
+            def run_chunk() -> None:
+                nonlocal idx, prev_idx_str, prev_disp, last_paint
+                if build_seq != self._cache_build_seq or not self.filter_active:
+                    return
 
-                frac = max(0.0, min(0.999999, disp / total_display_lines))
-                self._filter_hits_lines[lvl].append(line)
-                self._filter_hit_fracs[lvl].append(frac)
+                t0 = time.perf_counter()
+                while idx < total:
+                    lvl, mid = ops[idx]
+                    line = max(1, bisect.bisect_right(line_starts, mid))
+                    idx_str = f"{line}.0"
+                    if idx_str == prev_idx_str:
+                        disp = prev_disp
+                    else:
+                        try:
+                            delta_res = self.text.count(prev_idx_str, idx_str, "displaylines")
+                            delta = int(delta_res[0]) if delta_res else 0
+                            disp = prev_disp + max(0, delta)
+                        except Exception:
+                            disp = prev_disp
 
-            idx = end
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            if elapsed_ms > 0.5:
-                step = max(40, min(1500, int(step * 8.0 / elapsed_ms)))
-            if show_progress:
-                pct = 86 + int((idx / total) * 12)
-                self._set_filter_processing(pct)
-            if idx < total:
-                self.root.after(1, run_chunk)
-            else:
-                self._request_density_redraw()
-                done_callback()
+                    prev_idx_str = idx_str
+                    prev_disp = disp
 
-        run_chunk()
+                    frac = max(0.0, min(0.999999, disp / total_display_lines))
+                    self._filter_hits_lines[lvl].append(line)
+                    self._filter_hit_fracs[lvl].append(frac)
+                    idx += 1
+                    if (idx & 15) == 0 and (time.perf_counter() - t0) >= 0.005:
+                        break
+
+                if show_progress:
+                    pct = 86 + int((idx / total) * 12)
+                    self._set_editor_progress(pct, "Filter")
+                if idx < total:
+                    now = time.perf_counter()
+                    if (now - last_paint) >= 0.08:
+                        last_paint = now
+                        self._request_density_redraw()
+                    self.root.after(5, run_chunk)
+                else:
+                    self._request_density_redraw()
+                    if done_callback is not None:
+                        done_callback()
+
+            self.root.after(1, run_chunk)
+
+        self.root.after(1, _start)

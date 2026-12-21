@@ -2,7 +2,7 @@
 
 import re
 from typing import Callable
-from spacy_helper import _get_nlp
+from spacy_helper import _get_nlp, iter_spacy_docs
 from dialogue_masker import _scan_dialogue, _mask_dialogue_spans, _is_in_dialogue, _token_overlaps_ignored_phrase
 
 from analysis_utils import load_or_create_list
@@ -55,6 +55,7 @@ def analyze_filter_words(
     pov_character_names: set[str] | None = None,
     active_pov_pronouns: list[str] | None = None,
     progress_callback: Callable[[int], None] | None = None,
+    ignore_dialogue: bool = True,
 ) -> list[tuple[int, int, str]]:
     """Return filter-word matches as (start, end, class) tuples."""
     if not text.strip():
@@ -63,8 +64,12 @@ def analyze_filter_words(
         return []
 
     nlp = _get_nlp()
-    dialogue_spans, _quote_errors = _scan_dialogue(text)
-    masked = _mask_dialogue_spans(text, dialogue_spans)
+    if ignore_dialogue:
+        dialogue_spans, _quote_errors = _scan_dialogue(text)
+        masked = _mask_dialogue_spans(text, dialogue_spans)
+    else:
+        dialogue_spans = []
+        masked = text
 
     pov_names: set[str] = set()
     for n in (pov_character_names or set()):
@@ -88,7 +93,7 @@ def analyze_filter_words(
         return []
 
     disable_pipes = [p for p in ("ner",) if p in getattr(nlp, "pipe_names", ())]
-    docs_iter = nlp.pipe((seg for _, seg in chunks), batch_size=64, disable=disable_pipes)
+    docs_iter = iter_spacy_docs(nlp, (seg for _, seg in chunks), disable=disable_pipes, batch_size=8)
 
     hits: list[tuple[int, int, str]] = []
     span_idx = 0

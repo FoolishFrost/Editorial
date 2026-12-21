@@ -236,29 +236,3 @@ def test_word_confusion_menu_suggest_parsing() -> None:
 
     replacements = [re.sub(r"\s*\(.*?\)", "", opt).strip() for opt in options]
     assert replacements == ["lie", "lay"]
-
-
-def test_spell_mode_export_includes_word_confusions() -> None:
-    from editorial_config import EDITOR_MODE_SPELL
-    from editorial_export import build_rtf_export, build_tagged_export, collect_export_ranges
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        sub = _make_subsystem(tmpdir)
-
-        class _DummyApp:
-            _spellcheck_subsystem = sub
-            _highlight_word_confusions = True
-
-        text = "She had free reign and a mispelled word."
-        ranges = collect_export_ranges(_DummyApp(), EDITOR_MODE_SPELL, text, [], set())
-        levels = {lvl for _, _, lvl in ranges}
-        assert "word_confusion" in levels
-        assert "misspelled" in levels
-
-        tagged = build_tagged_export(text, ranges, {"misspelled": "SPELL", "word_confusion": "CONFUSE"})
-        assert "[CONFUSE:free reign]" in tagged
-        assert "[SPELL:mispelled]" in tagged
-
-        rtf = build_rtf_export(text, ranges)
-        assert r"\cf7\highlight8" in rtf
-        assert r"\cf1\highlight2" in rtf

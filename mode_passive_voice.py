@@ -2,7 +2,7 @@
 
 import re
 from typing import Callable
-from spacy_helper import _get_nlp
+from spacy_helper import _get_nlp, iter_spacy_docs
 from dialogue_masker import _scan_dialogue, _mask_dialogue_spans, _is_in_dialogue
 
 _PARA_RE = re.compile(r"[^\n]+")
@@ -48,6 +48,7 @@ def _iter_passive_candidate_chunks(text: str) -> list[tuple[int, str]]:
 def analyze_passive_voice(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
+    ignore_dialogue: bool = True,
 ) -> list[tuple[int, int, str]]:
     """Return passive voice matches as (start, end, class) tuples."""
     if not text.strip():
@@ -56,8 +57,12 @@ def analyze_passive_voice(
         return []
 
     nlp = _get_nlp()
-    dialogue_spans, _quote_errors = _scan_dialogue(text)
-    masked = _mask_dialogue_spans(text, dialogue_spans)
+    if ignore_dialogue:
+        dialogue_spans, _quote_errors = _scan_dialogue(text)
+        masked = _mask_dialogue_spans(text, dialogue_spans)
+    else:
+        dialogue_spans = []
+        masked = text
 
     chunks = _iter_passive_candidate_chunks(masked)
     if not chunks:
@@ -66,7 +71,7 @@ def analyze_passive_voice(
         return []
 
     disable_pipes = [p for p in ("ner",) if p in getattr(nlp, "pipe_names", ())]
-    docs_iter = nlp.pipe((seg for _, seg in chunks), batch_size=64, disable=disable_pipes)
+    docs_iter = iter_spacy_docs(nlp, (seg for _, seg in chunks), disable=disable_pipes, batch_size=8)
 
     hits: list[tuple[int, int, str]] = []
     span_idx = 0

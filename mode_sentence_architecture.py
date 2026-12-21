@@ -2,9 +2,13 @@
 
 import re
 from typing import Callable
-from spacy_helper import _get_nlp
+from spacy_helper import _get_nlp, iter_spacy_docs
 
 _PARA_BREAK_RE = re.compile(r"\r?\n+")
+_HEADING_OR_BREAK_RE = re.compile(
+    r"^\s*(?:[*~_\-=\u2014\u2013#\s]+|(?:chapter|prologue|epilogue|part|act|book|interlude)\b[^\n]{0,40})\s*$",
+    re.IGNORECASE,
+)
 
 
 def _classify_span(span) -> str | None:
@@ -126,12 +130,12 @@ def analyze_sentence_architecture(
             next_cursor = match.end()
 
         block = text[cursor:block_end]
-        if block.strip():
+        if block.strip() and not _HEADING_OR_BREAK_RE.match(block):
             blocks.append((cursor, block, next_cursor))
         cursor = next_cursor
 
     disable_pipes = [p for p in ("ner",) if p in getattr(nlp, "pipe_names", ())]
-    docs_iter = nlp.pipe((blk for _, blk, _ in blocks), batch_size=64, disable=disable_pipes)
+    docs_iter = iter_spacy_docs(nlp, (blk for _, blk, _ in blocks), disable=disable_pipes, batch_size=8)
     last_progress = -1
 
     for (block_offset, _block, next_cursor), doc in zip(blocks, docs_iter):

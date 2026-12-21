@@ -2,7 +2,7 @@
 
 import re
 from typing import Callable
-from spacy_helper import _get_nlp
+from spacy_helper import _get_nlp, iter_spacy_docs
 from analysis_utils import load_or_create_list
 from dialogue_masker import _scan_dialogue, _mask_dialogue_spans
 
@@ -161,7 +161,7 @@ def analyze_cliches(
         return []
 
     disable_pipes = [p for p in ("parser", "ner") if p in getattr(nlp, "pipe_names", ())]
-    docs_iter = nlp.pipe((seg for _, seg in chunks), batch_size=64, disable=disable_pipes)
+    docs_iter = iter_spacy_docs(nlp, (seg for _, seg in chunks), disable=disable_pipes, batch_size=8)
 
     hits: list[tuple[int, int, str]] = []
     total_chars = max(1, len(text))

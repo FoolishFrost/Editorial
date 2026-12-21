@@ -46,6 +46,7 @@ def analyze_weak_modifiers(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
     pov_names: set[str] | None = None,
+    ignore_dialogue: bool = True,
 ) -> list[tuple[int, int, str]]:
     """Return weak-modifier hits as (start, end, class) tuples."""
     if not text.strip():
@@ -53,7 +54,9 @@ def analyze_weak_modifiers(
             progress_callback(100)
         return []
 
-    dialogue_spans, _quote_errors = _scan_dialogue(text)
+    dialogue_spans: list[tuple[int, int]] = []
+    if ignore_dialogue:
+        dialogue_spans, _quote_errors = _scan_dialogue(text)
     pov_tokens = expand_pov_name_tokens(pov_names)
 
     hits: list[tuple[int, int, str]] = []

@@ -161,11 +161,6 @@ class IndicatorSubsystem:
             pages = max(1, int(math.ceil(1.0 / span)))
 
             if self.app.filter_active:
-                if not any(self.app._filter_hit_fracs.values()) and any(self.app._filter_hits.values()):
-                    for level in ("red", "purple"):
-                        self.app._filter_hit_fracs[level] = self.app._compute_midpoint_fracs(
-                            self.app._filter_hits.get(level, [])
-                        )
                 source_fracs = self.app._filter_hit_fracs.get("red", [])
                 fill_color = self.colors["RED_FG"]
             elif self.app._weak_mod_active:

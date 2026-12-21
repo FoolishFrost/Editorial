@@ -2,7 +2,7 @@
 
 import re
 from typing import Callable
-from spacy_helper import _get_nlp
+from spacy_helper import _get_nlp, iter_spacy_docs
 from dialogue_masker import _scan_dialogue, _mask_dialogue_spans, _is_in_dialogue
 
 from analysis_utils import load_or_create_list, expand_pov_name_tokens
@@ -52,6 +52,7 @@ def analyze_emotion_words(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
     pov_names: set[str] | None = None,
+    ignore_dialogue: bool = True,
 ) -> list[tuple[int, int, str]]:
     """Return explicit emotion-word hits as (start, end, class) tuples."""
     if not text.strip():
@@ -60,8 +61,12 @@ def analyze_emotion_words(
         return []
 
     nlp = _get_nlp()
-    dialogue_spans, _quote_errors = _scan_dialogue(text)
-    masked = _mask_dialogue_spans(text, dialogue_spans)
+    if ignore_dialogue:
+        dialogue_spans, _quote_errors = _scan_dialogue(text)
+        masked = _mask_dialogue_spans(text, dialogue_spans)
+    else:
+        dialogue_spans = []
+        masked = text
     pov_tokens = expand_pov_name_tokens(pov_names)
 
     chunks = _iter_paragraph_chunks(masked)
@@ -73,7 +78,7 @@ def analyze_emotion_words(
     # Parser and NER are unused here; keeping tagger + attribute_ruler + lemmatizer
     # preserves full lemmatization (e.g. "panicked" -> "panic") at 4-5x speed.
     disable_pipes = [p for p in ("parser", "ner") if p in getattr(nlp, "pipe_names", ())]
-    docs_iter = nlp.pipe((seg for _, seg in chunks), batch_size=64, disable=disable_pipes)
+    docs_iter = iter_spacy_docs(nlp, (seg for _, seg in chunks), disable=disable_pipes, batch_size=8)
 
     hits: list[tuple[int, int, str]] = []
     span_idx = 0

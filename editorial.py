@@ -50,8 +50,6 @@ from filter_analyzer import (
     analyze_weak_modifiers,
 )
 
-from editorial_export import collect_export_ranges, build_tagged_export, build_rtf_export
-
 from spellcheck_subsystem import SpellcheckSubsystem
 from word_confusion_subsystem import preserve_case
 from search_subsystem import SearchSubsystem
@@ -109,7 +107,6 @@ from editorial_config import (
     PACING_AVERAGE_WORDS,
     PACING_LONG_WORDS,
     PACING_TAG_STYLES,
-    PACING_EXPORT_LABELS,
     POV_PRONOUN_MAP,
     EDITOR_MODE_OFF,
     EDITOR_MODE_FILTER,
@@ -129,7 +126,6 @@ from editorial_config import (
     EDITOR_MODE_CRUTCH,
     EDITOR_MODES,
     ARCH_TAG_STYLES,
-    ARCH_EXPORT_LABELS,
     ARCH_FRIENDLY_LABELS,
 )
 
@@ -144,14 +140,18 @@ class EditorialApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        try:
+            sys.setswitchinterval(0.002)
+        except Exception:
+            pass
         self.root.title(APP_NAME)
         self.root.geometry("1280x820")
         self.root.minsize(800, 520)
         self.root.configure(bg=BG)
 
         self.current_file: str | None = None
+        self._doc_title_name: str = "Untitled"
         self.filter_active: bool = False
-        self._filter_processing: bool = False
         self._filter_update_needed: bool = False
         self._weak_update_needed: bool = False
         self._punct_update_needed: bool = False
@@ -160,11 +160,7 @@ class EditorialApp:
         self._echo_update_needed: bool = False
         self._pacing_update_needed: bool = False
         self._weak_mod_active: bool = False
-        self._weak_mod_processing: bool = False
-        self._weak_mod_run_seq: int = 0
         self._punct_active: bool = False
-        self._punct_processing: bool = False
-        self._punct_run_seq: int = 0
         self._dialogue_tag_active: bool = False
         self._mode_wrapper_processing: bool = False
         self._mode_wrapper_run_seq: int = 0
@@ -185,7 +181,7 @@ class EditorialApp:
         self._active_editor_mode: str = EDITOR_MODE_OFF
         self._editor_mode_var = tk.StringVar(value=EDITOR_MODE_OFF)
         self._editor_mode_label_var = tk.StringVar(value="Editor Off")
-        self._arch_ignore_dialogue_var = tk.BooleanVar(value=False)
+        self._arch_ignore_dialogue_var = tk.BooleanVar(value=True)
         self._mode_to_label = {value: label for label, value in EDITOR_MODES}
         self._label_to_mode = {label: value for label, value in EDITOR_MODES}
         self._weak_mod_hits: list[tuple[int, int]] = []
@@ -210,8 +206,6 @@ class EditorialApp:
         self._pacing_slider_var = tk.IntVar(value=19)
         self._dialogue_tag_hits: list[tuple[int, int]] = []
         self._dialogue_tag_hit_fracs: list[float] = []
-        self._typography_hits: list[tuple[int, int]] = []
-        self._typography_hit_fracs: list[float] = []
         self._punct_hits: dict[str, list[tuple[int, int]]] = {
             "quote": [],
             "dash": [],
@@ -231,7 +225,6 @@ class EditorialApp:
         self._quote_band_visible: bool = False
         self._filter_hits_lines: dict[str, list[int]] = {"red": [], "purple": []}
         self._filter_hit_fracs: dict[str, list[float]] = {"red": [], "purple": []}
-        self._filter_run_seq: int = 0
         self._selected_ngram: str | None = None
         self._ngram_hit_fracs: list[float] = []
         self._ngram_matches: dict[str, list[tuple[int, int]]] = {}
@@ -250,6 +243,9 @@ class EditorialApp:
         self._resize_settle_job: str | None = None
         self._resize_in_progress: bool = False
         self._cache_build_seq: int = 0
+        self._density_fracs_seq: int = 0
+        self._mode_switch_seq: int = 0
+        self._spellcheck_line_to_frac: dict[int, float] = {}
         self._skip_filter_schedule_once: bool = False
         self._ui_lock_count: int = 0
         self._ui_menu_locked: bool = False
@@ -269,7 +265,6 @@ class EditorialApp:
         self._pov_names_dialog: tk.Toplevel | None = None
         self._pov_names_edit_var = tk.StringVar()
         self._spellcheck_active: bool = False
-        self._spellcheck_run_seq: int = 0
         self._spellcheck_job: str | None = None
         self._highlight_word_confusions: bool = True
         self._spellcheck_confusions: list[tuple[int, int, str, str]] = []
@@ -284,6 +279,11 @@ class EditorialApp:
         self._consistency_focus_min_fracs: list[float] = []
         self._consistency_check_cap_var = tk.BooleanVar(value=True)
         self._consistency_check_fuzzy_var = tk.BooleanVar(value=True)
+        self._filter_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._emotion_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._passive_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._weak_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._echo_ignore_dialogue_var = tk.BooleanVar(value=False)
         self._cliche_ignore_dialogue_var = tk.BooleanVar(value=True)
         self._redundancy_ignore_dialogue_var = tk.BooleanVar(value=True)
         self._crutch_active: bool = False
@@ -300,6 +300,18 @@ class EditorialApp:
         self._sticky_min_words: int = MIN_SENTENCE_WORDS
         self._sticky_min_words_var = tk.IntVar(value=MIN_SENTENCE_WORDS)
         self._sticky_ignore_dialogue_var = tk.BooleanVar(value=True)
+        self._mode_ignore_dialogue_vars: dict[str, tk.BooleanVar] = {
+            EDITOR_MODE_FILTER: self._filter_ignore_dialogue_var,
+            EDITOR_MODE_EMOTION: self._emotion_ignore_dialogue_var,
+            EDITOR_MODE_PASSIVE: self._passive_ignore_dialogue_var,
+            EDITOR_MODE_WEAK: self._weak_ignore_dialogue_var,
+            EDITOR_MODE_ARCH: self._arch_ignore_dialogue_var,
+            EDITOR_MODE_STICKY: self._sticky_ignore_dialogue_var,
+            EDITOR_MODE_CRUTCH: self._crutch_ignore_dialogue_var,
+            EDITOR_MODE_ECHO: self._echo_ignore_dialogue_var,
+            EDITOR_MODE_CLICHE: self._cliche_ignore_dialogue_var,
+            EDITOR_MODE_REDUNDANCY: self._redundancy_ignore_dialogue_var,
+        }
         self._settings_path = self._get_settings_path()
         self._autosave = AutosaveSubsystem(os.path.join(os.path.dirname(self._settings_path), "autosave"))
         self._autosave_job: str | None = None
@@ -345,12 +357,6 @@ class EditorialApp:
         fm.add_command(label="Open…",     command=self.open_file,    accelerator="Ctrl+O")
         fm.add_command(label="Save",      command=self.save_file,    accelerator="Ctrl+S")
         fm.add_command(label="Save As…",  command=self.save_file_as, accelerator="Ctrl+Shift+S")
-        fm.add_separator()
-        exm = tk.Menu(fm, **cfg)
-        exm.add_command(label="Highlighted RTF…", command=self.export_highlighted_rtf)
-        exm.add_command(label="Tagged Text…", command=self.export_tagged_text)
-        fm.add_cascade(label="Export", menu=exm)
-        self._export_menu = exm
         fm.add_separator()
         fm.add_command(label="Settings…", command=self.show_settings_dialog)
         fm.add_separator()
@@ -698,10 +704,36 @@ class EditorialApp:
             to=100,
             orient=tk.HORIZONTAL,
             variable=self._echo_slider_var,
-            length=120,
+            length=150,
             command=self._on_echo_range_changed,
             style="Horizontal.TScale",
         )
+        # Fine-grained drag dampening: 4 pixels of mouse drag = 1 word (prevents jumpy dragging)
+        self._echo_drag_start_x: int | None = None
+        self._echo_drag_start_val: int = self._echo_focus_window_words
+        self._echo_slider.bind("<ButtonPress-1>", self._on_echo_slider_press)
+        self._echo_slider.bind("<B1-Motion>", self._on_echo_slider_drag)
+        self._echo_slider.bind("<ButtonRelease-1>", self._on_echo_slider_release)
+
+        self._echo_range_spin = tk.Spinbox(
+            self._toolbar,
+            from_=1,
+            to=100,
+            width=3,
+            textvariable=self._echo_slider_var,
+            command=self._on_echo_spin_changed,
+            bg=BG,
+            fg=TEXT,
+            buttonbackground=BG_OVERLAY,
+            insertbackground=ACCENT,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=BG_OVERLAY,
+            highlightcolor=ACCENT,
+            font=("Segoe UI", 9),
+        )
+        self._echo_range_spin.bind("<Return>", lambda _e: self._on_echo_spin_changed())
+        self._echo_range_spin.bind("<FocusOut>", lambda _e: self._on_echo_spin_changed())
 
         self._echo_ignore_pov_check = tk.Checkbutton(
             self._toolbar,
@@ -912,6 +944,23 @@ class EditorialApp:
             highlightthickness=0,
             cursor="hand2",
         )
+
+        self._ignore_dialogue_check = tk.Checkbutton(
+            self._toolbar,
+            text="Ignore Dialogue",
+            variable=self._filter_ignore_dialogue_var,
+            command=self._on_unified_ignore_dialogue_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        ToolTip(self._ignore_dialogue_check, "Skip checks inside quotation marks for the active mode")
 
         self._ngram_btn = tk.Button(
             self._toolbar,
@@ -1389,106 +1438,102 @@ class EditorialApp:
             return
         self._spellcheck_job = self.root.after(1000, self._run_spellchecker)
 
+    def _clear_spellcheck_highlights(self) -> None:
+        self.text.tag_remove("misspelled", "1.0", tk.END)
+        self.text.tag_remove("word_confusion", "1.0", tk.END)
+        self._spellcheck_hit_fracs = []
+        self._spellcheck_confusion_fracs = []
+        self._spellcheck_confusions = []
+        self._spellcheck_line_to_frac = {}
+
     def _run_spellchecker(self) -> None:
         self._spellcheck_job = None
-        if not self._spellcheck_active:
-            return
-
-        self._spellcheck_run_seq += 1
-        run_id = self._spellcheck_run_seq
-        content = self.text.get("1.0", "end-1c")
         pov_names = self._get_all_pov_names()
         highlight_confusions = self._highlight_word_confusions
-        self._set_editor_progress(15, "Spell")
-        self._lbl_filter.config(text="Spellcheck - analyzing...")
 
-        def analyze_worker() -> None:
-            try:
-                misspelled = self._spellcheck_subsystem.check_spelling(content, pov_names=pov_names)
-                if highlight_confusions:
-                    confusions = self._spellcheck_subsystem.check_word_confusion(content)
-                else:
-                    confusions = []
-                self.root.after(0, lambda: apply_worker(misspelled, confusions))
-            except Exception:
-                self.root.after(0, lambda: apply_worker([], []))
-
-        def _update_spell_status(num_typos: int, num_confusions: int) -> None:
-            self._set_editor_progress(None, "")
-            if not self._spellcheck_active:
-                return
-            if num_typos == 0 and num_confusions == 0:
-                self._lbl_filter.config(text="Spellcheck: clean")
-            elif self._highlight_word_confusions:
-                t_lbl = "typo" if num_typos == 1 else "typos"
-                c_lbl = "confusion" if num_confusions == 1 else "confusions"
-                self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}, {num_confusions} {c_lbl}")
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return [], []
+            misspelled = self._spellcheck_subsystem.check_spelling(content, pov_names=pov_names)
+            progress_cb(30)
+            if highlight_confusions:
+                confusions = self._spellcheck_subsystem.check_word_confusion(
+                    content,
+                    progress_callback=lambda p: progress_cb(30 + int((p / 100) * 70)),
+                )
             else:
-                t_lbl = "typo" if num_typos == 1 else "typos"
-                self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}")
+                confusions = []
+            progress_cb(100)
+            return misspelled, confusions
 
-        def apply_worker(misspelled: list[tuple[int, int]], confusions: list[tuple[int, int, str, str]]) -> None:
-            if run_id != self._spellcheck_run_seq:
-                return
-
+        def apply_worker(run_id: int, result, done) -> None:
+            misspelled, confusions = result
             self._spellcheck_confusions = confusions
-            self.text.tag_remove("misspelled", "1.0", tk.END)
-            self.text.tag_remove("word_confusion", "1.0", tk.END)
-
-            if not misspelled and not confusions:
-                self._spellcheck_hit_fracs = []
-                self._spellcheck_confusion_fracs = []
-                self._request_density_redraw()
-                _update_spell_status(0, 0)
-                return
-
             total_m = len(misspelled)
             total_c = len(confusions)
-            combined_ranges = list(misspelled) + [(ws, we) for ws, we, _, _ in confusions]
+            conf_ranges = [(ws, we) for ws, we, _, _ in confusions]
 
-            idx_m = 0
-            idx_c = 0
-            step = 600
+            def _status_text() -> str:
+                if total_m == 0 and total_c == 0:
+                    return "Spellcheck: clean"
+                if self._highlight_word_confusions:
+                    t_lbl = "typo" if total_m == 1 else "typos"
+                    c_lbl = "confusion" if total_c == 1 else "confusions"
+                    return f"Spellcheck: {total_m} {t_lbl}, {total_c} {c_lbl}"
+                t_lbl = "typo" if total_m == 1 else "typos"
+                return f"Spellcheck: {total_m} {t_lbl}"
 
-            def run_chunk() -> None:
-                nonlocal idx_m, idx_c
-                if run_id != self._spellcheck_run_seq:
+            def _start_heatmaps() -> None:
+                self._spellcheck_line_to_frac = {}
+
+                def _on_typo_line_map(lmap: dict[int, float]) -> None:
+                    if run_id == self._mode_wrapper_run_seq and self._spellcheck_active:
+                        self._spellcheck_line_to_frac = lmap
+
+                if misspelled:
+                    self._schedule_mode_heatmap(
+                        run_id,
+                        misspelled,
+                        lambda f: setattr(self, "_spellcheck_hit_fracs", f),
+                        active_check=lambda: self._spellcheck_active,
+                        on_line_map=_on_typo_line_map,
+                    )
+                else:
+                    self._spellcheck_hit_fracs = []
+                if conf_ranges:
+                    self._schedule_mode_heatmap(
+                        run_id,
+                        conf_ranges,
+                        lambda f: setattr(self, "_spellcheck_confusion_fracs", f),
+                        active_check=lambda: self._spellcheck_active,
+                        cancel_previous=not bool(misspelled),
+                    )
+                else:
+                    self._spellcheck_confusion_fracs = []
+                    self._request_density_redraw()
+
+            def _after_confusions() -> None:
+                done(_status_text(), post_unlock=_start_heatmaps)
+
+            def _after_typos() -> None:
+                if run_id != self._mode_wrapper_run_seq:
                     return
+                if conf_ranges:
+                    self._apply_tag_ranges_progressive(run_id, "Spell", conf_ranges, "word_confusion", _after_confusions)
+                else:
+                    _after_confusions()
 
-                if idx_m < total_m:
-                    end_m = min(total_m, idx_m + step)
-                    flat_args = []
-                    for ws, we in misspelled[idx_m:end_m]:
-                        if we > ws:
-                            flat_args.append(f"1.0 + {ws}c")
-                            flat_args.append(f"1.0 + {we}c")
-                    if flat_args:
-                        self.text.tk.call(self.text._w, "tag", "add", "misspelled", *flat_args)
-                    idx_m = end_m
-                    self.root.after(1, run_chunk)
-                    return
+            self._apply_tag_ranges_progressive(run_id, "Spell", misspelled, "misspelled", _after_typos)
 
-                if idx_c < total_c:
-                    end_c = min(total_c, idx_c + step)
-                    flat_args = []
-                    for ws, we, _, _ in confusions[idx_c:end_c]:
-                        if we > ws:
-                            flat_args.append(f"1.0 + {ws}c")
-                            flat_args.append(f"1.0 + {we}c")
-                    if flat_args:
-                        self.text.tk.call(self.text._w, "tag", "add", "word_confusion", *flat_args)
-                    idx_c = end_c
-                    self.root.after(1, run_chunk)
-                    return
-
-                self._spellcheck_hit_fracs = self._compute_midpoint_fracs(misspelled)
-                self._spellcheck_confusion_fracs = self._compute_midpoint_fracs([(ws, we) for ws, we, _, _ in confusions])
-                self._request_density_redraw()
-                _update_spell_status(total_m, total_c)
-
-            run_chunk()
-
-        threading.Thread(target=analyze_worker, daemon=True).start()
+        self._run_wrapped_mode_scan(
+            mode_label="Spell",
+            active_check=lambda: self._spellcheck_active,
+            clear_before=self._clear_spellcheck_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Spellcheck Error",
+        )
 
     def _show_context_menu(self, event) -> None:
         try:
@@ -1553,23 +1598,42 @@ class EditorialApp:
             menu.tk_popup(event.x_root, event.y_root)
 
         elif "word_confusion" in tags:
-            try:
-                char_idx = int(self.text.count("1.0", index, "chars")[0])
-            except Exception:
+            prev_range = self.text.tag_prevrange("word_confusion", f"{index} + 1c")
+            if not prev_range:
+                return
+            word_start, word_end = prev_range
+            if self.text.compare(index, "<", word_start) or self.text.compare(index, ">=", word_end):
                 return
 
+            try:
+                live_ws_res = self.text.count("1.0", word_start, "chars")
+                live_we_res = self.text.count("1.0", word_end, "chars")
+                live_ws = int(live_ws_res[0]) if live_ws_res else 0
+                live_we = int(live_we_res[0]) if live_we_res else live_ws
+            except Exception:
+                return
+            live_len = max(0, live_we - live_ws)
+
             found_confusion = None
-            for ws, we, suggest, explanation in self._spellcheck_confusions:
-                if ws <= char_idx < we:
-                    found_confusion = (ws, we, suggest, explanation)
+            # 1. Exact overlap + matching span length
+            for item in self._spellcheck_confusions:
+                ws, we = item[0], item[1]
+                if ws <= live_ws < we and (we - ws) == live_len:
+                    found_confusion = item
                     break
+            # 2. Nearest confusion with matching span length (handles edits earlier in the doc)
+            if found_confusion is None:
+                same_len = [item for item in self._spellcheck_confusions if (item[1] - item[0]) == live_len]
+                if same_len:
+                    found_confusion = min(same_len, key=lambda item: abs(item[0] - live_ws))
+            # 3. Fallback to nearest confusion overall
+            if found_confusion is None and self._spellcheck_confusions:
+                found_confusion = min(self._spellcheck_confusions, key=lambda item: abs(item[0] - live_ws))
 
             if not found_confusion:
                 return
 
             ws, we, suggest, explanation = found_confusion
-            word_start = f"1.0 + {ws}c"
-            word_end = f"1.0 + {we}c"
 
             menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
             if " / " in suggest:
@@ -1578,19 +1642,19 @@ class EditorialApp:
                     replacement = re.sub(r'\s*\(.*?\)', '', opt).strip()
                     menu.add_command(
                         label=f"Change to '{opt}'",
-                        command=lambda r=replacement: self._apply_suggestion(word_start, word_end, r)
+                        command=lambda s=word_start, e=word_end, r=replacement: self._apply_suggestion(s, e, r)
                     )
             else:
                 menu.add_command(
                     label=f"Did you mean '{suggest}'?",
-                    command=lambda s=suggest: self._apply_suggestion(word_start, word_end, s)
+                    command=lambda s=word_start, e=word_end, r=suggest: self._apply_suggestion(s, e, r)
                 )
             menu.add_separator()
             menu.add_command(label=explanation, state="disabled")
             menu.add_separator()
             menu.add_command(
                 label="Ignore this check",
-                command=lambda s=ws, e=we: self._ignore_confusion(s, e)
+                command=lambda s=ws, e=we, ls=word_start, le=word_end: self._ignore_confusion(s, e, live_start=ls, live_end=le)
             )
             rule_id = self._spellcheck_subsystem.get_confusion_rule_id(ws, we)
             if rule_id:
@@ -1601,35 +1665,56 @@ class EditorialApp:
             menu.tk_popup(event.x_root, event.y_root)
 
         elif ("consistency_hit" in tags or "consistency_focus_minority" in tags or "consistency_focus_majority" in tags):
-            try:
-                char_idx = int(self.text.count("1.0", index, "chars")[0])
-            except Exception:
+            cons_tag = next(
+                (t for t in ("consistency_hit", "consistency_focus_minority", "consistency_focus_majority") if t in tags),
+                None,
+            )
+            prev_range = self.text.tag_prevrange(cons_tag, f"{index} + 1c") if cons_tag else ()
+            if not prev_range:
                 return
+            word_start, word_end = prev_range
+            if self.text.compare(index, "<", word_start) or self.text.compare(index, ">=", word_end):
+                return
+
+            try:
+                live_ws_res = self.text.count("1.0", word_start, "chars")
+                live_ws = int(live_ws_res[0]) if live_ws_res else 0
+            except Exception:
+                live_ws = 0
+            original_text = self.text.get(word_start, word_end)
 
             found_cons = None
             for item in self._consistency_hits:
-                ws, we = item[0], item[1]
-                if ws <= char_idx < we:
+                ws, we, _gk, cat, cf = item[0], item[1], item[2], item[3], item[4]
+                text_ok = (original_text == cf) if cat == "capitalization" else (original_text.lower() == cf.lower())
+                if ws <= live_ws < we and text_ok:
                     found_cons = item
                     break
+            if found_cons is None:
+                matching_form = [
+                    item for item in self._consistency_hits
+                    if ((original_text == item[4]) if item[3] == "capitalization" else (original_text.lower() == item[4].lower()))
+                ]
+                if matching_form:
+                    found_cons = min(matching_form, key=lambda item: abs(item[0] - live_ws))
 
             menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
             if found_cons:
                 ws, we, group_key, category, cur_form, pref_form, pref_cnt, cur_cnt, explanation = found_cons
-                word_start = f"1.0 + {ws}c"
-                word_end = f"1.0 + {we}c"
-                original_text = self.text.get(word_start, word_end)
                 replacement = pref_form if category == "capitalization" else preserve_case(original_text, pref_form)
 
                 menu.add_command(
                     label=f"Change to '{replacement}' (used {pref_cnt}\u00d7 vs. {cur_cnt}\u00d7)",
                     command=lambda s=word_start, e=word_end, r=replacement: self._apply_consistency_fix(s, e, r),
                 )
-                if cur_cnt > 1:
-                    menu.add_command(
-                        label=f"Standardize all '{cur_form}' \u2192 '{pref_form}' ({cur_cnt} hits)",
-                        command=lambda gk=group_key, cf=cur_form, pf=pref_form, cat=category: self._standardize_all_consistency(gk, cf, pf, cat),
-                    )
+                menu.add_command(
+                    label=f"Standardize all '{cur_form}' \u2192 '{pref_form}' ({cur_cnt} {'hit' if cur_cnt == 1 else 'hits'})",
+                    command=lambda gk=group_key, cf=cur_form, pf=pref_form, cat=category: self._standardize_all_consistency(gk, cf, pf, cat),
+                )
+                menu.add_command(
+                    label=f"Standardize all '{pref_form}' \u2192 '{cur_form}' ({pref_cnt} {'hit' if pref_cnt == 1 else 'hits'})",
+                    command=lambda gk=group_key, cf=pref_form, pf=cur_form, cat=category: self._standardize_all_consistency(gk, cf, pf, cat),
+                )
                 menu.add_separator()
                 if self._consistency_focused_group == group_key:
                     menu.add_command(
@@ -1649,6 +1734,40 @@ class EditorialApp:
                     command=lambda gk=group_key: self._ignore_consistency_group(gk),
                 )
             elif self._consistency_focused_group:
+                grp = self._consistency_groups.get(self._consistency_focused_group)
+                if grp:
+                    f_cat = str(grp.get("category", "spelling"))
+                    f_forms: dict[str, list[tuple[int, int]]] = grp.get("forms", {})  # type: ignore[assignment]
+                    # Identify clicked form vs alternative form(s) so majority clicks also offer conversion both ways
+                    other_forms = [
+                        (f, len(sp)) for f, sp in f_forms.items()
+                        if (f != original_text if f_cat in ("capitalization", "name") else f.lower() != original_text.lower())
+                    ]
+                    other_forms.sort(key=lambda x: -x[1])
+                    if other_forms:
+                        alt_form, alt_cnt = other_forms[0]
+                        cur_cnt = len(f_forms.get(original_text, [])) or sum(
+                            len(sp) for f, sp in f_forms.items()
+                            if (f == original_text if f_cat in ("capitalization", "name") else f.lower() == original_text.lower())
+                        )
+                        cur_key = next(
+                            (f for f in f_forms if (f == original_text if f_cat in ("capitalization", "name") else f.lower() == original_text.lower())),
+                            original_text,
+                        )
+                        repl = alt_form if f_cat == "capitalization" else preserve_case(original_text, alt_form)
+                        menu.add_command(
+                            label=f"Change to '{repl}' (used {alt_cnt}\u00d7 vs. {cur_cnt}\u00d7)",
+                            command=lambda s=word_start, e=word_end, r=repl: self._apply_consistency_fix(s, e, r),
+                        )
+                        menu.add_command(
+                            label=f"Standardize all '{cur_key}' \u2192 '{alt_form}' ({cur_cnt} {'hit' if cur_cnt == 1 else 'hits'})",
+                            command=lambda gk=self._consistency_focused_group, cf=cur_key, pf=alt_form, cat=f_cat: self._standardize_all_consistency(gk, cf, pf, cat),
+                        )
+                        menu.add_command(
+                            label=f"Standardize all '{alt_form}' \u2192 '{cur_key}' ({alt_cnt} {'hit' if alt_cnt == 1 else 'hits'})",
+                            command=lambda gk=self._consistency_focused_group, cf=alt_form, pf=cur_key, cat=f_cat: self._standardize_all_consistency(gk, cf, pf, cat),
+                        )
+                        menu.add_separator()
                 menu.add_command(
                     label="Clear focus (show all conflicts)",
                     command=self._clear_consistency_focus,
@@ -1662,8 +1781,12 @@ class EditorialApp:
             menu.tk_popup(event.x_root, event.y_root)
 
         elif ("sticky_warn" in tags or "sticky_high" in tags):
+            sticky_tag = "sticky_high" if "sticky_high" in tags else "sticky_warn"
+            prev_range = self.text.tag_prevrange(sticky_tag, f"{index} + 1c")
             try:
-                char_idx = int(self.text.count("1.0", index, "chars")[0])
+                ref_idx = prev_range[0] if prev_range else index
+                char_res = self.text.count("1.0", ref_idx, "chars")
+                char_idx = int(char_res[0]) if char_res else 0
             except Exception:
                 return
             found_sticky = None
@@ -1671,6 +1794,8 @@ class EditorialApp:
                 if item[0] <= char_idx < item[1]:
                     found_sticky = item
                     break
+            if found_sticky is None and self._sticky_hits:
+                found_sticky = min(self._sticky_hits, key=lambda item: abs(item[0] - char_idx))
             if not found_sticky:
                 return
             _ws, _we, tier, glue_pct, glue_cnt, wc = found_sticky
@@ -1921,19 +2046,158 @@ class EditorialApp:
         elif getattr(self, "_sticky_active", False):
             self._sticky_update_needed = False
             self._run_sticky_mode()
+        elif getattr(self, "_echo_active", False):
+            self._echo_update_needed = False
+            self._run_echo_radar_mode()
+        elif getattr(self, "_pacing_active", False):
+            self._pacing_update_needed = False
+            self._run_pacing_scan_mode()
+        elif getattr(self, "_arch_active", False):
+            self._arch_update_needed = False
+            self._run_arch_mode()
+        elif getattr(self, "_punct_active", False):
+            self._punct_update_needed = False
+            self._run_dialogue_mechanics()
+        elif getattr(self, "_spellcheck_active", False):
+            self._run_spellchecker()
+
+    def _strip_misspelled_word_highlights(self, words: set[str]) -> None:
+        """Instantly remove 'misspelled' tags for *words* without re-running spellcheck/spaCy."""
+        if not self._spellcheck_active or not words:
+            return
+        from analysis_utils import expand_pov_name_tokens
+
+        targets = expand_pov_name_tokens(words)
+        if not targets:
+            return
+        try:
+            raw = self.text.tag_ranges("misspelled")
+        except tk.TclError:
+            return
+        if not raw:
+            return
+
+        to_remove: list[str] = []
+        remaining_lines: list[int] = []
+        for i in range(0, len(raw), 2):
+            s = str(raw[i])
+            e = str(raw[i + 1])
+            txt = self.text.get(s, e).strip().lower().replace("\u2019", "'")
+            base = txt[:-2] if txt.endswith("'s") else (txt[:-1] if txt.endswith("'") else txt)
+            if txt in targets or base in targets:
+                to_remove.append(s)
+                to_remove.append(e)
+            else:
+                try:
+                    remaining_lines.append(int(s.split(".")[0]))
+                except Exception:
+                    pass
+
+        if to_remove:
+            try:
+                self.text.tk.call(self.text._w, "tag", "remove", "misspelled", *to_remove)
+            except tk.TclError:
+                pass
+
+        line_map = self._spellcheck_line_to_frac
+        if remaining_lines and all(ln in line_map for ln in remaining_lines):
+            self._spellcheck_hit_fracs = [line_map[ln] for ln in remaining_lines]
+            self._request_density_redraw()
+        elif not remaining_lines:
+            self._spellcheck_hit_fracs = []
+            self._request_density_redraw()
+        else:
+            # Fast approximate update immediately, then refine asynchronously to exact displaylines
+            try:
+                total_lines = max(1, int(self.text.index("end-1c").split(".")[0]))
+            except Exception:
+                total_lines = 1
+            self._spellcheck_hit_fracs = [min(1.0, max(0.0, (ln - 1) / total_lines)) for ln in remaining_lines]
+            self._request_density_redraw()
+            seq = self._mode_wrapper_run_seq
+
+            def _apply_refined(fracs: list[float], lmap: dict[int, float]) -> None:
+                if seq != self._mode_wrapper_run_seq or not self._spellcheck_active:
+                    return
+                self._spellcheck_line_to_frac.update(lmap)
+                self._spellcheck_hit_fracs = fracs
+                self._request_density_redraw()
+
+            self._build_displayline_fracs_from_lines_async(
+                remaining_lines,
+                _apply_refined,
+                run_check=lambda: seq == self._mode_wrapper_run_seq and self._spellcheck_active,
+            )
+
+        num_typos = len(remaining_lines)
+        num_confusions = len(getattr(self, "_spellcheck_confusions", []))
+        if num_typos == 0 and num_confusions == 0:
+            self._lbl_filter.config(text="Spellcheck: clean")
+        elif self._highlight_word_confusions:
+            t_lbl = "typo" if num_typos == 1 else "typos"
+            c_lbl = "confusion" if num_confusions == 1 else "confusions"
+            self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}, {num_confusions} {c_lbl}")
+        else:
+            t_lbl = "typo" if num_typos == 1 else "typos"
+            self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}")
 
     def _add_to_dictionary(self, word: str) -> None:
         self._spellcheck_subsystem.add_to_dictionary(word)
-        self._run_spellchecker()
+        self._strip_misspelled_word_highlights({word})
 
     def _ignore_word(self, word: str) -> None:
         self._spellcheck_subsystem.ignore_word(word)
-        self._run_spellchecker()
+        self._strip_misspelled_word_highlights({word})
 
-    def _ignore_confusion(self, start: int, end: int) -> None:
+    def _ignore_confusion(
+        self,
+        start: int,
+        end: int,
+        live_start: str | None = None,
+        live_end: str | None = None,
+    ) -> None:
         content = self.text.get("1.0", "end-1c")
         self._spellcheck_subsystem.ignore_confusion(start, end, content=content)
-        self._run_spellchecker()
+        if self._spellcheck_active:
+            try:
+                rem_s = live_start if live_start is not None else f"1.0 + {start}c"
+                rem_e = live_end if live_end is not None else f"1.0 + {end}c"
+                self.text.tag_remove("word_confusion", rem_s, rem_e)
+            except tk.TclError:
+                pass
+            self._spellcheck_confusions = [
+                c for c in self._spellcheck_confusions if not (c[0] == start and c[1] == end)
+            ]
+            c_ranges = [(ws, we) for ws, we, _, _ in self._spellcheck_confusions]
+            seq = self._mode_wrapper_run_seq
+            if not c_ranges:
+                self._spellcheck_confusion_fracs = []
+                self._request_density_redraw()
+            else:
+                def _on_conf_fracs(fracs: list[float]) -> None:
+                    if seq != self._mode_wrapper_run_seq or not self._spellcheck_active:
+                        return
+                    self._spellcheck_confusion_fracs = fracs
+                    self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(
+                    seq,
+                    c_ranges,
+                    _on_conf_fracs,
+                    run_check=lambda: seq == self._mode_wrapper_run_seq and self._spellcheck_active,
+                    cancel_previous=False,
+                )
+            try:
+                num_typos = len(self.text.tag_ranges("misspelled")) // 2
+            except tk.TclError:
+                num_typos = 0
+            num_conf = len(self._spellcheck_confusions)
+            if num_typos == 0 and num_conf == 0:
+                self._lbl_filter.config(text="Spellcheck: clean")
+            else:
+                t_lbl = "typo" if num_typos == 1 else "typos"
+                c_lbl = "confusion" if num_conf == 1 else "confusions"
+                self._lbl_filter.config(text=f"Spellcheck: {num_typos} {t_lbl}, {num_conf} {c_lbl}")
 
     def _ignore_confusion_rule(self, rule_id: str) -> None:
         self._spellcheck_subsystem.ignore_confusion_rule(rule_id)
@@ -1952,20 +2216,59 @@ class EditorialApp:
         pref_form: str,
         category: str,
     ) -> None:
-        targets = [
-            (ws, we)
-            for ws, we, gk, _cat, cf, _pf, _pc, _cc, _exp in self._consistency_hits
-            if gk == group_key and cf == cur_form
-        ]
-        if not targets:
+        # Prefer live Tk tag spans when cur_form is currently tagged so earlier edits never drift.
+        exact_case = category in ("capitalization", "name")
+        live_spans: list[tuple[str, str]] = []
+        for tag_name in ("consistency_hit", "consistency_focus_minority", "consistency_focus_majority"):
+            try:
+                raw = self.text.tag_ranges(tag_name)
+            except tk.TclError:
+                raw = ()
+            for i in range(0, len(raw), 2):
+                s_idx = str(raw[i])
+                e_idx = str(raw[i + 1])
+                orig = self.text.get(s_idx, e_idx)
+                matches = (orig == cur_form) if exact_case else (orig.lower() == cur_form.lower())
+                if matches:
+                    live_spans.append((s_idx, e_idx))
+
+        # If cur_form is the untagged majority form (e.g. standardizing Nina -> Nita),
+        # find all live occurrences directly in the current document text.
+        if not live_spans:
+            full_text = self.text.get("1.0", "end-1c")
+            line_starts = self._build_line_starts(full_text)
+            flags = 0 if exact_case else re.IGNORECASE
+            pat = re.compile(r"\b" + re.escape(cur_form) + r"\b", flags)
+            skip_sentence_start = (category == "capitalization" and cur_form[:1].isupper() and pref_form[:1].islower())
+            for m in pat.finditer(full_text):
+                ms, me = m.start(), m.end()
+                if skip_sentence_start:
+                    # Preserve sentence-initial capitalization when converting TitleCase -> lowercase
+                    prev = full_text[:ms].rstrip(" \t\"'\u201c\u2018([{\u2014-")
+                    if not prev or prev[-1] in ".!?\n":
+                        continue
+                live_spans.append(
+                    (self._offset_to_tk_index(ms, line_starts), self._offset_to_tk_index(me, line_starts))
+                )
+
+        if not live_spans:
             return
-        # Apply from end to start so earlier character offsets remain valid.
-        targets.sort(key=lambda item: item[0], reverse=True)
+
+        # Deduplicate and sort from end to start so earlier edits never invalidate later indices.
+        seen_starts: set[str] = set()
+        unique_spans: list[tuple[str, str]] = []
+        for s_idx, e_idx in live_spans:
+            if s_idx not in seen_starts:
+                seen_starts.add(s_idx)
+                unique_spans.append((s_idx, e_idx))
+        unique_spans.sort(
+            key=lambda pair: tuple(int(p) for p in pair[0].split(".")),
+            reverse=True,
+        )
+
         try:
             self.text.edit_separator()
-            for ws, we in targets:
-                s_idx = f"1.0 + {ws}c"
-                e_idx = f"1.0 + {we}c"
+            for s_idx, e_idx in unique_spans:
                 orig = self.text.get(s_idx, e_idx)
                 repl = pref_form if category == "capitalization" else preserve_case(orig, pref_form)
                 self.text.delete(s_idx, e_idx)
@@ -2023,8 +2326,8 @@ class EditorialApp:
         cleaned = phrase.strip().lower()
         if not cleaned:
             return
-        from analysis_utils import _get_base_dir
-        path = os.path.join(_get_base_dir(), filename)
+        from analysis_utils import get_user_list_path
+        path = get_user_list_path(filename)
         existing: list[str] = []
         try:
             if os.path.exists(path):
@@ -2064,13 +2367,13 @@ class EditorialApp:
         cleaned = phrase.strip().lower()
         if not cleaned:
             return
-        from analysis_utils import _get_base_dir
+        from analysis_utils import get_user_list_path
         import mode_crutch_words
         items = list(mode_crutch_words.CRUTCH_WORDS_LIST)
         if cleaned not in {w.lower() for w in items}:
             items.append(cleaned)
             items.sort(key=lambda x: x.lower())
-            path = os.path.join(_get_base_dir(), "crutch_words.txt")
+            path = get_user_list_path("crutch_words.txt")
             try:
                 with open(path, "w", encoding="utf-8") as fh:
                     for it in items:
@@ -2086,10 +2389,10 @@ class EditorialApp:
         cleaned = phrase.strip().lower()
         if not cleaned:
             return
-        from analysis_utils import _get_base_dir
+        from analysis_utils import get_user_list_path
         import mode_crutch_words
         items = [w for w in mode_crutch_words.CRUTCH_WORDS_LIST if w.lower() != cleaned]
-        path = os.path.join(_get_base_dir(), "crutch_words.txt")
+        path = get_user_list_path("crutch_words.txt")
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 for it in items:
@@ -2137,8 +2440,33 @@ class EditorialApp:
             if flat_min:
                 self.text.tk.call(self.text._w, "tag", "add", "consistency_focus_minority", *flat_min)
 
-        self._consistency_focus_maj_fracs = self._compute_midpoint_fracs(maj_ranges)
-        self._consistency_focus_min_fracs = self._compute_midpoint_fracs(min_ranges)
+        self._consistency_focus_maj_fracs = self._compute_char_midpoint_fracs(maj_ranges)
+        self._consistency_focus_min_fracs = self._compute_char_midpoint_fracs(min_ranges)
+        focus_key = group_key
+
+        def _on_maj(fracs: list[float]) -> None:
+            if self._consistency_active and self._consistency_focused_group == focus_key:
+                self._consistency_focus_maj_fracs = fracs
+                self._request_density_redraw()
+
+        def _on_min(fracs: list[float]) -> None:
+            if self._consistency_active and self._consistency_focused_group == focus_key:
+                self._consistency_focus_min_fracs = fracs
+                self._request_density_redraw()
+
+        self._build_displayline_midpoint_fracs_async(
+            self._mode_wrapper_run_seq,
+            maj_ranges,
+            _on_maj,
+            run_check=lambda: self._consistency_active and self._consistency_focused_group == focus_key,
+        )
+        self._build_displayline_midpoint_fracs_async(
+            self._mode_wrapper_run_seq,
+            min_ranges,
+            _on_min,
+            run_check=lambda: self._consistency_active and self._consistency_focused_group == focus_key,
+            cancel_previous=False,
+        )
 
         other_forms = [f"{f} ({len(sp)}\u00d7)" for f, sp in forms_map.items() if f != pref_form]
         self._lbl_filter.config(
@@ -2347,10 +2675,23 @@ class EditorialApp:
             self._request_density_redraw()
             return
 
-        # Compute midpoint fractions instantly using character offsets (avoiding heavy Tkinter displayline counting)
-        self._ngram_hit_fracs = self._compute_midpoint_fracs(ranges)
+        # Compute density fractions asynchronously so selecting a phrase never blocks the UI
+        self._ngram_hit_fracs = self._compute_char_midpoint_fracs(ranges)
         self._show_density_band()
         self._request_density_redraw()
+
+        def _on_ngram_fracs(fracs: list[float]) -> None:
+            if run_id != self._ngram_run_seq or self._selected_ngram != phrase:
+                return
+            self._ngram_hit_fracs = fracs
+            self._request_density_redraw()
+
+        self._build_displayline_midpoint_fracs_async(
+            run_id,
+            ranges,
+            _on_ngram_fracs,
+            run_check=lambda: run_id == self._ngram_run_seq and self._selected_ngram == phrase,
+        )
 
         # Perform progressive/asynchronous tagging to keep UI responsive
         total = len(ranges)
@@ -2557,6 +2898,20 @@ class EditorialApp:
         if self._crutch_active:
             self._clear_crutch_highlights()
             self._mark_crutch_needs_update()
+        if getattr(self, "_cliche_active", False):
+            self._clear_cliche_highlights()
+            self._mark_cliche_needs_update()
+        if getattr(self, "_redundancy_active", False):
+            self._clear_redundancy_highlights()
+            self._mark_redundancy_needs_update()
+        if getattr(self, "_passive_voice_active", False):
+            self._clear_passive_voice_highlights()
+            self._mark_passive_voice_needs_update()
+        if getattr(self, "_arch_active", False):
+            self._clear_arch_highlights()
+            self._mark_arch_needs_update()
+        if self._spellcheck_active:
+            self._run_spellchecker()
 
     def _toggle_editor_mode_shortcut(self, mode: str) -> None:
         current = self._active_editor_mode
@@ -2584,24 +2939,8 @@ class EditorialApp:
     def _refresh_tools_mode_markers(self) -> None:
         pass
 
-    def _start_filter_bootstrap_progress(self, run_id: int) -> None:
-        def tick() -> None:
-            if run_id != self._filter_run_seq or not self._filter_processing:
-                return
-            cur = self._editor_progress_pct or 2
-            if cur < 35:
-                self._set_filter_processing(cur + 1)
-                self.root.after(90, tick)
-
-        self.root.after(120, tick)
-
     def _is_editor_processing(self) -> bool:
-        return (
-            self._filter_processing
-            or self._weak_mod_processing
-            or self._punct_processing
-            or self._mode_wrapper_processing
-        )
+        return self._mode_wrapper_processing
 
     def _mode_uses_density_band(self) -> bool:
         return (
@@ -2630,26 +2969,11 @@ class EditorialApp:
         self._editor_mode_label_var.set(self._mode_to_label.get(mode, "Editor Off"))
         self._update_status_legend()
         self._refresh_tools_mode_markers()
-        self._apply_first_line_indent()
 
         if self._tools_menu is not None and self._tools_refresh_index is not None:
             refresh_state = "disabled" if mode == EDITOR_MODE_OFF else "normal"
             try:
                 self._tools_menu.entryconfig(self._tools_refresh_index, state=refresh_state)
-            except Exception:
-                pass
-
-        if hasattr(self, "_export_menu"):
-            try:
-                if mode == EDITOR_MODE_OFF:
-                    self._export_menu.entryconfig(0, state="disabled")
-                    self._export_menu.entryconfig(1, state="disabled")
-                elif mode == EDITOR_MODE_PACING:
-                    self._export_menu.entryconfig(0, state="normal")
-                    self._export_menu.entryconfig(1, state="disabled")
-                else:
-                    self._export_menu.entryconfig(0, state="normal")
-                    self._export_menu.entryconfig(1, state="normal")
             except Exception:
                 pass
 
@@ -2668,12 +2992,16 @@ class EditorialApp:
             if not self._echo_slider_label.winfo_manager():
                 self._echo_slider_label.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
             if not self._echo_slider.winfo_manager():
-                self._echo_slider.pack(side=tk.LEFT, padx=(0, 6), after=self._echo_slider_label)
+                self._echo_slider.pack(side=tk.LEFT, padx=(0, 4), after=self._echo_slider_label)
+            if not self._echo_range_spin.winfo_manager():
+                self._echo_range_spin.pack(side=tk.LEFT, padx=(0, 6), after=self._echo_slider)
             if not self._echo_ignore_pov_check.winfo_manager():
-                self._echo_ignore_pov_check.pack(side=tk.LEFT, padx=(4, 6), after=self._echo_slider)
+                self._echo_ignore_pov_check.pack(side=tk.LEFT, padx=(4, 6), after=self._echo_range_spin)
         else:
             if self._echo_ignore_pov_check.winfo_manager():
                 self._echo_ignore_pov_check.pack_forget()
+            if self._echo_range_spin.winfo_manager():
+                self._echo_range_spin.pack_forget()
             if self._echo_slider.winfo_manager():
                 self._echo_slider.pack_forget()
             if self._echo_slider_label.winfo_manager():
@@ -2690,12 +3018,8 @@ class EditorialApp:
             if self._pacing_slider_label.winfo_manager():
                 self._pacing_slider_label.pack_forget()
 
-        if mode == EDITOR_MODE_ARCH:
-            if not self._arch_ignore_dialogue_check.winfo_manager():
-                self._arch_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
-        else:
-            if self._arch_ignore_dialogue_check.winfo_manager():
-                self._arch_ignore_dialogue_check.pack_forget()
+        if self._arch_ignore_dialogue_check.winfo_manager():
+            self._arch_ignore_dialogue_check.pack_forget()
 
         if mode == EDITOR_MODE_CONSISTENCY:
             if not self._consistency_check_cap_check.winfo_manager():
@@ -2716,26 +3040,12 @@ class EditorialApp:
             if self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack_forget()
 
-        if mode == EDITOR_MODE_CLICHE:
-            if not self._cliche_ignore_dialogue_check.winfo_manager():
-                self._cliche_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
-        else:
-            if self._cliche_ignore_dialogue_check.winfo_manager():
-                self._cliche_ignore_dialogue_check.pack_forget()
-
-        if mode == EDITOR_MODE_REDUNDANCY:
-            if not self._redundancy_ignore_dialogue_check.winfo_manager():
-                self._redundancy_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
-        else:
-            if self._redundancy_ignore_dialogue_check.winfo_manager():
-                self._redundancy_ignore_dialogue_check.pack_forget()
-
-        if mode == EDITOR_MODE_CRUTCH:
-            if not self._crutch_ignore_dialogue_check.winfo_manager():
-                self._crutch_ignore_dialogue_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
-        else:
-            if self._crutch_ignore_dialogue_check.winfo_manager():
-                self._crutch_ignore_dialogue_check.pack_forget()
+        if self._cliche_ignore_dialogue_check.winfo_manager():
+            self._cliche_ignore_dialogue_check.pack_forget()
+        if self._redundancy_ignore_dialogue_check.winfo_manager():
+            self._redundancy_ignore_dialogue_check.pack_forget()
+        if self._crutch_ignore_dialogue_check.winfo_manager():
+            self._crutch_ignore_dialogue_check.pack_forget()
 
         if mode == EDITOR_MODE_STICKY:
             if not self._sticky_slider_label.winfo_manager():
@@ -2746,11 +3056,7 @@ class EditorialApp:
                 self._sticky_min_words_label.pack(side=tk.LEFT, padx=(4, 4), after=self._sticky_slider)
             if not self._sticky_min_words_spin.winfo_manager():
                 self._sticky_min_words_spin.pack(side=tk.LEFT, padx=(0, 6), after=self._sticky_min_words_label)
-            if not self._sticky_ignore_dialogue_check.winfo_manager():
-                self._sticky_ignore_dialogue_check.pack(side=tk.LEFT, padx=(4, 6), after=self._sticky_min_words_spin)
         else:
-            if self._sticky_ignore_dialogue_check.winfo_manager():
-                self._sticky_ignore_dialogue_check.pack_forget()
             if self._sticky_min_words_spin.winfo_manager():
                 self._sticky_min_words_spin.pack_forget()
             if self._sticky_min_words_label.winfo_manager():
@@ -2759,6 +3065,8 @@ class EditorialApp:
                 self._sticky_slider.pack_forget()
             if self._sticky_slider_label.winfo_manager():
                 self._sticky_slider_label.pack_forget()
+        if self._sticky_ignore_dialogue_check.winfo_manager():
+            self._sticky_ignore_dialogue_check.pack_forget()
 
         if hasattr(self, "_nav_prev_btn") and hasattr(self, "_nav_next_btn"):
             if mode not in (EDITOR_MODE_OFF, EDITOR_MODE_PACING):
@@ -2771,6 +3079,18 @@ class EditorialApp:
                     self._nav_prev_btn.pack_forget()
                 if self._nav_next_btn.winfo_manager():
                     self._nav_next_btn.pack_forget()
+
+        # Consistent top-bar placement for "Ignore Dialogue" across all applicable modes
+        if hasattr(self, "_ignore_dialogue_check"):
+            dlg_var = self._mode_ignore_dialogue_vars.get(mode)
+            if dlg_var is not None:
+                self._ignore_dialogue_check.config(variable=dlg_var)
+                anchor_widget = self._nav_next_btn if self._nav_next_btn.winfo_manager() else self._mode_help_btn
+                if not self._ignore_dialogue_check.winfo_manager():
+                    self._ignore_dialogue_check.pack(side=tk.LEFT, padx=(2, 8), after=anchor_widget)
+            else:
+                if self._ignore_dialogue_check.winfo_manager():
+                    self._ignore_dialogue_check.pack_forget()
 
     def _get_active_mode_hit_tags(self) -> tuple[str, ...]:
         if getattr(self, "_selected_ngram", None) is not None:
@@ -2886,6 +3206,39 @@ class EditorialApp:
         self._lbl_filter.config(text=f"Hit {chosen + 1} of {len(ranges)}")
         return True
 
+    def _clear_mode_highlights(self, mode: str) -> None:
+        """Clear highlights belonging only to *mode* to avoid redundant full-document tag_remove sweeps."""
+        if mode == EDITOR_MODE_FILTER:
+            self._clear_filter()
+        elif mode == EDITOR_MODE_WEAK:
+            self._clear_weak_modifiers()
+        elif mode == EDITOR_MODE_SPELL:
+            self._clear_spellcheck_highlights()
+        elif mode == EDITOR_MODE_PUNCT:
+            self._clear_dialogue_mechanics()
+        elif mode == EDITOR_MODE_DTAG:
+            self._clear_dialogue_tag_highlights()
+        elif mode == EDITOR_MODE_EMOTION:
+            self._clear_emotion_highlights()
+        elif mode == EDITOR_MODE_ECHO:
+            self._clear_echo_highlights()
+        elif mode == EDITOR_MODE_PACING:
+            self._clear_pacing_highlights()
+        elif mode == EDITOR_MODE_CLICHE:
+            self._clear_cliche_highlights()
+        elif mode == EDITOR_MODE_REDUNDANCY:
+            self._clear_redundancy_highlights()
+        elif mode == EDITOR_MODE_PASSIVE:
+            self._clear_passive_voice_highlights()
+        elif mode == EDITOR_MODE_ARCH:
+            self._clear_arch_highlights()
+        elif mode == EDITOR_MODE_CONSISTENCY:
+            self._clear_consistency_highlights()
+        elif mode == EDITOR_MODE_STICKY:
+            self._clear_sticky_highlights()
+        elif mode == EDITOR_MODE_CRUTCH:
+            self._clear_crutch_highlights()
+
     def set_editor_mode(self, mode: str) -> None:
         if mode not in self._mode_to_label:
             mode = EDITOR_MODE_OFF
@@ -2900,6 +3253,12 @@ class EditorialApp:
 
         if mode == current:
             return
+
+        # Cancel any pending mode launch or in-flight async heatmap build
+        self._mode_switch_seq += 1
+        switch_seq = self._mode_switch_seq
+        self._density_fracs_seq += 1
+        self._cache_build_seq += 1
 
         self._filter_update_needed = False
         self._weak_update_needed = False
@@ -2933,26 +3292,8 @@ class EditorialApp:
         self._sticky_active = False
         self._crutch_active = False
 
-        self._clear_filter()
-        self._clear_weak_modifiers()
-        self.text.tag_remove("misspelled", "1.0", tk.END)
-        self.text.tag_remove("word_confusion", "1.0", tk.END)
-        self._spellcheck_hit_fracs = []
-        self._spellcheck_confusion_fracs = []
-        self._clear_dialogue_mechanics()
-        self._clear_dialogue_tag_highlights()
-        self._clear_emotion_highlights()
-        self._clear_echo_highlights()
-        self._clear_pacing_highlights()
-        self._clear_cliche_highlights()
-        self._clear_redundancy_highlights()
-        self._clear_passive_voice_highlights()
-        self._clear_arch_highlights()
-        self._clear_consistency_highlights()
-        self._clear_sticky_highlights()
-        self._clear_crutch_highlights()
-        self._hide_quote_band()
-        if mode != EDITOR_MODE_OFF:
+        # Clear N-gram selection state immediately (instant UI update)
+        if mode != EDITOR_MODE_OFF and (getattr(self, "_selected_ngram", None) is not None or self._ngram_hit_fracs):
             self.text.tag_remove("ngram_hit", "1.0", "end")
             self._selected_ngram = None
             self._ngram_hit_fracs = []
@@ -2962,101 +3303,116 @@ class EditorialApp:
                         tree.selection_set(())
                 except tk.TclError:
                     pass
-        self._hide_density_band()
+
+        # Set active flag for the new mode immediately so UI/band state is accurate on first paint
+        if mode == EDITOR_MODE_FILTER:
+            self.filter_active = True
+        elif mode == EDITOR_MODE_WEAK:
+            self._weak_mod_active = True
+        elif mode == EDITOR_MODE_PUNCT:
+            self._punct_active = True
+        elif mode == EDITOR_MODE_DTAG:
+            self._dialogue_tag_active = True
+        elif mode == EDITOR_MODE_EMOTION:
+            self._emotion_active = True
+        elif mode == EDITOR_MODE_ECHO:
+            self._echo_active = True
+        elif mode == EDITOR_MODE_PACING:
+            self._pacing_active = True
+        elif mode == EDITOR_MODE_CLICHE:
+            self._cliche_active = True
+        elif mode == EDITOR_MODE_REDUNDANCY:
+            self._redundancy_active = True
+        elif mode == EDITOR_MODE_PASSIVE:
+            self._passive_voice_active = True
+        elif mode == EDITOR_MODE_ARCH:
+            self._arch_active = True
+        elif mode == EDITOR_MODE_SPELL:
+            self._spellcheck_active = True
+        elif mode == EDITOR_MODE_CONSISTENCY:
+            self._consistency_active = True
+        elif mode == EDITOR_MODE_STICKY:
+            self._sticky_active = True
+        elif mode == EDITOR_MODE_CRUTCH:
+            self._crutch_active = True
+
+        # Update indicator bands cleanly without unnecessary hide/show layout thrash
+        if mode == EDITOR_MODE_PUNCT:
+            self._hide_density_band()
+            self._show_quote_band()
+        elif self._mode_uses_density_band():
+            self._hide_quote_band()
+            self._show_density_band()
+            self._request_density_redraw()
+        else:
+            self._hide_quote_band()
+            self._hide_density_band()
 
         if mode == EDITOR_MODE_OFF:
             self._set_editor_progress(None, "")
             self._lbl_filter.config(text="")
+            try:
+                self.root.update_idletasks()
+            except tk.TclError:
+                pass
+            self._clear_mode_highlights(current)
             return
 
-        if mode == EDITOR_MODE_FILTER:
-            self.filter_active = True
-            self._show_density_band()
-            self._run_filter()
-            return
+        label = self._mode_to_label.get(mode, mode)
+        self._lbl_filter.config(text=f"{label} - preparing...")
 
-        if mode == EDITOR_MODE_WEAK:
-            self._show_density_band()
-            self._weak_mod_active = True
-            self._run_weak_modifiers()
-            return
+        # Lock editing immediately during the UI-paint handoff so the user cannot edit
+        # before the mode scan acquires its own lock.
+        self._acquire_ui_lock()
 
-        if mode == EDITOR_MODE_PUNCT:
-            self._show_quote_band()
-            self._punct_active = True
-            self._run_dialogue_mechanics()
-            return
+        # Flush Tk geometry/paint tasks immediately so the combobox closes and the new
+        # mode toolbar, legend, and status label are visible BEFORE any heavy tag_remove
+        # or text extraction runs.
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
 
-        if mode == EDITOR_MODE_DTAG:
-            self._show_density_band()
-            self._dialogue_tag_active = True
-            self._run_dialogue_tags_mode()
-            return
+        def _launch_mode() -> None:
+            try:
+                if switch_seq != self._mode_switch_seq or self._active_editor_mode != mode:
+                    return
+                # Clear only the previously active mode's tags now that the new UI has painted
+                self._clear_mode_highlights(current)
+                if mode == EDITOR_MODE_FILTER:
+                    self._run_filter()
+                elif mode == EDITOR_MODE_WEAK:
+                    self._run_weak_modifiers()
+                elif mode == EDITOR_MODE_PUNCT:
+                    self._run_dialogue_mechanics()
+                elif mode == EDITOR_MODE_DTAG:
+                    self._run_dialogue_tags_mode()
+                elif mode == EDITOR_MODE_EMOTION:
+                    self._run_emotion_catcher_mode()
+                elif mode == EDITOR_MODE_ECHO:
+                    self._run_echo_radar_mode()
+                elif mode == EDITOR_MODE_PACING:
+                    self._run_pacing_scan_mode()
+                elif mode == EDITOR_MODE_CLICHE:
+                    self._run_cliche_mode()
+                elif mode == EDITOR_MODE_REDUNDANCY:
+                    self._run_redundancy_mode()
+                elif mode == EDITOR_MODE_PASSIVE:
+                    self._run_passive_voice_mode()
+                elif mode == EDITOR_MODE_ARCH:
+                    self._run_arch_mode()
+                elif mode == EDITOR_MODE_SPELL:
+                    self._run_spellchecker()
+                elif mode == EDITOR_MODE_CONSISTENCY:
+                    self._run_consistency_mode()
+                elif mode == EDITOR_MODE_STICKY:
+                    self._run_sticky_mode()
+                elif mode == EDITOR_MODE_CRUTCH:
+                    self._run_crutch_mode()
+            finally:
+                self._release_ui_lock()
 
-        if mode == EDITOR_MODE_EMOTION:
-            self._show_density_band()
-            self._emotion_active = True
-            self._run_emotion_catcher_mode()
-            return
-
-        if mode == EDITOR_MODE_ECHO:
-            self._show_density_band()
-            self._echo_active = True
-            self._run_echo_radar_mode()
-            return
-
-        if mode == EDITOR_MODE_PACING:
-            self._pacing_active = True
-            self._run_pacing_scan_mode()
-            return
-
-        if mode == EDITOR_MODE_CLICHE:
-            self._show_density_band()
-            self._cliche_active = True
-            self._run_cliche_mode()
-            return
-
-        if mode == EDITOR_MODE_REDUNDANCY:
-            self._show_density_band()
-            self._redundancy_active = True
-            self._run_redundancy_mode()
-            return
-
-        if mode == EDITOR_MODE_PASSIVE:
-            self._show_density_band()
-            self._passive_voice_active = True
-            self._run_passive_voice_mode()
-            return
-
-        if mode == EDITOR_MODE_ARCH:
-            self._show_density_band()
-            self._arch_active = True
-            self._run_arch_mode()
-            return
-
-        if mode == EDITOR_MODE_SPELL:
-            self._show_density_band()
-            self._spellcheck_active = True
-            self._run_spellchecker()
-            return
-
-        if mode == EDITOR_MODE_CONSISTENCY:
-            self._show_density_band()
-            self._consistency_active = True
-            self._run_consistency_mode()
-            return
-
-        if mode == EDITOR_MODE_STICKY:
-            self._show_density_band()
-            self._sticky_active = True
-            self._run_sticky_mode()
-            return
-
-        if mode == EDITOR_MODE_CRUTCH:
-            self._show_density_band()
-            self._crutch_active = True
-            self._run_crutch_mode()
-            return
+        self.root.after(20, _launch_mode)
 
     def save_file(self) -> None:
         if self.current_file:
@@ -3075,79 +3431,12 @@ class EditorialApp:
             self.current_file = path
             self._set_title(os.path.basename(path))
 
-    def export_highlighted_rtf(self) -> None:
-        path = filedialog.asksaveasfilename(
-            defaultextension=".rtf",
-            filetypes=[("Rich Text Format", "*.rtf"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        text = self.text.get("1.0", "end-1c")
-        active_pov = list(self._get_active_pov_pronouns())
-        pov_names = self._get_active_pov_names()
-        mode = self._active_editor_mode
-
-        def task() -> None:
-            ranges = collect_export_ranges(self, mode, text, active_pov, pov_names)
-            rtf = build_rtf_export(text, ranges)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(rtf)
-
-        self._run_task_with_progress("Exporting RTF...", task, "RTF export complete.")
-
     def _mark_arch_needs_update(self) -> None:
         if not getattr(self, "_arch_active", False):
             return
         self._arch_update_needed = True
         self._show_filter_refresh_button()
         self._lbl_filter.config(text="Sentence Architecture - changes pending (click Refresh)")
-
-    def export_tagged_text(self) -> None:
-        path = filedialog.asksaveasfilename(
-            defaultextension=".txt",
-            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        text = self.text.get("1.0", "end-1c")
-        active_pov = list(self._get_active_pov_pronouns())
-        pov_names = self._get_active_pov_names()
-        mode = self._active_editor_mode
-
-        def task() -> None:
-            ranges = collect_export_ranges(self, mode, text, active_pov, pov_names)
-            label_map: dict[str, str] | None = None
-            if mode == EDITOR_MODE_PUNCT:
-                label_map = {"quote": "QUOTE", "dash": "DASH", "ellipsis": "ELLIPSIS", "loud": "LOUD"}
-            elif mode == EDITOR_MODE_DTAG:
-                label_map = {"dialogue_tag": "DTAG"}
-            elif mode == EDITOR_MODE_EMOTION:
-                label_map = {"emotion": "EMOTION"}
-            elif mode == EDITOR_MODE_ECHO:
-                label_map = {"echo": "ECHO"}
-            elif mode == EDITOR_MODE_PACING:
-                label_map = dict(PACING_EXPORT_LABELS)
-            elif mode == EDITOR_MODE_CLICHE:
-                label_map = {"cliche_hit": "CLICHE"}
-            elif mode == EDITOR_MODE_REDUNDANCY:
-                label_map = {"redundancy_hit": "REDUNDANCY"}
-            elif mode == EDITOR_MODE_PASSIVE:
-                label_map = {"passive_voice_hit": "PASSIVE_VOICE"}
-            elif mode == EDITOR_MODE_ARCH:
-                label_map = dict(ARCH_EXPORT_LABELS)
-            elif mode == EDITOR_MODE_SPELL:
-                label_map = {"misspelled": "SPELL", "word_confusion": "CONFUSE"}
-            elif mode == EDITOR_MODE_CONSISTENCY:
-                label_map = {"consistency_hit": "CONSISTENCY"}
-            elif mode == EDITOR_MODE_STICKY:
-                label_map = {"sticky_warn": "STICKY", "sticky_high": "STICKY_HIGH"}
-            elif mode == EDITOR_MODE_CRUTCH:
-                label_map = {"crutch_hit": "CRUTCH"}
-            tagged = build_tagged_export(text, ranges, label_map)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(tagged)
-
-        self._run_task_with_progress("Exporting tagged text...", task, "Tagged text export complete.")
 
     def _run_task_with_progress(self, title: str, task, success_message: str) -> None:
         self._acquire_ui_lock()
@@ -3183,9 +3472,9 @@ class EditorialApp:
         def worker() -> None:
             try:
                 task()
-                self.root.after(0, lambda: finish(None))
+                self._safe_after(0, lambda: finish(None))
             except Exception as exc:
-                self.root.after(0, lambda: finish(exc))
+                self._safe_after(0, lambda: finish(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3245,10 +3534,10 @@ class EditorialApp:
 
         def worker() -> None:
             try:
-                result = calculate_ngrams(text, lambda p: self.root.after(0, lambda: set_progress(p)))
-                self.root.after(0, lambda: finish(None, result))
+                result = calculate_ngrams(text, lambda p: self._safe_after(0, lambda: set_progress(p)))
+                self._safe_after(0, lambda: finish(None, result))
             except Exception as exc:
-                self.root.after(0, lambda: finish(exc, None))
+                self._safe_after(0, lambda: finish(exc, None))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3270,6 +3559,7 @@ class EditorialApp:
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(content)
             self.text.edit_modified(False)
+            self._update_title_dirty()
             if self.current_file is None:
                 self._autosave.clear_snapshot(None)
             self._autosave.clear_snapshot(path)
@@ -3329,30 +3619,6 @@ class EditorialApp:
     def paste(self) -> None:
         self.text.event_generate("<<Paste>>")
         self._mark_active_mode_needs_update()
-
-    def standardize_typography(self) -> None:
-        messagebox.showinfo("Typography", "Typography mode is disabled for now.")
-
-    def _standardize_typography_text(self, text: str) -> tuple[str, int]:
-        working = text
-        total_changes = 0
-
-        # Normalize common draft dash patterns to an unspaced em dash.
-        working, n = re.subn(r"--+", "\u2014", working)
-        total_changes += n
-        working, n = re.subn(r"\s+[\u2014-]\s+", "\u2014", working)
-        total_changes += n
-
-        # Normalize sloppy ellipses to the single ellipsis character.
-        working, n = re.subn(r"(?<!\.)\.\.\.(?!\.)", "\u2026", working)
-        total_changes += n
-        working, n = re.subn(r"(?<!\.)\.{2}(?!\.)|(?<!\.)\.{4,}", "\u2026", working)
-        total_changes += n
-
-        smart = self._smarten_straight_quotes(working)
-        if smart != working:
-            total_changes += 1
-        return smart, total_changes
 
     def _get_text_range(self) -> tuple[str, str, str]:
         """Returns (start_index, end_index, selected_text) based on selection or whole document."""
@@ -3507,7 +3773,7 @@ class EditorialApp:
 
                 self.root.after(
                     1,
-                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs),
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
                 )
 
             self._apply_tag_ranges_progressive(run_id, "Consistency", ranges, "consistency_hit", wrapped_done)
@@ -3614,7 +3880,7 @@ class EditorialApp:
 
                 self.root.after(
                     1,
-                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs),
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
                 )
 
             def apply_high() -> None:
@@ -3664,16 +3930,19 @@ class EditorialApp:
             self._crutch_hits = ranges
 
             def wrapped_done() -> None:
+                if ranges:
+                    done(f"Crutch words - {len(ranges)} hit(s)")
+                else:
+                    done("Crutch words - no crutch words found")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._crutch_hit_fracs = fracs
-                    if ranges:
-                        done(f"Crutch words - {len(ranges)} hit(s)")
-                    else:
-                        done("Crutch words - no crutch words found")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "Crutch Words", ranges, "crutch_hit", wrapped_done)
 
@@ -3775,6 +4044,16 @@ class EditorialApp:
 
         if "crutch_ignore_dialogue" in data:
             self._crutch_ignore_dialogue_var.set(bool(data["crutch_ignore_dialogue"]))
+        if "filter_ignore_dialogue" in data:
+            self._filter_ignore_dialogue_var.set(bool(data["filter_ignore_dialogue"]))
+        if "emotion_ignore_dialogue" in data:
+            self._emotion_ignore_dialogue_var.set(bool(data["emotion_ignore_dialogue"]))
+        if "passive_ignore_dialogue" in data:
+            self._passive_ignore_dialogue_var.set(bool(data["passive_ignore_dialogue"]))
+        if "weak_ignore_dialogue" in data:
+            self._weak_ignore_dialogue_var.set(bool(data["weak_ignore_dialogue"]))
+        if "echo_ignore_dialogue" in data:
+            self._echo_ignore_dialogue_var.set(bool(data["echo_ignore_dialogue"]))
 
         ignored = data.get("consistency_ignored_groups")
         if isinstance(ignored, list):
@@ -3820,16 +4099,16 @@ class EditorialApp:
             "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
             "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
             "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+            "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+            "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+            "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+            "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+            "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
             "sticky_threshold_pct": int(self._sticky_threshold_pct),
             "sticky_min_words": int(self._sticky_min_words),
             "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
         }
         save_project_settings(self.current_file, data)
-
-    def _clear_typography_highlights(self) -> None:
-        self.text.tag_remove("typography_hit", "1.0", tk.END)
-        self._typography_hits = []
-        self._typography_hit_fracs = []
 
     def _clear_dialogue_tag_highlights(self) -> None:
         self.text.tag_remove("dialogue_tag", "1.0", tk.END)
@@ -3929,8 +4208,9 @@ class EditorialApp:
                 self._update_status_legend()
                 return
 
+            line_starts = self._build_line_starts(current_text)
             idx = 0
-            step = 400
+            step = 150
 
             def run_chunk() -> None:
                 nonlocal idx, step
@@ -3938,25 +4218,23 @@ class EditorialApp:
                     return
                 t0 = time.perf_counter()
                 end = min(total, idx + step)
+                by_tag: dict[str, list[str]] = {}
                 for ws, we, tag in processed_hits[idx:end]:
-                    self.text.tag_add(tag, f"1.0 + {ws}c", f"1.0 + {we}c")
+                    if we <= ws:
+                        continue
+                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(ws, line_starts))
+                    by_tag[tag].append(self._offset_to_tk_index(we, line_starts))
+                for tag, flat in by_tag.items():
+                    self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
                 idx = end
                 elapsed_ms = (time.perf_counter() - t0) * 1000
                 if elapsed_ms > 0.5:
-                    step = max(60, min(2000, int(step * 8.0 / elapsed_ms)))
+                    step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
                 pct = 56 + int((idx / total) * 42)
                 self._set_editor_progress(pct, "Architecture")
                 if idx < total:
-                    self.root.after(1, run_chunk)
+                    self.root.after(5, run_chunk)
                 else:
-                    # Build density fracs as (frac, tag) pairs aligned to display lines (matching yview)
-                    raw_ranges = [(ws, we) for ws, we, _ in processed_hits]
-                    disp_fracs = self._compute_midpoint_fracs(raw_ranges)
-                    self._arch_hit_fracs = [
-                        (frac, tag)
-                        for frac, (_, _, tag) in zip(disp_fracs, processed_hits)
-                    ]
-
                     counts: dict[str, int] = {}
                     for _, _, tag in processed_hits:
                         base_tag = tag.replace("_stacked", "")
@@ -3965,6 +4243,26 @@ class EditorialApp:
                     self._arch_counts = counts
                     done("Sentence Architecture")
                     self._update_status_legend()
+
+                    # Build density fracs asynchronously after releasing UI lock
+                    raw_ranges = [(ws, we) for ws, we, _ in processed_hits]
+
+                    def finish_arch_fracs(disp_fracs: list[float]) -> None:
+                        if run_id != self._mode_wrapper_run_seq or not self._arch_active:
+                            return
+                        self._arch_hit_fracs = [
+                            (frac, tag)
+                            for frac, (_, _, tag) in zip(disp_fracs, processed_hits)
+                        ]
+                        if self._density_visible:
+                            self._request_density_redraw()
+
+                    self._build_displayline_midpoint_fracs_async(
+                        run_id,
+                        raw_ranges,
+                        finish_arch_fracs,
+                        on_progress=finish_arch_fracs,
+                    )
 
             run_chunk()
 
@@ -4012,7 +4310,7 @@ class EditorialApp:
 
         line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
         idx = 0
-        step = 600
+        step = 150
 
         def run_chunk() -> None:
             nonlocal idx, step
@@ -4031,81 +4329,174 @@ class EditorialApp:
             idx = end
             elapsed_ms = (time.perf_counter() - t0) * 1000
             if elapsed_ms > 0.5:
-                step = max(60, min(2000, int(step * 8.0 / elapsed_ms)))
+                step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
             pct = 56 + int((idx / total) * 42)
             self._set_editor_progress(pct, mode_label)
             if idx < total:
-                self.root.after(1, run_chunk)
+                self.root.after(5, run_chunk)
             else:
                 on_done()
 
         run_chunk()
+
+    def _build_displayline_fracs_from_lines_async(
+        self,
+        range_lines: list[int],
+        on_done,
+        run_check=None,
+        cancel_previous: bool = True,
+        on_progress=None,
+    ) -> None:
+        """Compute displayline-aligned vertical fractions for *range_lines* in ~6ms non-blocking chunks."""
+        if cancel_previous:
+            self._density_fracs_seq += 1
+        fracs_seq = self._density_fracs_seq
+
+        def _is_valid() -> bool:
+            if cancel_previous and fracs_seq != self._density_fracs_seq:
+                return False
+            if run_check is not None:
+                return bool(run_check())
+            return True
+
+        if not range_lines:
+            self.root.after(1, lambda: on_done([], {}) if _is_valid() else None)
+            return
+
+        unique_lines = sorted(set(range_lines))
+        total_unique = len(unique_lines)
+        line_counts: dict[int, int] = {}
+        for ln in range_lines:
+            line_counts[ln] = line_counts.get(ln, 0) + 1
+
+        def _start() -> None:
+            if not _is_valid():
+                return
+            try:
+                count_res = self.text.count("1.0", "end-1c", "displaylines")
+                total_display_lines = int(count_res[0]) if count_res else 0
+            except Exception:
+                total_display_lines = 0
+            if total_display_lines <= 0:
+                try:
+                    total_logical = max(1, int(self.text.index("end-1c").split(".")[0]))
+                except Exception:
+                    total_logical = 1
+                lmap = {ln: max(0.0, min(0.999999, (ln - 1) / total_logical)) for ln in unique_lines}
+                fracs = [lmap[ln] for ln in range_lines if ln in lmap]
+                if _is_valid():
+                    on_done(fracs, lmap)
+                return
+
+            line_to_frac: dict[int, float] = {}
+            progressive_fracs: list[float] = []
+            idx = 0
+            prev_line_idx = "1.0"
+            prev_disp = 0
+            last_paint = time.perf_counter()
+
+            def step_lines() -> None:
+                nonlocal idx, prev_line_idx, prev_disp, last_paint
+                if not _is_valid():
+                    return
+                t0 = time.perf_counter()
+                while idx < total_unique:
+                    line_no = unique_lines[idx]
+                    cur_idx = f"{line_no}.0"
+                    if cur_idx == prev_line_idx:
+                        disp = prev_disp
+                    else:
+                        try:
+                            delta_res = self.text.count(prev_line_idx, cur_idx, "displaylines")
+                            delta = int(delta_res[0]) if delta_res else 0
+                            disp = prev_disp + max(0, delta)
+                        except Exception:
+                            disp = prev_disp
+                    prev_line_idx = cur_idx
+                    prev_disp = disp
+                    frac = max(0.0, min(0.999999, disp / total_display_lines))
+                    line_to_frac[line_no] = frac
+                    if on_progress is not None:
+                        cnt = line_counts.get(line_no, 1)
+                        if cnt == 1:
+                            progressive_fracs.append(frac)
+                        else:
+                            progressive_fracs.extend([frac] * cnt)
+                    idx += 1
+                    # Yield after ~5ms so UI stays 100% responsive and interactable
+                    if (idx & 15) == 0 and (time.perf_counter() - t0) >= 0.005:
+                        break
+                if idx < total_unique:
+                    now = time.perf_counter()
+                    if on_progress is not None and (now - last_paint) >= 0.08:
+                        last_paint = now
+                        on_progress(list(progressive_fracs), line_to_frac)
+                    self.root.after(5, step_lines)
+                else:
+                    if _is_valid():
+                        fracs = [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
+                        on_done(fracs, line_to_frac)
+
+            self.root.after(1, step_lines)
+
+        self.root.after(1, _start)
 
     def _build_displayline_midpoint_fracs_async(
         self,
         run_id: int,
         ranges: list[tuple[int, int]],
         on_done,
+        run_check=None,
+        on_line_map=None,
+        cancel_previous: bool = True,
+        on_progress=None,
     ) -> None:
+        effective_check = run_check if run_check is not None else (lambda: run_id == self._mode_wrapper_run_seq)
         if not ranges:
-            self.root.after(1, lambda: on_done([]) if run_id == self._mode_wrapper_run_seq else None)
+            self.root.after(1, lambda: on_done([]) if effective_check() else None)
             return
 
-        try:
-            count_res = self.text.count("1.0", "end-1c", "displaylines")
-            total_display_lines = int(count_res[0]) if count_res else 0
-        except Exception:
-            total_display_lines = 0
-        if total_display_lines <= 0:
-            fracs = self._compute_char_midpoint_fracs(ranges)
-            self.root.after(1, lambda: on_done(fracs) if run_id == self._mode_wrapper_run_seq else None)
-            return
+        if cancel_previous:
+            self._density_fracs_seq += 1
+        fracs_seq = self._density_fracs_seq
 
-        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
-        range_lines: list[int] = []
-        unique_lines_set: set[int] = set()
-        for ws, we in ranges:
-            if we <= ws:
-                continue
-            mid = (ws + we) // 2
-            line_no = max(1, bisect.bisect_right(line_starts, mid))
-            range_lines.append(line_no)
-            unique_lines_set.add(line_no)
+        def _is_valid() -> bool:
+            if cancel_previous and fracs_seq != self._density_fracs_seq:
+                return False
+            return bool(effective_check())
 
-        unique_lines = sorted(unique_lines_set)
-        line_to_frac: dict[int, float] = {}
-        idx = 0
-        prev_line_idx = "1.0"
-        prev_disp = 0
-        total_lines = len(unique_lines)
-
-        def step_lines() -> None:
-            nonlocal idx, prev_line_idx, prev_disp
-            if run_id != self._mode_wrapper_run_seq:
+        def _prepare() -> None:
+            if not _is_valid():
                 return
-            end = min(total_lines, idx + 300)
-            for line_no in unique_lines[idx:end]:
-                cur_idx = f"{line_no}.0"
-                if cur_idx == prev_line_idx:
-                    disp = prev_disp
-                else:
-                    try:
-                        delta_res = self.text.count(prev_line_idx, cur_idx, "displaylines")
-                        delta = int(delta_res[0]) if delta_res else 0
-                        disp = prev_disp + max(0, delta)
-                    except Exception:
-                        disp = prev_disp
-                prev_line_idx = cur_idx
-                prev_disp = disp
-                line_to_frac[line_no] = max(0.0, min(0.999999, disp / total_display_lines))
-            idx = end
-            if idx < total_lines:
-                self.root.after(1, step_lines)
-            else:
-                fracs = [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
+            line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+            range_lines: list[int] = []
+            for ws, we in ranges:
+                if we <= ws:
+                    continue
+                mid = (ws + we) // 2
+                line_no = max(1, bisect.bisect_right(line_starts, mid))
+                range_lines.append(line_no)
+
+            def _wrapped_done(fracs: list[float], lmap: dict[int, float]) -> None:
+                if on_line_map is not None:
+                    on_line_map(lmap)
                 on_done(fracs)
 
-        self.root.after(1, step_lines)
+            wrapped_progress = (
+                (lambda fracs, _lmap: on_progress(fracs))
+                if on_progress is not None
+                else None
+            )
+
+            self._build_displayline_fracs_from_lines_async(
+                range_lines,
+                _wrapped_done,
+                run_check=_is_valid,
+                cancel_previous=False,
+                on_progress=wrapped_progress,
+            )
+
+        self.root.after(1, _prepare)
 
     def _normalize_span(self, text: str, start: int, end: int) -> tuple[int, int] | None:
         s = max(0, start)
@@ -4214,6 +4605,38 @@ class EditorialApp:
                 packed.append((ws, we))
         return self._compute_displayline_midpoint_fracs(packed)
 
+    def _schedule_mode_heatmap(
+        self,
+        run_id: int,
+        ranges: list[tuple[int, int]],
+        setter,
+        active_check=None,
+        on_line_map=None,
+        cancel_previous: bool = True,
+    ) -> None:
+        """Build a non-blocking, progressive top-to-bottom heatmap after the UI lock is released."""
+        def _is_active() -> bool:
+            if run_id != self._mode_wrapper_run_seq:
+                return False
+            return bool(active_check()) if active_check is not None else True
+
+        def _apply(fracs: list[float]) -> None:
+            if not _is_active():
+                return
+            setter(fracs)
+            if self._density_visible or self._quote_band_visible:
+                self._request_density_redraw()
+
+        self._build_displayline_midpoint_fracs_async(
+            run_id,
+            ranges,
+            _apply,
+            run_check=_is_active,
+            on_line_map=on_line_map,
+            cancel_previous=cancel_previous,
+            on_progress=_apply,
+        )
+
     def _run_wrapped_mode_scan(
         self,
         mode_label: str,
@@ -4236,18 +4659,20 @@ class EditorialApp:
         clear_before()
         content = self.text.get("1.0", "end-1c")
 
-        def finish(summary: str) -> None:
+        def finish(summary: str, post_unlock=None) -> None:
             if run_id != self._mode_wrapper_run_seq:
                 return
             self._mode_wrapper_processing = False
             self._set_editor_progress(100, mode_label)
             self._lbl_filter.config(text=summary)
-            if self._mode_uses_density_band():
+            if self._mode_uses_density_band() or self._mode_uses_quote_band():
                 self._request_density_redraw()
             self._update_density_viewport()
             self._update_pacing_viewport()
             self.root.after(120, lambda: self._set_editor_progress(None, ""))
             self._release_ui_lock()
+            if post_unlock is not None:
+                post_unlock()
 
         def complete(result, error: Exception | None) -> None:
             if run_id != self._mode_wrapper_run_seq:
@@ -4273,12 +4698,12 @@ class EditorialApp:
                     if pct == last_progress:
                         return
                     last_progress = pct
-                    self.root.after(0, lambda p=pct: self._set_editor_progress(p, mode_label))
+                    self._safe_after(0, lambda p=pct: self._set_editor_progress(p, mode_label))
 
                 result = analyze_worker(content, on_scan_progress)
-                self.root.after(0, lambda r=result: complete(r, None))
+                self._safe_after(0, lambda r=result: complete(r, None))
             except Exception as exc:
-                self.root.after(0, lambda e=exc: complete(None, e))
+                self._safe_after(0, lambda e=exc: complete(None, e))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4335,16 +4760,19 @@ class EditorialApp:
                     for ws, we in ranges:
                         if we > ws:
                             self.text.tag_add("cliche_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Cliches - {len(ranges)} hit(s)")
+                else:
+                    done("Cliches - no cliches found")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._cliche_hit_fracs = fracs
-                    if ranges:
-                        done(f"Cliches - {len(ranges)} hit(s)")
-                    else:
-                        done("Cliches - no cliches found")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "Cliches", ranges, "cliche_hit", wrapped_done)
 
@@ -4381,16 +4809,19 @@ class EditorialApp:
                     for ws, we in ranges:
                         if we > ws:
                             self.text.tag_add("redundancy_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Redundancies - {len(ranges)} hit(s)")
+                else:
+                    done("Redundancies - no redundancies found")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._redundancy_hit_fracs = fracs
-                    if ranges:
-                        done(f"Redundancies - {len(ranges)} hit(s)")
-                    else:
-                        done("Redundancies - no redundancies found")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "Redundancies", ranges, "redundancy_hit", wrapped_done)
 
@@ -4406,12 +4837,14 @@ class EditorialApp:
         )
 
     def _run_passive_voice_mode(self) -> None:
+        ignore_dialogue = bool(self._passive_ignore_dialogue_var.get())
+
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
             from filter_analyzer import analyze_passive_voice
-            hits = analyze_passive_voice(content, progress_callback=progress_cb)
+            hits = analyze_passive_voice(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
             if hasattr(self, "_mode_ignore_subsystem"):
                 hits = self._mode_ignore_subsystem.filter_hits("passive_voice", content, hits)
             raw_ranges = [(ws, we) for ws, we, _cls in hits]
@@ -4425,16 +4858,19 @@ class EditorialApp:
                     for ws, we in ranges:
                         if we > ws:
                             self.text.tag_add("passive_voice_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Passive Voice - {len(ranges)} hit(s)")
+                else:
+                    done("Passive Voice - no passive voice found")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._passive_voice_hit_fracs = fracs
-                    if ranges:
-                        done(f"Passive Voice - {len(ranges)} hit(s)")
-                    else:
-                        done("Passive Voice - no passive voice found")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "Passive Voice", ranges, "passive_voice_hit", wrapped_done)
 
@@ -4451,12 +4887,18 @@ class EditorialApp:
 
     def _run_emotion_catcher_mode(self) -> None:
         pov_names = self._get_all_pov_names()
+        ignore_dialogue = bool(self._emotion_ignore_dialogue_var.get())
 
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
-            hits = analyze_emotion_words(content, progress_callback=progress_cb, pov_names=pov_names)
+            hits = analyze_emotion_words(
+                content,
+                progress_callback=progress_cb,
+                pov_names=pov_names,
+                ignore_dialogue=ignore_dialogue,
+            )
             if hasattr(self, "_mode_ignore_subsystem"):
                 hits = self._mode_ignore_subsystem.filter_hits("emotion_catcher", content, hits)
             raw_ranges = [(ws, we) for ws, we, _cls in hits]
@@ -4472,16 +4914,19 @@ class EditorialApp:
                     for ws, we in ranges:
                         if we > ws:
                             self.text.tag_add("emotion_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Emotion catcher - {len(ranges)} hit(s)")
+                else:
+                    done("Emotion catcher - no explicit emotion words")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._emotion_hit_fracs = fracs
-                    if ranges:
-                        done(f"Emotion catcher - {len(ranges)} hit(s)")
-                    else:
-                        done("Emotion catcher - no explicit emotion words")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "Emotion", ranges, "emotion_hit", wrapped_done)
 
@@ -4512,16 +4957,19 @@ class EditorialApp:
             self._dialogue_tag_hits = ranges
 
             def wrapped_done() -> None:
+                if ranges:
+                    done(f"Dialogue tags - {len(ranges)} lint hit(s)")
+                else:
+                    done("Dialogue tags - no lint hits")
+
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
                     self._dialogue_tag_hit_fracs = fracs
-                    if ranges:
-                        done(f"Dialogue tags - {len(ranges)} lint hit(s)")
-                    else:
-                        done("Dialogue tags - no lint hits")
+                    if self._density_visible:
+                        self._request_density_redraw()
 
-                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs)
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
 
             self._apply_tag_ranges_progressive(run_id, "DialogueTags", ranges, "dialogue_tag", wrapped_done)
 
@@ -4589,24 +5037,28 @@ class EditorialApp:
                 return
 
             idx = 0
-            step = 320
+            step = 150
             very_short_count = 0
             long_count = 0
             total_chars = max(1, self._text_char_length())
             current_text = self.text.get("1.0", "end-1c")
+            line_starts = self._build_line_starts(current_text)
 
             def run_chunk() -> None:
-                nonlocal idx, very_short_count, long_count
+                nonlocal idx, step, very_short_count, long_count
                 if run_id != self._mode_wrapper_run_seq:
                     return
+                t0 = time.perf_counter()
                 end = min(total, idx + step)
+                by_tag: dict[str, list[str]] = {}
                 for start, stop, heat, wc in bands[idx:end]:
                     norm = self._normalize_span(current_text, start, stop)
                     if norm is None:
                         continue
                     start, stop = norm
                     tag = self._pacing_tag_from_heat(heat)
-                    self.text.tag_add(tag, f"1.0 + {start}c", f"1.0 + {stop}c")
+                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(start, line_starts))
+                    by_tag[tag].append(self._offset_to_tk_index(stop, line_starts))
                     if wc <= self._pacing_short_words:
                         very_short_count += 1
                     elif wc >= self._pacing_long_words:
@@ -4614,11 +5066,16 @@ class EditorialApp:
                     start_frac = max(0.0, min(0.999999, start / total_chars))
                     stop_frac = max(start_frac, min(0.999999, stop / total_chars))
                     self._pacing_heat_spans.append((start_frac, stop_frac, heat))
+                for tag, flat in by_tag.items():
+                    self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
                 idx = end
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                if elapsed_ms > 0.5:
+                    step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
                 pct = 56 + int((idx / total) * 42)
                 self._set_editor_progress(pct, "Pacing")
                 if idx < total:
-                    self.root.after(1, run_chunk)
+                    self.root.after(5, run_chunk)
                     return
                 if self._pacing_heat_spans:
                     self._show_pacing_lane()
@@ -4787,9 +5244,16 @@ class EditorialApp:
 
     def _run_echo_radar_mode(self) -> None:
         ignore_pov = self._get_all_pov_names() if self._echo_ignore_pov_var.get() else None
+        ignore_dialogue = bool(self._echo_ignore_dialogue_var.get())
 
         def analyze_worker(content: str, progress_cb):
-            result = analyze_echo_radar(content, self._echo_focus_window_words, progress_cb, ignore_words=ignore_pov)
+            result = analyze_echo_radar(
+                content,
+                self._echo_focus_window_words,
+                progress_cb,
+                ignore_words=ignore_pov,
+                ignore_dialogue=ignore_dialogue,
+            )
             result["ranges"] = self._normalize_ranges(content, result["ranges"])
             return result
 
@@ -4823,7 +5287,7 @@ class EditorialApp:
 
                 self.root.after(
                     1,
-                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs),
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
                 )
 
             self._apply_tag_ranges_progressive(run_id, "Echo", ranges, "echo_hit", wrapped_done)
@@ -4979,6 +5443,11 @@ class EditorialApp:
 
         crutch_ignore_dlg = data.get("crutch_ignore_dialogue", True)
         self._crutch_ignore_dialogue_var.set(bool(crutch_ignore_dlg))
+        self._filter_ignore_dialogue_var.set(bool(data.get("filter_ignore_dialogue", True)))
+        self._emotion_ignore_dialogue_var.set(bool(data.get("emotion_ignore_dialogue", True)))
+        self._passive_ignore_dialogue_var.set(bool(data.get("passive_ignore_dialogue", True)))
+        self._weak_ignore_dialogue_var.set(bool(data.get("weak_ignore_dialogue", True)))
+        self._echo_ignore_dialogue_var.set(bool(data.get("echo_ignore_dialogue", False)))
 
         pacing_limit = data.get("pacing_limit", 19)
         if isinstance(pacing_limit, (int, float)):
@@ -4990,7 +5459,7 @@ class EditorialApp:
             if hasattr(self, "_pacing_slider_label") and self._pacing_slider_label:
                 self._pacing_slider_label.config(text=f"Pacing Limit: {int_pacing}")
 
-        arch_ignore = data.get("arch_ignore_dialogue", False)
+        arch_ignore = data.get("arch_ignore_dialogue", True)
         self._arch_ignore_dialogue_var.set(bool(arch_ignore))
 
         sticky_pct = data.get("sticky_threshold_pct", DEFAULT_STICKY_THRESHOLD_PCT)
@@ -5023,6 +5492,11 @@ class EditorialApp:
                 "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
                 "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
                 "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+                "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+                "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+                "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+                "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+                "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
                 "sticky_threshold_pct": int(self._sticky_threshold_pct),
@@ -5059,13 +5533,13 @@ class EditorialApp:
             self._pov_names_var.set(", ".join(names))
             self._save_user_settings()
             self._rerun_filter_for_pov_change()
-            self._run_spellchecker()
+            self._strip_misspelled_word_highlights({word})
 
 
     def _rerun_filter_for_pov_change(self) -> None:
         if not self.filter_active:
             return
-        if self._filter_processing:
+        if self._is_editor_processing():
             self._mark_filter_needs_update()
             return
         self._filter_update_needed = False
@@ -5075,8 +5549,51 @@ class EditorialApp:
     def _on_pov_changed(self, _event=None) -> None:
         self._rerun_filter_for_pov_change()
 
+    def _on_unified_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        self._run_active_mode_immediately()
+
+    def _on_echo_slider_press(self, event) -> str:
+        self._echo_drag_start_x = int(event.x)
+        self._echo_drag_start_val = int(self._echo_focus_window_words)
+        return "break"
+
+    def _on_echo_slider_drag(self, event) -> str:
+        if self._echo_drag_start_x is None:
+            return "break"
+        # 4 pixels per 1 word for smooth, fine-grained control without jumpy leaps
+        delta_words = int(round((int(event.x) - self._echo_drag_start_x) / 4.0))
+        new_val = max(1, min(100, self._echo_drag_start_val + delta_words))
+        if new_val != self._echo_focus_window_words:
+            self._echo_slider_var.set(new_val)
+            self._echo_slider_label.config(text=f"Echo Range: {new_val}")
+            self._echo_focus_window_words = new_val
+        return "break"
+
+    def _on_echo_slider_release(self, _event) -> str:
+        if self._echo_drag_start_x is not None:
+            changed = self._echo_focus_window_words != self._echo_drag_start_val
+            self._echo_drag_start_x = None
+            if changed:
+                self._save_user_settings()
+                self._mark_echo_needs_update()
+        return "break"
+
+    def _on_echo_spin_changed(self) -> None:
+        try:
+            new_val = max(1, min(100, int(self._echo_slider_var.get())))
+        except Exception:
+            self._echo_slider_var.set(self._echo_focus_window_words)
+            return
+        self._echo_slider_var.set(new_val)
+        self._echo_slider_label.config(text=f"Echo Range: {new_val}")
+        if new_val != self._echo_focus_window_words:
+            self._echo_focus_window_words = new_val
+            self._save_user_settings()
+            self._mark_echo_needs_update()
+
     def _on_echo_range_changed(self, val) -> None:
-        int_val = int(float(val))
+        int_val = max(1, min(100, int(round(float(val)))))
         self._echo_slider_label.config(text=f"Echo Range: {int_val}")
         if int_val != self._echo_focus_window_words:
             self._echo_focus_window_words = int_val
@@ -6002,10 +6519,10 @@ class EditorialApp:
             self._sticky_min_words_var.set(new_sticky_mw)
             self._sticky_ignore_dialogue_var.set(bool(temp_sticky_ignore_dialogue.get()))
 
-            # Helper to save items to txt files
+            # Helper to save items to writable user list files
             def save_list_file(filename: str, items: list[str]) -> None:
-                from analysis_utils import _get_base_dir
-                path = os.path.join(_get_base_dir(), filename)
+                from analysis_utils import get_user_list_path
+                path = get_user_list_path(filename)
                 with open(path, "w", encoding="utf-8") as fh:
                     for item in items:
                         fh.write(f"{item}\n")
@@ -6059,7 +6576,7 @@ class EditorialApp:
             temp_echo_ignore_pov.set(True)
             temp_pacing_limit.set(19)
             lbl_pacing_val.config(text="19")
-            temp_arch_ignore_dialogue.set(False)
+            temp_arch_ignore_dialogue.set(True)
             temp_consistency_check_cap.set(True)
             temp_consistency_check_fuzzy.set(True)
             temp_cliche_ignore_dialogue.set(True)
@@ -6103,7 +6620,7 @@ class EditorialApp:
     def _on_text_configure(self, _event=None) -> None:
         if self._resize_in_progress:
             return
-        if self.filter_active or self._weak_mod_active or self._punct_active:
+        if self._mode_uses_density_band() or self._punct_active:
             self._request_density_redraw()
         if self._pacing_lane_visible:
             self._redraw_pacing_lane()
@@ -6142,7 +6659,7 @@ class EditorialApp:
                 return
             self._resize_settle_job = None
             self._resize_in_progress = False
-            if self.filter_active or self._weak_mod_active or self._punct_active:
+            if self._mode_uses_density_band() or self._punct_active:
                 self._request_density_redraw()
             if self._pacing_lane_visible:
                 self._redraw_pacing_lane()
@@ -6305,8 +6822,27 @@ class EditorialApp:
         self._lbl_words.config(text=f"Words: {words}")
         self._lbl_chars.config(text=f"Chars: {chars}")
 
+    def _safe_after(self, delay_ms: int, callback) -> None:
+        """Schedule a Tk callback safely from any thread, ignoring shutdown races."""
+        try:
+            self.root.after(delay_ms, callback)
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _set_title(self, name: str) -> None:
-        self.root.title(f"{APP_NAME} \u2014 {name}")
+        self._doc_title_name = name
+        self._update_title_dirty()
+
+    def _update_title_dirty(self) -> None:
+        try:
+            dirty = bool(hasattr(self, "text") and self.text.edit_modified())
+        except tk.TclError:
+            dirty = False
+        suffix = " *" if dirty else ""
+        try:
+            self.root.title(f"{APP_NAME} \u2014 {self._doc_title_name}{suffix}")
+        except tk.TclError:
+            pass
 
     def _update_status_legend(self) -> None:
         if not hasattr(self, "_legend_frame"):
@@ -6315,30 +6851,6 @@ class EditorialApp:
         for child in self._legend_frame.winfo_children():
             child.destroy()
 
-        legend_map = {
-            EDITOR_MODE_FILTER: [(RED_FG, "Filter Words")],
-            EDITOR_MODE_WEAK: [(ORANGE_FG, "Weak / -ly")],
-            EDITOR_MODE_PUNCT: [
-                (PURPLE_BG, "Quote"),
-                (BLUE_FG, "Dash"),
-                (WHITE_FG, "Ellipsis"),
-                (RED_FG, "Loud"),
-            ],
-            EDITOR_MODE_DTAG: [(ORANGE_FG, "Tag Lint")],
-            EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
-            EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
-            EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
-            EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
-            EDITOR_MODE_CRUTCH: [("#cba6f7", "Crutch Word")],
-            EDITOR_MODE_PACING: [
-                ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
-                (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
-                (RED_FG, f"Long (>= {self._pacing_long_words})"),
-            ],
-            EDITOR_MODE_CLICHE: [("#80cbc4", "Cliche")],
-            EDITOR_MODE_REDUNDANCY: [("#ffee58", "Redundancy")],
-            EDITOR_MODE_PASSIVE: [("#f06292", "Passive Voice")],
-        }
         if self._active_editor_mode == EDITOR_MODE_ARCH:
             items = [
                 ("arch_subject_first",          "#253a52", "#c6e0ff"),
@@ -6559,9 +7071,9 @@ class EditorialApp:
         def worker() -> None:
             try:
                 info = self._fetch_latest_release_info()
-                self.root.after(0, lambda: finish(None, info))
+                self._safe_after(0, lambda: finish(None, info))
             except Exception as exc:
-                self.root.after(0, lambda: finish(exc, None))
+                self._safe_after(0, lambda: finish(exc, None))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -6773,6 +7285,7 @@ class EditorialApp:
 
     def _on_key_release(self, _event=None) -> None:
         self._update_status()
+        self._update_title_dirty()
         self._redraw_lineno()
 
         # Schedule spellchecker

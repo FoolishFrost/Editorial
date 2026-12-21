@@ -4,6 +4,7 @@ import re
 from typing import Callable, Any
 from spacy.lang.en.stop_words import STOP_WORDS
 from analysis_utils import expand_pov_name_tokens
+from dialogue_masker import _scan_dialogue, _is_in_dialogue
 
 _WORD_RE = re.compile(r"[A-Za-z]+(?:['\u2019][A-Za-z]+)?")
 
@@ -49,6 +50,7 @@ def analyze_echo_radar(
     window_words: int,
     progress_callback: Callable[[int], None] | None = None,
     ignore_words: set[str] | None = None,
+    ignore_dialogue: bool = False,
 ) -> dict[str, Any]:
     """Scans for identical word stems occurring within a moving word window sensitivity."""
     if not content.strip():
@@ -56,12 +58,21 @@ def analyze_echo_radar(
             progress_callback(100)
         return {"ranges": [], "word_counts": {}, "token_hits": [], "groups": {}}
 
+    dialogue_spans: list[tuple[int, int]] = []
+    if ignore_dialogue:
+        dialogue_spans, _ = _scan_dialogue(content)
+    span_idx = 0
+
     extra_ignored = expand_pov_name_tokens(ignore_words)
     extra_ignored_stems = {_light_stem(w) for w in extra_ignored} if extra_ignored else set()
 
     tokens: list[tuple[str, int, int, int]] = []
     total_chars = max(1, len(content))
     for i, m in enumerate(_WORD_RE.finditer(content)):
+        if ignore_dialogue and dialogue_spans:
+            in_d, span_idx = _is_in_dialogue(m.start(), m.end(), dialogue_spans, span_idx)
+            if in_d:
+                continue
         word = m.group(0).lower().replace("\u2019", "'")
         clean = word.replace("'", "")
         # Filter: length >= 4, alphabetic characters, and not a stop/filler/ignored word

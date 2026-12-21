@@ -455,22 +455,65 @@ def analyze_consistency(
         # Anchor candidates:
         # - Standard: non-dictionary proper nouns (len >= 5) appearing mid-sentence, never lowercase.
         # - POV boost: any Title-Case word in pov_tokens (len >= 4) appearing mid-sentence.
+        # - Proper-only Title-Case words: mid-sentence Title-Case words (len >= 4) that NEVER
+        #   appear lowercase in the manuscript (catches dictionary-listed names like "Nina" vs POV "Nita").
         non_dict_proper = {
             w for w in proper_spans
             if w in mid_sent_proper and w.lower() not in lower_seen and w.lower() not in dict_words
+        }
+        title_only_proper = {
+            w for w in proper_spans
+            if w in mid_sent_proper and w.lower() not in lower_seen
         }
         pov_proper = {
             w for w in proper_spans
             if w in mid_sent_proper and w.lower() in pov_tokens
         }
-        candidates = [w for w in non_dict_proper if len(w) >= 5] + [
-            w for w in pov_proper if w not in non_dict_proper or len(w) < 5
-        ]
-        # Also allow 4-letter non-dictionary typos to match against a 4- or 5-letter POV anchor
-        if pov_proper:
-            for w in non_dict_proper:
-                if len(w) == 4 and w not in candidates:
-                    candidates.append(w)
+
+        paired: set[tuple[str, str]] = set()
+
+        # 4a. POV-anchored fuzzy name matching:
+        # When the author explicitly lists a character in POV Names (e.g. "Nita"),
+        # flag any 1-edit-away Title-Case proper noun (e.g. "Nina") that never appears
+        # lowercase and is not itself another POV name — regardless of dictionary membership
+        # or which form currently has more occurrences.
+        for anchor in sorted(pov_proper):
+            anc_cnt = len(proper_spans[anchor])
+            anc_low = anchor.lower()
+            for other in sorted(title_only_proper):
+                if other == anchor or other in pov_proper:
+                    continue
+                if other[0] != anchor[0]:
+                    continue
+                # Ignore simple plural +s
+                if anchor + "s" == other or other + "s" == anchor:
+                    continue
+                if not _is_edit_distance_one(anc_low, other.lower()):
+                    continue
+                pair_key = (min(anchor, other), max(anchor, other))
+                if pair_key in paired:
+                    continue
+                paired.add(pair_key)
+                group_key = f"name:{pair_key[0].lower()}/{pair_key[1].lower()}"
+                if group_key in ignored:
+                    continue
+                oth_cnt = len(proper_spans[other])
+                conflict_keys.add(group_key)
+                form_map = {anchor: list(proper_spans[anchor]), other: list(proper_spans[other])}
+                groups_data[group_key] = {
+                    "category": "name",
+                    "preferred_form": anchor,
+                    "forms": form_map,
+                }
+                explanation = (
+                    f"Near-miss proper noun: '{other}' ({oth_cnt}\u00d7) is 1 edit from "
+                    f"POV name '{anchor}' ({anc_cnt}\u00d7) in this draft."
+                )
+                for ws, we in proper_spans[other]:
+                    hits.append((ws, we, group_key, "name", other, anchor, anc_cnt, oth_cnt, explanation))
+
+        # 4b. General non-POV fuzzy proper-noun matching (strict: non-dict, len >= 5, >= 3x dominance)
+        candidates = [w for w in non_dict_proper if len(w) >= 5]
 
         # Bucket by first letter for O(k^2) per bucket where k is small (~10-40 names)
         by_first: dict[str, list[str]] = defaultdict(list)
@@ -482,22 +525,13 @@ def analyze_consistency(
                 continue
             # Sort descending by frequency so dominant names come first
             bucket.sort(key=lambda w: (-len(proper_spans[w]), w))
-            paired: set[tuple[str, str]] = set()
             for i in range(len(bucket)):
                 maj = bucket[i]
                 maj_cnt = len(proper_spans[maj])
                 if maj_cnt < 3:
                     break
-                maj_is_pov = maj in pov_proper
                 for j in range(i + 1, len(bucket)):
                     mn = bucket[j]
-                    # Only flag a minority form if it is NOT a standard English dictionary word
-                    # (prevents flagging "Hope" vs "Home" when "Hope" is a POV name).
-                    if mn not in non_dict_proper:
-                        continue
-                    # Enforce len >= 5 unless the majority anchor is an explicit POV name
-                    if not maj_is_pov and (len(maj) < 5 or len(mn) < 5):
-                        continue
                     mn_cnt = len(proper_spans[mn])
                     # Require strong dominance (>= 3x) so two distinct recurring characters
                     # with similar names (e.g. Mara 30x & Marla 25x) are never false-flagged.

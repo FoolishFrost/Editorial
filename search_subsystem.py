@@ -46,14 +46,26 @@ class SearchSubsystem:
         ckw = dict(bg=BG_SURFACE, fg=TEXT, activebackground=BG_SURFACE, activeforeground=ACCENT,
                    selectcolor=BG_OVERLAY, relief="flat", bd=0, font=("Segoe UI", 9), cursor="hand2")
 
+        # Shared 2-column inputs frame so Find and Replace entries align cleanly on the left
+        inputs_frame = tk.Frame(panel, bg=BG_SURFACE)
+        inputs_frame.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+        inputs_frame.grid_columnconfigure(1, weight=1)
+
         # Row 0 — Find entry
-        tk.Label(panel, text="Find", **lkw).grid(row=0, column=0, sticky="w", pady=(0, 6))
-        find_entry = tk.Entry(panel, textvariable=self._find_var, **ekw)
-        find_entry.grid(row=0, column=1, columnspan=3, sticky="ew", padx=(8, 0), pady=(0, 6))
+        tk.Label(inputs_frame, text="Find", width=8, anchor="w", **lkw).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        find_entry = tk.Entry(inputs_frame, textvariable=self._find_var, **ekw)
+        find_entry.grid(row=0, column=1, sticky="ew", padx=(6, 0), pady=(0, 6))
+
+        # Row 1 — Replace entry (hidden when show_replace=False)
+        self._replace_label = tk.Label(inputs_frame, text="Replace", width=8, anchor="w", **lkw)
+        self._replace_label.grid(row=1, column=0, sticky="w", pady=(0, 2))
+        self._replace_entry = tk.Entry(inputs_frame, textvariable=self._replace_var, **ekw)
+        self._replace_entry.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(0, 2))
+        replace_entry = self._replace_entry
 
         # Row 1 — Options (case-sensitive + regex)
         opts_frame = tk.Frame(panel, bg=BG_SURFACE)
-        opts_frame.grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        opts_frame.grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 8))
         tk.Checkbutton(
             opts_frame, text="Case sensitive", variable=self._case_sensitive_var,
             command=self._reset_find_position, **ckw,
@@ -63,23 +75,15 @@ class SearchSubsystem:
             command=self._reset_find_position, **ckw,
         ).pack(side=tk.LEFT)
 
-        # Row 2 — Replace entry (hidden when show_replace=False)
-        self._replace_row = tk.Frame(panel, bg=BG_SURFACE)
-        self._replace_row.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(0, 8))
-        tk.Label(self._replace_row, text="Replace", **lkw).grid(row=0, column=0, sticky="w")
-        replace_entry = tk.Entry(self._replace_row, textvariable=self._replace_var, **ekw)
-        replace_entry.grid(row=0, column=1, sticky="ew", padx=(8, 0))
-        self._replace_row.grid_columnconfigure(1, weight=1)
-
-        # Row 3 — Buttons
+        # Row 2 — Buttons
         self._btn_find_next = tk.Button(panel, text="Find Next", command=self._find_next, **bkw)
-        self._btn_find_next.grid(row=3, column=0, sticky="ew", pady=(0, 2))
+        self._btn_find_next.grid(row=2, column=0, sticky="ew", pady=(0, 2))
         self._btn_replace = tk.Button(panel, text="Replace", command=self._replace_next, **bkw)
-        self._btn_replace.grid(row=3, column=1, sticky="ew", padx=(6, 0), pady=(0, 2))
+        self._btn_replace.grid(row=2, column=1, sticky="ew", padx=(6, 0), pady=(0, 2))
         self._btn_replace_all = tk.Button(panel, text="Replace All", command=self._replace_all, **bkw)
-        self._btn_replace_all.grid(row=3, column=2, sticky="ew", padx=(6, 0), pady=(0, 2))
+        self._btn_replace_all.grid(row=2, column=2, sticky="ew", padx=(6, 0), pady=(0, 2))
         tk.Button(panel, text="Close", command=self._close_find_dialog, **bkw).grid(
-            row=3, column=3, sticky="ew", padx=(6, 0), pady=(0, 2)
+            row=2, column=3, sticky="ew", padx=(6, 0), pady=(0, 2)
         )
 
         panel.grid_columnconfigure(3, weight=1)
@@ -95,11 +99,13 @@ class SearchSubsystem:
 
     def _set_replace_visibility(self, show_replace: bool) -> None:
         if show_replace:
-            self._replace_row.grid()
+            self._replace_label.grid()
+            self._replace_entry.grid()
             self._btn_replace.grid()
             self._btn_replace_all.grid()
         else:
-            self._replace_row.grid_remove()
+            self._replace_label.grid_remove()
+            self._replace_entry.grid_remove()
             self._btn_replace.grid_remove()
             self._btn_replace_all.grid_remove()
 

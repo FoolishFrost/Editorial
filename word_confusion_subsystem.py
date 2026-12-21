@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 
 from analysis_utils import _get_base_dir
 
 try:
-    from spacy_helper import _get_nlp as _get_shared_nlp
+    from spacy_helper import _get_nlp as _get_shared_nlp, iter_spacy_docs
     _SPACY_HELPER_AVAILABLE = True
 except Exception:
     _SPACY_HELPER_AVAILABLE = False
+    iter_spacy_docs = None
 
 # Motion verbs that take directional "past" rather than verb "passed".
 _MOTION_VERBS: frozenset[str] = frozenset({
@@ -273,13 +275,15 @@ class WordConfusionSubsystem:
             return t
         return None
 
-    def check_word_confusion(self, content: str) -> list[tuple[int, int, str, str]]:
+    def check_word_confusion(self, content: str, progress_callback=None) -> list[tuple[int, int, str, str]]:
         """Detect word confusions using regex rules + spaCy POS/dependency analysis.
 
         Returns a sorted, non-overlapping list of ``(start, end, suggestion, explanation)``.
         """
         if not content or not content.strip():
             self.last_rule_ids = {}
+            if progress_callback is not None:
+                progress_callback(100)
             return []
 
         norm_content = normalize_apostrophes(content)
@@ -289,7 +293,15 @@ class WordConfusionSubsystem:
         # ------------------------------------------------------------------
         # 1. Regex-based rules (fast, high-precision patterns & idioms)
         # ------------------------------------------------------------------
-        for rule in self.confusion_rules:
+        last_yield = time.perf_counter()
+        total_rules = max(1, len(self.confusion_rules))
+        for r_idx, rule in enumerate(self.confusion_rules):
+            now = time.perf_counter()
+            if (now - last_yield) >= 0.025:
+                time.sleep(0.005)
+                last_yield = time.perf_counter()
+                if progress_callback is not None:
+                    progress_callback(int(((r_idx + 1) / total_rules) * 30))
             rule_id = rule.get("id", "")
             if rule_id and rule_id in self.ignored_rule_ids:
                 continue
@@ -351,18 +363,28 @@ class WordConfusionSubsystem:
 
             if active_segments:
                 disable_pipes = [p for p in ("ner", "lemmatizer") if p in getattr(nlp, "pipe_names", ())]
+                total_segs = max(1, len(active_segments))
                 try:
                     texts = [seg_text for _, seg_text in active_segments]
-                    docs_iter = nlp.pipe(texts, batch_size=64, disable=disable_pipes)
-                    for (seg_offset, _), doc in zip(active_segments, docs_iter):
+                    if iter_spacy_docs is not None:
+                        docs_iter = iter_spacy_docs(nlp, texts, disable=disable_pipes, batch_size=8)
+                    else:
+                        docs_iter = nlp.pipe(texts, batch_size=8, disable=disable_pipes)
+                    for seg_idx, ((seg_offset, _), doc) in enumerate(zip(active_segments, docs_iter)):
                         self._run_spacy_checks(doc, seg_offset, content, norm_content, candidates)
+                        if progress_callback is not None and (seg_idx & 7) == 0:
+                            progress_callback(30 + int(((seg_idx + 1) / total_segs) * 68))
                 except Exception:
-                    for seg_offset, seg_text in active_segments:
+                    for seg_idx, (seg_offset, seg_text) in enumerate(active_segments):
                         try:
                             doc = nlp(seg_text)
                             self._run_spacy_checks(doc, seg_offset, content, norm_content, candidates)
                         except Exception:
                             continue
+                        if progress_callback is not None and (seg_idx & 7) == 0:
+                            progress_callback(30 + int(((seg_idx + 1) / total_segs) * 68))
+        if progress_callback is not None:
+            progress_callback(100)
 
         # ------------------------------------------------------------------
         # 3. Deduplicate / resolve overlaps (earliest start wins; regex wins ties)

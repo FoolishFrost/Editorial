@@ -8,9 +8,9 @@ Run through each section and mark pass/fail.
 
 Build Under Test
 ----------------
-- App version: 1.1.0
+- App version: 1.9.10
 - Executable: dist/Editorial.exe
-- Installer: release/Editorial-Setup-1.1.0.exe
+- Installer: release/Editorial-Setup-1.9.10.exe
 
 Stage 2: Manual Validation
 --------------------------
@@ -40,7 +40,7 @@ Stage 2: Manual Validation
 - Confirm binary asset Open buttons work.
 
 5. About Dialog And Versioning
-- Help -> About Editorial shows version 1.1.0.
+- Help -> About Editorial shows version 1.9.10.
 - If run from git working tree, confirm commit/tag lines appear when available.
 
 6. Packaging Sanity
@@ -51,7 +51,8 @@ Stage 2: Manual Validation
 7. Regression Spot Check
 - Verify line numbers and zoom behavior.
 - Verify n-gram scan still works.
-- Verify export highlighted RTF and tagged text still work.
+- Verify smooth scrolling during mode scans and progressive heatmap rendering.
+- Verify bidirectional Consistency standardization (`A -> B` and `B -> A`).
 
 Exit Criteria
 -------------

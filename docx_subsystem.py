@@ -46,12 +46,17 @@ INLINE_FORMAT_TAGS: tuple[str, ...] = (
     "fmt_italic",
     "fmt_underline",
     "fmt_strike",
+    "fmt_smallcaps",
+    "fmt_caps",
+    "fmt_super",
+    "fmt_sub",
 ) + tuple(DOC_HIGHLIGHT_TO_WD.keys())
 
-# Prefix conventions for dynamic per-run font family, font size (pt), and text color (#RRGGBB) tags.
+# Prefix conventions for dynamic per-run font family, font size (pt), text color (#RRGGBB), and hyperlink tags.
 FONT_TAG_PREFIX = "fmt_font_"
 SIZE_TAG_PREFIX = "fmt_size_"
 COLOR_TAG_PREFIX = "fmt_color_"
+HYPERLINK_TAG_PREFIX = "fmt_hlink_"
 
 
 def is_inline_format_tag(tag: str) -> bool:
@@ -60,7 +65,26 @@ def is_inline_format_tag(tag: str) -> bool:
         or tag.startswith(FONT_TAG_PREFIX)
         or tag.startswith(SIZE_TAG_PREFIX)
         or tag.startswith(COLOR_TAG_PREFIX)
+        or tag.startswith(HYPERLINK_TAG_PREFIX)
     )
+
+
+def encode_hyperlink_tag(rid: str | None, anchor: str | None) -> str:
+    r_part = (rid or "").strip()
+    a_part = (anchor or "").strip()
+    return f"{HYPERLINK_TAG_PREFIX}r:{r_part}|a:{a_part}"
+
+
+def decode_hyperlink_tag(tag: str) -> tuple[str | None, str | None]:
+    body = tag[len(HYPERLINK_TAG_PREFIX):]
+    rid: str | None = None
+    anchor: str | None = None
+    for part in body.split("|"):
+        if part.startswith("r:") and len(part) > 2:
+            rid = part[2:]
+        elif part.startswith("a:") and len(part) > 2:
+            anchor = part[2:]
+    return rid, anchor
 
 
 def encode_font_tag(family: str) -> str:
@@ -213,6 +237,24 @@ def _extract_run_tags(run: Any) -> list[str]:
                 tags.append(encode_color_tag(rgb_hex))
     except Exception:
         pass
+    try:
+        rpr = run._r.find(qn("w:rPr"))
+        if rpr is not None:
+            sc = rpr.find(qn("w:smallCaps"))
+            if sc is not None and (sc.get(qn("w:val")) or "1").lower() not in ("0", "false"):
+                tags.append("fmt_smallcaps")
+            cp = rpr.find(qn("w:caps"))
+            if cp is not None and (cp.get(qn("w:val")) or "1").lower() not in ("0", "false"):
+                tags.append("fmt_caps")
+            va = rpr.find(qn("w:vertAlign"))
+            if va is not None:
+                vval = (va.get(qn("w:val")) or "").lower()
+                if vval == "superscript":
+                    tags.append("fmt_super")
+                elif vval == "subscript":
+                    tags.append("fmt_sub")
+    except Exception:
+        pass
     return tags
 
 
@@ -355,11 +397,39 @@ def _extract_base_rpr(p_elem: Any) -> Any | None:
         return None
     cloned = copy.deepcopy(rpr)
     # Strip inline toggle tags that we will explicitly re-apply from Editorial tags
-    for tag_local in ("b", "bCs", "i", "iCs", "u", "strike", "dstrike", "highlight"):
+    for tag_local in ("b", "bCs", "i", "iCs", "u", "strike", "dstrike", "highlight", "smallCaps", "caps", "vertAlign"):
         child = cloned.find(qn(f"w:{tag_local}"))
         if child is not None:
             cloned.remove(child)
     return cloned if len(cloned) > 0 else None
+
+
+def _prune_orphaned_comments(doc: Any, candidate_ids: set[str]) -> None:
+    """Remove <w:comment> entries from comments.xml that are no longer referenced in document body."""
+    if not candidate_ids:
+        return
+    try:
+        body = doc.element.body
+        still_used: set[str] = set()
+        for tag_name in ("w:commentRangeStart", "w:commentRangeEnd", "w:commentReference"):
+            for el in body.findall(f".//{qn(tag_name)}"):
+                cid = el.get(qn("w:id"))
+                if cid is not None:
+                    still_used.add(str(cid))
+        orphans = candidate_ids - still_used
+        if not orphans:
+            return
+        comments_el = getattr(doc.comments, "_comments_elm", None)
+        if comments_el is None:
+            comments_el = getattr(doc.comments, "_element", None)
+        if comments_el is None:
+            return
+        for c_el in list(comments_el.findall(qn("w:comment"))):
+            cid = c_el.get(qn("w:id"))
+            if cid is not None and str(cid) in orphans:
+                comments_el.remove(c_el)
+    except Exception:
+        pass
 
 
 def _run_has_preserved_non_text(r_elem: Any) -> bool:
@@ -389,26 +459,54 @@ def _rebuild_paragraph_xml(
     """Update *p_elem* in-place: preserves <w:pPr>, base font <w:rPr>, and inline footnotes/drawings."""
     inherited_rpr = base_rpr if base_rpr is not None else _extract_base_rpr(p_elem)
 
-    # Preserve non-plain inline runs (footnotes, endnotes, drawings/images) along with their relative offset
+    # Preserve non-plain inline runs (footnotes, endnotes, drawings/images, page/column breaks)
+    # along with their relative character offset, and track old comment IDs for cleanup.
     preserved_inline: list[tuple[int, Any]] = []
+    removed_comment_ids: set[str] = set()
     scan_pos = 0
+
+    def _scan_run_for_preserved(r_child: Any) -> None:
+        nonlocal scan_pos
+        for cref in r_child.findall(qn("w:commentReference")):
+            cid = cref.get(qn("w:id"))
+            if cid is not None:
+                removed_comment_ids.add(str(cid))
+        if _run_has_preserved_non_text(r_child):
+            preserved_inline.append((scan_pos, copy.deepcopy(r_child)))
+            return
+        for sub in r_child:
+            if sub.tag == qn("w:br") and (sub.get(qn("w:type")) or "").lower() in ("page", "column"):
+                br_run = OxmlElement("w:r")
+                br_run.append(copy.deepcopy(sub))
+                preserved_inline.append((scan_pos, br_run))
+            elif sub.tag == qn("w:t") and sub.text:
+                scan_pos += len(sub.text)
+
     for child in list(p_elem):
         if child.tag == qn("w:r"):
-            if _run_has_preserved_non_text(child):
-                preserved_inline.append((scan_pos, copy.deepcopy(child)))
-            else:
-                for t_el in child.findall(qn("w:t")):
-                    if t_el.text:
-                        scan_pos += len(t_el.text)
+            _scan_run_for_preserved(child)
+            p_elem.remove(child)
+        elif child.tag in (qn("w:hyperlink"), qn("w:ins")):
+            for sub in child.iter():
+                if sub.tag == qn("w:r"):
+                    _scan_run_for_preserved(sub)
+                elif sub.tag in (qn("w:commentRangeStart"), qn("w:commentRangeEnd")):
+                    cid = sub.get(qn("w:id"))
+                    if cid is not None:
+                        removed_comment_ids.add(str(cid))
             p_elem.remove(child)
         elif child.tag in (
-            qn("w:hyperlink"),
-            qn("w:ins"),
             qn("w:del"),
             qn("w:commentRangeStart"),
             qn("w:commentRangeEnd"),
         ):
+            if child.tag in (qn("w:commentRangeStart"), qn("w:commentRangeEnd")):
+                cid = child.get(qn("w:id"))
+                if cid is not None:
+                    removed_comment_ids.add(str(cid))
             p_elem.remove(child)
+
+    _prune_orphaned_comments(doc, removed_comment_ids)
 
     # Apply explicit alignment if specified
     if align in _NAME_TO_WD_ALIGN:
@@ -497,6 +595,18 @@ def _rebuild_paragraph_xml(
             rpr.append(u)
         if "fmt_strike" in tag_set:
             rpr.append(OxmlElement("w:strike"))
+        if "fmt_smallcaps" in tag_set:
+            rpr.append(OxmlElement("w:smallCaps"))
+        if "fmt_caps" in tag_set:
+            rpr.append(OxmlElement("w:caps"))
+        if "fmt_super" in tag_set:
+            va = OxmlElement("w:vertAlign")
+            va.set(qn("w:val"), "superscript")
+            rpr.append(va)
+        elif "fmt_sub" in tag_set:
+            va = OxmlElement("w:vertAlign")
+            va.set(qn("w:val"), "subscript")
+            rpr.append(va)
         for hl_tag, wd_color in DOC_HIGHLIGHT_TO_WD.items():
             if hl_tag in tag_set:
                 hl = OxmlElement("w:highlight")
@@ -519,7 +629,28 @@ def _rebuild_paragraph_xml(
             t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         t.text = seg_text
         r.append(t)
-        p_elem.append(r)
+
+        hlink_tag = next((tg for tg in tag_set if tg.startswith(HYPERLINK_TAG_PREFIX)), None)
+        if hlink_tag is not None:
+            rid, anchor = decode_hyperlink_tag(hlink_tag)
+            last_child = p_elem[-1] if len(p_elem) > 0 else None
+            if (
+                last_child is not None
+                and last_child.tag == qn("w:hyperlink")
+                and last_child.get(qn("r:id")) == rid
+                and last_child.get(qn("w:anchor")) == anchor
+            ):
+                last_child.append(r)
+            else:
+                hl_el = OxmlElement("w:hyperlink")
+                if rid:
+                    hl_el.set(qn("r:id"), rid)
+                if anchor:
+                    hl_el.set(qn("w:anchor"), anchor)
+                hl_el.append(r)
+                p_elem.append(hl_el)
+        else:
+            p_elem.append(r)
         created_runs.append((seg_start, seg_end, r))
 
     # Append any remaining preserved footnotes/drawings at the end of the paragraph
@@ -646,30 +777,43 @@ class DocxSession:
             notes: list[DocxNote] = []
             open_comments: dict[str, int] = {}
             cursor = 0
-            for child in para._p:
-                if child.tag == qn("w:commentRangeStart"):
-                    cid = child.get(qn("w:id"))
-                    if cid is not None:
-                        open_comments[str(cid)] = cursor
-                elif child.tag == qn("w:commentRangeEnd"):
-                    cid = child.get(qn("w:id"))
-                    if cid is not None and str(cid) in open_comments:
-                        c_start = open_comments.pop(str(cid))
-                        if cursor > c_start and str(cid) in comments_by_id:
-                            c_text, c_author = comments_by_id[str(cid)]
-                            if c_text.strip():
-                                notes.append(DocxNote(start=c_start, end=cursor, text=c_text, author=c_author))
-                elif child.tag == qn("w:r"):
-                    run = Run(child, para)
-                    rtext = _sanitize_paragraph_text(run.text or "")
-                    if not rtext:
-                        continue
-                    r_start = cursor
-                    r_end = cursor + len(rtext)
-                    parts.append(rtext)
-                    for tag in _extract_run_tags(run):
-                        spans.append((r_start, r_end, tag))
-                    cursor = r_end
+            def _walk_para_nodes(container: Any, extra_tags: tuple[str, ...] = ()) -> None:
+                nonlocal cursor
+                for child in container:
+                    if child.tag == qn("w:commentRangeStart"):
+                        cid = child.get(qn("w:id"))
+                        if cid is not None:
+                            open_comments[str(cid)] = cursor
+                    elif child.tag == qn("w:commentRangeEnd"):
+                        cid = child.get(qn("w:id"))
+                        if cid is not None and str(cid) in open_comments:
+                            c_start = open_comments.pop(str(cid))
+                            if cursor > c_start and str(cid) in comments_by_id:
+                                c_text, c_author = comments_by_id[str(cid)]
+                                if c_text.strip():
+                                    notes.append(DocxNote(start=c_start, end=cursor, text=c_text, author=c_author))
+                    elif child.tag == qn("w:hyperlink"):
+                        rid = child.get(qn("r:id"))
+                        anchor = child.get(qn("w:anchor"))
+                        hl_tag = encode_hyperlink_tag(rid, anchor)
+                        _walk_para_nodes(child, extra_tags + (hl_tag,))
+                    elif child.tag == qn("w:ins"):
+                        _walk_para_nodes(child, extra_tags)
+                    elif child.tag == qn("w:r"):
+                        run = Run(child, para)
+                        rtext = _sanitize_paragraph_text(run.text or "")
+                        if not rtext:
+                            continue
+                        r_start = cursor
+                        r_end = cursor + len(rtext)
+                        parts.append(rtext)
+                        for tag in _extract_run_tags(run):
+                            spans.append((r_start, r_end, tag))
+                        for et in extra_tags:
+                            spans.append((r_start, r_end, et))
+                        cursor = r_end
+
+            _walk_para_nodes(para._p)
             full_text = "".join(parts)
             # Fallback if paragraph has text outside standard runs (e.g. hyperlinks/fields)
             if not full_text and para.text:

@@ -7,9 +7,9 @@
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.0/Editorial-Setup-2.0.0.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.0/Editorial-2.0.0-portable.zip
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.0
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.1/Editorial-Setup-2.0.1.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.1/Editorial-2.0.1-portable.zip
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.1
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
@@ -39,7 +39,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), optional mid-sentence capitalization (`Check Capitalization`), and optional near-miss proper-noun typos (`Check Near-Miss Names`, including POV-anchored matching for dictionary names like `Nita`/`Nina`). Right-click any conflict to fix one, standardize all in either direction (`A → B` or `B → A`), or highlight & heatmap every occurrence of that pair across the book.
 
 ### Companion Tools, `.docx` Round-Trip & Manuscript Safety
-- **Native Word (`.docx`) Support & Lossless Round-Trip**: Open, revise, and save `.docx` manuscripts (including Scrivener exports) with in-place XML patching that leaves unmodified paragraphs, headers, footers, page setup, footnotes, and section breaks intact—backed by automatic `.bak` safety backups on every save.
+- **Native Word (`.docx`) Support & Lossless Round-Trip**: Open, revise, and save `.docx` manuscripts (including Scrivener exports) with in-place XML patching that leaves unmodified paragraphs, headers, footers, page setup, footnotes, and section breaks intact—backed by automatic rolling backups (up to 10 timestamped `.bak` copies, created before the first overwrite each session) in `%APPDATA%\Foolish Designs\Editorial\backups`.
 - **Simple View & Formatted View**: Toggle **View → Formatted View** to switch between distraction-free flat text (with all underlying formatting preserved) and rich formatting controls (fonts, sizes, bold/italic/underline/strikethrough, text colors, 5 highlight colors, alignment, headings `H1`–`H3`, and Word comments/notes) with proportional zoom and full format-aware Undo/Redo.
 - **Rich Copy & Paste (`CF_HTML`)**: Copy and paste formatted prose seamlessly between Editorial, Word, Scrivener, and Google Docs, or use **Edit → Paste Plain Text (`Ctrl+Shift+V`)**.
 - **Recent Files**: Quickly reopen recent manuscripts from `File → Recent Files`.

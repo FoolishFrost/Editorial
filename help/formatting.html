@@ -238,7 +238,7 @@ code {
         <p>When you open an existing <code>.docx</code> file (including Scrivener-compiled novels) and save it back:</p>
         <ul>
             <li><strong>Untouched paragraphs stay 100% byte-for-byte identical</strong> in the underlying XML—preserving page size (e.g. 6&times;9 trade paperback), margins, headers, footers, page numbers, footnotes, tables, and section breaks.</li>
-            <li><strong>Automatic <code>.bak</code> backup:</strong> Before overwriting an existing <code>.docx</code>, Editorial saves a timestamp-safe <code>.bak</code> copy alongside it.</li>
+            <li><strong>Automatic rolling backup:</strong> Before the first overwrite of an existing <code>.docx</code> each session, Editorial saves a timestamped <code>.bak</code> copy (retaining up to 10 rolling backups per file) in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.</li>
             <li><strong>Full Format-Aware Undo/Redo:</strong> Every text edit, rich paste, font/size/color/highlight/alignment/heading change, and note edit is tracked on one unified <span class="shortcut">Ctrl+Z</span> / <span class="shortcut">Ctrl+Y</span> timeline.</li>
         </ul>
 

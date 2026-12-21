@@ -76,6 +76,7 @@ from docx_subsystem import (
     DOC_HIGHLIGHT_TO_WD,
     FONT_TAG_PREFIX,
     HEADING_TAGS,
+    HYPERLINK_TAG_PREFIX,
     INLINE_FORMAT_TAGS,
     SIZE_TAG_PREFIX,
     DocxNote,
@@ -4088,13 +4089,12 @@ class EditorialApp:
 
         self.root.after(20, _launch_mode)
 
-    def save_file(self) -> None:
+    def save_file(self) -> bool:
         if self.current_file:
-            self._write(self.current_file)
-        else:
-            self.save_file_as()
+            return self._write(self.current_file)
+        return self.save_file_as()
 
-    def save_file_as(self) -> None:
+    def save_file_as(self) -> bool:
         is_docx = self._docx_session is not None or (
             bool(self.current_file) and self.current_file.lower().endswith(".docx")
         )
@@ -4128,7 +4128,7 @@ class EditorialApp:
 
         path = filedialog.asksaveasfilename(**dlg_kwargs)
         if not path:
-            return
+            return False
 
         selected_type = type_var.get().strip()
         type_to_ext = {
@@ -4148,12 +4148,14 @@ class EditorialApp:
                         "Confirm Save As",
                         f"{os.path.basename(new_path)} already exists.\nDo you want to replace it?",
                     ):
-                        return
+                        return False
                 path = new_path
 
-        self._write(path)
+        if not self._write(path):
+            return False
         self.current_file = path
         self._set_title(os.path.basename(path))
+        return True
 
     def _mark_arch_needs_update(self) -> None:
         if not getattr(self, "_arch_active", False):
@@ -4271,7 +4273,7 @@ class EditorialApp:
         except Exception:
             return len(self.text.get("1.0", "end-1c"))
 
-    def _write(self, path: str) -> None:
+    def _write(self, path: str) -> bool:
         try:
             if path.lower().endswith(".docx"):
                 paragraphs = self._collect_paragraphs_from_editor()
@@ -4300,8 +4302,10 @@ class EditorialApp:
             self._record_recent_file(path)
             if prev is None:
                 self.current_file = path
+            return True
         except Exception as exc:
             messagebox.showerror("Save Error", str(exc))
+            return False
 
     def _confirm_discard(self) -> bool:
         """Return True if it is safe to discard the current document."""
@@ -4313,7 +4317,7 @@ class EditorialApp:
         if choice is None:
             return False
         if choice:
-            self.save_file()
+            return bool(self.save_file())
         return True
 
     def quit_app(self) -> None:
@@ -4515,7 +4519,12 @@ class EditorialApp:
             except tk.TclError:
                 pass
         for tag, seg_s, seg_e in spans:
-            if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+            if (
+                tag.startswith(FONT_TAG_PREFIX)
+                or tag.startswith(SIZE_TAG_PREFIX)
+                or tag.startswith(COLOR_TAG_PREFIX)
+                or tag.startswith(HYPERLINK_TAG_PREFIX)
+            ):
                 self._configure_dynamic_format_tag(tag)
             try:
                 self.text.tag_add(tag, seg_s, seg_e)
@@ -4742,6 +4751,7 @@ class EditorialApp:
                         tag.startswith(FONT_TAG_PREFIX)
                         or tag.startswith(SIZE_TAG_PREFIX)
                         or tag.startswith(COLOR_TAG_PREFIX)
+                        or tag.startswith(HYPERLINK_TAG_PREFIX)
                     ):
                         dyn_tags.add(tag)
                     by_tag.setdefault(tag, []).extend((seg_s, seg_e))
@@ -4924,7 +4934,12 @@ class EditorialApp:
             except tk.TclError:
                 pass
         for tag, seg_s, seg_e in spans:
-            if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+            if (
+                tag.startswith(FONT_TAG_PREFIX)
+                or tag.startswith(SIZE_TAG_PREFIX)
+                or tag.startswith(COLOR_TAG_PREFIX)
+                or tag.startswith(HYPERLINK_TAG_PREFIX)
+            ):
                 self._configure_dynamic_format_tag(tag)
             try:
                 self.text.tag_add(tag, seg_s, seg_e)
@@ -8286,6 +8301,9 @@ class EditorialApp:
         if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX):
             # Purely semantic; visual font rendering is handled by composite vis_font_* tags.
             self.text.tag_configure(tag, font="")
+        elif tag.startswith(HYPERLINK_TAG_PREFIX):
+            # Semantic hyperlink preservation tag; render underlined in Formatted View.
+            self.text.tag_configure(tag, underline=is_formatted)
         elif tag.startswith(COLOR_TAG_PREFIX):
             if is_formatted:
                 self.text.tag_configure(tag, foreground=decode_color_tag(tag))
@@ -8994,7 +9012,12 @@ class EditorialApp:
                 self._attach_note_to_range(f"{idx}.{note.start}", f"{idx}.{note.end}", note.text, author=note.author)
         for tag, flat in by_tag.items():
             if flat:
-                if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+                if (
+                    tag.startswith(FONT_TAG_PREFIX)
+                    or tag.startswith(SIZE_TAG_PREFIX)
+                    or tag.startswith(COLOR_TAG_PREFIX)
+                    or tag.startswith(HYPERLINK_TAG_PREFIX)
+                ):
                     self._configure_dynamic_format_tag(tag)
                 self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
         for vtag, flat in by_vis.items():

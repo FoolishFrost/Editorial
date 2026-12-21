@@ -235,7 +235,7 @@ code {
         </ol>
 
         <div class="tip-box">
-            <strong>Built-In Safety:</strong> Editorial writes local crash-recovery snapshots every 60 seconds, saves files atomically, stores per-book settings in <code>&lt;manuscript&gt;.editorial.json</code>, and automatically creates a <code>.bak</code> backup every time you save a <code>.docx</code> file.
+            <strong>Built-In Safety:</strong> Editorial writes local crash-recovery snapshots every 60 seconds, saves files atomically, stores per-book settings in <code>&lt;manuscript&gt;.editorial.json</code>, and automatically saves a timestamped rolling backup (up to 10 copies, created before the first overwrite each session) in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.
         </div>
     </main>
 </body>

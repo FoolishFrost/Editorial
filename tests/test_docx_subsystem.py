@@ -607,4 +607,160 @@ def test_undo_redo_notes_and_interleaved_text_and_format():
         root.destroy()
 
 
+def test_docx_preserves_hyperlinks_and_tracked_insertions_on_edit(tmp_path):
+    """Regression test for #20: hyperlinks and <w:ins> text must be visible on load and preserved on save."""
+    src = str(tmp_path / "links_and_ins.docx")
+    doc = docx.Document()
+    p = doc.add_paragraph("Visit ")
+    rel_id = p.part.relate_to(
+        "https://example.com",
+        docx.opc.constants.RELATIONSHIP_TYPE.HYPERLINK,
+        is_external=True,
+    )
+    hl = OxmlElement("w:hyperlink")
+    hl.set(qn("r:id"), rel_id)
+    r_hl = OxmlElement("w:r")
+    t_hl = OxmlElement("w:t")
+    t_hl.text = "Example Site"
+    r_hl.append(t_hl)
+    hl.append(r_hl)
+    p._p.append(hl)
+
+    p.add_run(" and ")
+    ins = OxmlElement("w:ins")
+    ins.set(qn("w:id"), "1")
+    ins.set(qn("w:author"), "Editor")
+    r_ins = OxmlElement("w:r")
+    t_ins = OxmlElement("w:t")
+    t_ins.text = "inserted words"
+    r_ins.append(t_ins)
+    ins.append(r_ins)
+    p._p.append(ins)
+    doc.save(src)
+
+    session, loaded = DocxSession.load(src)
+    assert len(loaded) == 1
+    assert loaded[0].text == "Visit Example Site and inserted words"
+    assert any(tag.startswith("fmt_hlink_") for _, _, tag in loaded[0].spans)
+
+    # Edit the paragraph and save back
+    loaded[0].text = "Visit Example Site and inserted words now!"
+    session.save(src, loaded)
+
+    reopened = docx.Document(src)
+    re_p = reopened.paragraphs[0]._p
+    # Hyperlink wrapper and target r:id preserved
+    hlinks = re_p.findall(qn("w:hyperlink"))
+    assert len(hlinks) == 1
+    assert hlinks[0].get(qn("r:id")) == rel_id
+    hl_text = "".join(t.text or "" for t in hlinks[0].findall(f".//{qn('w:t')}"))
+    assert hl_text == "Example Site"
+    # Inserted text preserved (not deleted!)
+    all_text = "".join(t.text or "" for t in re_p.findall(f".//{qn('w:t')}"))
+    assert all_text == "Visit Example Site and inserted words now!"
+
+
+def test_docx_preserves_page_break_smallcaps_vertalign_and_no_duplicate_comments(tmp_path):
+    """Regression test for #21: editing a paragraph keeps page breaks, smallCaps, vertAlign, and single comment."""
+    src = str(tmp_path / "rich_elements.docx")
+    doc = docx.Document()
+    p = doc.add_paragraph()
+
+    # Small caps run
+    r_sc = p.add_run("Chapter ")
+    rpr_sc = r_sc._r.get_or_add_rPr()
+    rpr_sc.append(OxmlElement("w:smallCaps"))
+
+    # Superscript run
+    r_sup = p.add_run("1st")
+    rpr_sup = r_sup._r.get_or_add_rPr()
+    va = OxmlElement("w:vertAlign")
+    va.set(qn("w:val"), "superscript")
+    rpr_sup.append(va)
+
+    # Normal text + comment
+    r_body = p.add_run(" hello world")
+    doc.add_comment(runs=[r_body], text="Nice opening", author="Reviewer")
+
+    # Explicit page break run at end of paragraph
+    r_br = p.add_run()
+    br = OxmlElement("w:br")
+    br.set(qn("w:type"), "page")
+    r_br._r.append(br)
+    doc.save(src)
+
+    session, loaded = DocxSession.load(src)
+    assert loaded[0].text == "Chapter 1st hello world"
+    assert any(t == "fmt_smallcaps" for _, _, t in loaded[0].spans)
+    assert any(t == "fmt_super" for _, _, t in loaded[0].spans)
+    assert len(loaded[0].notes) == 1
+
+    # Modify text in the same paragraph and save twice
+    loaded[0].text = "Chapter 1st hello cosmos"
+    session.save(src, loaded)
+    loaded[0].text = "Chapter 1st hello universe"
+    session.save(src, loaded)
+
+    reopened = docx.Document(src)
+    p_xml = reopened.paragraphs[0]._p
+    # Page break preserved
+    page_breaks = [
+        el for el in p_xml.findall(f".//{qn('w:br')}")
+        if (el.get(qn("w:type")) or "").lower() == "page"
+    ]
+    assert len(page_breaks) == 1
+    # Small caps and superscript preserved
+    assert p_xml.find(f".//{qn('w:smallCaps')}") is not None
+    va_els = p_xml.findall(f".//{qn('w:vertAlign')}")
+    assert any(el.get(qn("w:val")) == "superscript" for el in va_els)
+    # Exactly 1 comment in comments.xml (zero duplication!)
+    comments_list = list(reopened.comments)
+    assert len(comments_list) == 1
+    assert comments_list[0].text == "Nice opening"
+
+
+def test_cancel_or_failed_save_does_not_close_or_clear_autosave(tmp_path, monkeypatch):
+    """Regression test for #19: cancelling Save As or a failed save must NOT close app or delete snapshot."""
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app.text.insert("1.0", "Important unsaved chapter draft.")
+        app.text.edit_modified(True)
+        app._autosave.save_snapshot(None, "Important unsaved chapter draft.")
+
+        destroyed = {"called": False}
+        monkeypatch.setattr(root, "destroy", lambda: destroyed.__setitem__("called", True))
+        monkeypatch.setattr("editorial.messagebox.askyesnocancel", lambda *_a, **_k: True)
+        monkeypatch.setattr("editorial.filedialog.asksaveasfilename", lambda **_k: "")
+
+        # 1. Untitled doc -> Yes, save -> Cancel Save As => must NOT quit or clear snapshot
+        app.quit_app()
+        assert destroyed["called"] is False
+        assert app._autosave.load_snapshot(None) is not None
+
+        # 2. Existing file -> Yes, save -> write raises OSError => must NOT quit or clear snapshot
+        locked_file = str(tmp_path / "locked.txt")
+        app.current_file = locked_file
+        app._autosave.save_snapshot(locked_file, "Important unsaved chapter draft.")
+        monkeypatch.setattr("editorial.messagebox.showerror", lambda *_a, **_k: None)
+
+        real_open = open
+
+        def _fail_locked_open(path, *args, **kwargs):
+            if str(path).startswith(locked_file):
+                raise PermissionError("File is locked")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", _fail_locked_open)
+        app.quit_app()
+        assert destroyed["called"] is False
+        assert app._autosave.load_snapshot(locked_file) is not None
+        app._autosave.clear_snapshot(None)
+        app._autosave.clear_snapshot(locked_file)
+    finally:
+        root.destroy()
+
+
+
 

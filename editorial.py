@@ -640,6 +640,7 @@ class EditorialApp:
         ref_menu = tk.Menu(hm, **cfg)
         ref_menu.add_command(label="File Menu Reference", command=lambda: self.open_local_help("file-menu"))
         ref_menu.add_command(label="Edit Menu Reference", command=lambda: self.open_local_help("edit-menu"))
+        ref_menu.add_command(label="Format Menu Reference", command=lambda: self.open_local_help("format-menu"))
         ref_menu.add_command(label="View Menu Reference", command=lambda: self.open_local_help("view-menu"))
         ref_menu.add_command(label="Punctuation Menu Reference", command=lambda: self.open_local_help("punctuation-menu"))
         ref_menu.add_command(label="Tools Menu Reference", command=lambda: self.open_local_help("tools-menu"))
@@ -9330,6 +9331,7 @@ class EditorialApp:
             "n-gram-scan": "n_gram_scan.html",
             "file-menu": "file_menu.html",
             "edit-menu": "edit_menu.html",
+            "format-menu": "format_menu.html",
             "view-menu": "view_menu.html",
             "punctuation-menu": "punctuation_menu.html",
             "tools-menu": "tools_menu.html",

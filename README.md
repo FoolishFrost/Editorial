@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/editorial_icon.png" alt="Editorial" width="72" />
+</p>
+
 # Editorial
 
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.

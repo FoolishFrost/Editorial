@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('assets\\editorial.ico', 'assets'), ('assets\\editorial_icon.png', 'assets')]
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('en_core_web_sm')
@@ -46,4 +46,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['assets\\editorial.ico'],
 )

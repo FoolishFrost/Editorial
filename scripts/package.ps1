@@ -12,7 +12,7 @@ if (-not (Test-Path $venvActivate)) {
 }
 
 & $venvActivate
-pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx editorial.py
+pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx editorial.py
 
 Write-Host "[2/4] Creating portable ZIP package and extracting dictionary..."
 $distExe = Join-Path $repo "dist\Editorial.exe"

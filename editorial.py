@@ -171,6 +171,7 @@ class EditorialApp:
         except Exception:
             pass
         self.root.title(APP_NAME)
+        self._apply_window_icon()
         self.root.geometry("1280x820")
         self.root.minsize(800, 520)
         self.root.configure(bg=BG)
@@ -383,6 +384,43 @@ class EditorialApp:
         self.root.bind("<Configure>", self._on_root_configure)
         self._update_status()
         self._update_word_char_count()
+
+    def _apply_window_icon(self) -> None:
+        """Apply the custom Editorial icon to the main window, child dialogs, and Windows taskbar."""
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FoolishDesigns.Editorial")
+            except Exception:
+                pass
+        search_dirs: list[str] = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            search_dirs.append(os.path.join(meipass, "assets"))
+        if getattr(sys, "frozen", False):
+            search_dirs.append(os.path.join(os.path.dirname(sys.executable), "assets"))
+        search_dirs.append(os.path.join(_SCRIPT_DIR, "assets"))
+
+        ico_path = next(
+            (os.path.join(d, "editorial.ico") for d in search_dirs if os.path.exists(os.path.join(d, "editorial.ico"))),
+            None,
+        )
+        png_path = next(
+            (os.path.join(d, "editorial_icon.png") for d in search_dirs if os.path.exists(os.path.join(d, "editorial_icon.png"))),
+            None,
+        )
+
+        if ico_path and sys.platform == "win32":
+            try:
+                self.root.iconbitmap(default=ico_path)
+            except tk.TclError:
+                pass
+        if png_path:
+            try:
+                self._app_icon_photo = tk.PhotoImage(file=png_path)
+                self.root.iconphoto(True, self._app_icon_photo)
+            except tk.TclError:
+                pass
 
     # ------------------------------------------------------------------ menu
 

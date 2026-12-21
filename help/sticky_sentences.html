@@ -3,33 +3,25 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sticky Sentences — Editorial User Manual</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <title>15. Sticky Sentences — Editorial User Manual</title>
     <style>
-        
 :root {
     --bg: #1e1e2e;
     --bg-surface: #181825;
     --bg-overlay: #313244;
     --text: #cdd6f4;
-    --text-subtle: #6c7086;
+    --text-subtle: #a6adc8;
     --accent: #89b4fa;
-    
+
     --red: #f38ba8;
     --green: #a6e3a1;
     --yellow: #f9e2af;
-    --orange: #f2cd96;
+    --orange: #fab387;
     --purple: #cba6f7;
-    --grey: #94e2d5;
+    --teal: #94e2d5;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
 html {
     font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
@@ -37,107 +29,64 @@ html {
     color: var(--text);
 }
 
-body {
-    display: flex;
-    min-height: 100vh;
-}
+body { display: flex; min-height: 100vh; }
 
-/* Sidebar Navigation */
 .sidebar {
     width: 280px;
     background-color: var(--bg-surface);
     border-right: 1px solid var(--bg-overlay);
     position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
+    top: 0; bottom: 0; left: 0;
     overflow-y: auto;
     padding: 24px 16px;
 }
 
 .sidebar h2 {
-    font-size: 1.1rem;
+    font-size: 0.95rem;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     color: var(--accent);
-    margin-bottom: 16px;
+    margin-bottom: 10px;
+    margin-top: 16px;
     padding-left: 8px;
 }
+.sidebar h2:first-child { margin-top: 0; }
 
-.sidebar ul {
-    list-style: none;
-    margin-bottom: 24px;
-}
-
-.sidebar li {
-    margin-bottom: 4px;
-}
-
+.sidebar ul { list-style: none; margin-bottom: 16px; }
+.sidebar li { margin-bottom: 3px; }
 .sidebar a {
     display: block;
-    padding: 8px 12px;
+    padding: 7px 12px;
     color: var(--text);
     text-decoration: none;
     font-size: 0.9rem;
     border-radius: 6px;
-    transition: all 0.2s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
-
-.sidebar a:hover {
+.sidebar a:hover, .sidebar a.active {
     background-color: var(--bg-overlay);
     color: var(--accent);
 }
+.sidebar a.active { font-weight: 600; }
 
-.sidebar a.active {
-    background-color: var(--bg-overlay);
-    color: var(--accent);
-    font-weight: 500;
-}
-
-/* Content Area */
 .content {
     margin-left: 280px;
     flex-grow: 1;
-    padding: 40px 60px;
-    max-width: 1000px;
-    line-height: 1.6;
+    padding: 40px 56px;
+    max-width: 980px;
+    line-height: 1.65;
 }
 
-h1 {
-    font-size: 2.2rem;
-    color: var(--accent);
-    margin-bottom: 12px;
-}
-
-h2 {
-    font-size: 1.6rem;
-    color: var(--accent);
-    margin-top: 24px;
-    margin-bottom: 16px;
-}
-
-h3 {
-    font-size: 1.2rem;
-    margin-top: 20px;
-    margin-bottom: 10px;
-}
-
-p {
-    margin-bottom: 16px;
-    color: var(--text);
-}
-
-ul, ol {
-    margin-bottom: 16px;
-    padding-left: 24px;
-}
-
-li {
-    margin-bottom: 8px;
-}
+h1 { font-size: 2.1rem; color: var(--accent); margin-bottom: 14px; }
+h2 { font-size: 1.45rem; color: var(--accent); margin-top: 28px; margin-bottom: 12px; }
+h3 { font-size: 1.12rem; color: var(--text); margin-top: 20px; margin-bottom: 8px; }
+p { margin-bottom: 14px; color: var(--text); }
+ul, ol { margin-bottom: 16px; padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--accent); }
 
 code {
-    font-family: 'Consolas', monospace;
+    font-family: 'Consolas', 'Courier New', monospace;
     background-color: var(--bg-surface);
     padding: 2px 6px;
     border-radius: 4px;
@@ -147,45 +96,92 @@ code {
 .shortcut {
     display: inline-block;
     background-color: var(--bg-overlay);
-    border: 1px solid var(--text-subtle);
+    border: 1px solid #585b70;
     border-radius: 4px;
-    padding: 1px 5px;
-    font-size: 0.8em;
+    padding: 1px 6px;
+    font-size: 0.82em;
     font-family: inherit;
-    box-shadow: 0 1px 0 rgba(0,0,0,0.2);
     color: var(--accent);
 }
 
 .tool-header {
-    padding-left: 12px;
-    margin-bottom: 12px;
-    border-left: 4px solid var(--orange);
+    padding-left: 14px;
+    margin-bottom: 16px;
+    margin-top: 0;
+    font-size: 1.9rem;
+}
+.tool-filter { border-left: 4px solid var(--red); }
+.tool-weak { border-left: 4px solid var(--orange); }
+.tool-punct { border-left: 4px solid var(--text); }
+.tool-dialogue { border-left: 4px solid var(--purple); }
+.tool-emotion { border-left: 4px solid var(--yellow); }
+.tool-echo { border-left: 4px solid var(--accent); }
+.tool-pacing { border-left: 4px solid var(--orange); }
+.tool-cliche { border-left: 4px solid var(--teal); }
+.tool-redundancy { border-left: 4px solid var(--yellow); }
+.tool-passive { border-left: 4px solid var(--red); }
+.tool-arch { border-left: 4px solid var(--accent); }
+.tool-spell { border-left: 4px solid var(--red); }
+.tool-ngram { border-left: 4px solid var(--accent); }
+.tool-consistency { border-left: 4px solid var(--green); }
+.tool-sticky { border-left: 4px solid var(--orange); }
+.tool-crutch { border-left: 4px solid var(--purple); }
+
+.example-box {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--bg-overlay);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin: 14px 0 18px 0;
+}
+.example-box p { margin-bottom: 8px; }
+.example-box p:last-child { margin-bottom: 0; }
+.ex-before { color: var(--red); font-weight: 600; }
+.ex-after { color: var(--green); font-weight: 600; }
+
+.tip-box {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--bg-overlay);
+    border-left: 4px solid var(--yellow);
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin: 16px 0;
+    font-size: 0.95rem;
 }
 
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-    width: 10px;
+.swatch {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
 }
-::-webkit-scrollbar-track {
-    background: var(--bg);
-}
-::-webkit-scrollbar-thumb {
-    background: var(--bg-overlay);
+
+.pacing-gradient {
+    display: flex;
+    height: 10px;
     border-radius: 5px;
+    overflow: hidden;
+    margin: 10px 0 16px 0;
+    width: 100%;
 }
-::-webkit-scrollbar-thumb:hover {
-    background: var(--text-subtle);
-}
+.pacing-gradient div { flex-grow: 1; }
 
-    </style>
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--bg-overlay); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #585b70; }
+</style>
 </head>
 <body>
     <nav class="sidebar">
         <h2>Manual Index</h2>
         <ul>
             <li><a href="index.html">Introduction</a></li>
+            <li><a href="formatting.html">Formatting & Word (.docx)</a></li>
         </ul>
-
         <h2>Menu References</h2>
         <ul>
             <li><a href="file_menu.html">File Menu</a></li>
@@ -195,7 +191,6 @@ code {
             <li><a href="tools_menu.html">Tools Menu</a></li>
             <li><a href="help_menu.html">Help Menu</a></li>
         </ul>
-
         <h2>Analysis Tools</h2>
         <ul>
             <li><a href="filter_words.html">1. Filter Words</a></li>
@@ -215,37 +210,33 @@ code {
             <li><a href="sticky_sentences.html" class="active">15. Sticky Sentences</a></li>
             <li><a href="crutch_words.html">16. Crutch Words</a></li>
         </ul>
-
     </nav>
     <main class="content">
+<h1 class="tool-header tool-sticky">15. Sticky Sentences</h1>
+        <p><strong>Revision Stage:</strong> Rhythm &amp; Repetition</p>
 
-        <div class="tool-header">
-            <h1>15. Sticky Sentences</h1>
+        <h2>What It Looks For</h2>
+        <p>Sticky Sentences calculates the percentage of structural "glue" words (articles, core prepositions, pronouns, conjunctions, and weak auxiliaries like <em>the, of, that, was, in, to, for, with</em>) in every sentence. Sentences with a high glue ratio feel wordy and slow because readers wade through scaffolding to reach the real meaning.</p>
+
+        <h2>Why It Matters in Fiction</h2>
+        <p>Tightening sticky sentences strips out verbal throat-clearing and makes prose immediately punchier and clearer.</p>
+        <div class="example-box">
+            <p><span class="ex-before">Sticky (68% glue):</span> It was the kind of a storm that made you want to be inside of the house with the door locked.</p>
+            <p><span class="ex-after">Clean (38% glue):</span> The storm drove everyone indoors behind bolted doors.</p>
         </div>
-        <p><strong>Goal</strong>: Surface wordy, sluggish sentences packed with structural "glue" words (articles, prepositions, pronouns, conjunctions, and weak auxiliaries) so you can tighten prose into sharper, faster-moving lines.</p>
-        <p>A glue word holds a sentence together — words like <code>the</code>, <code>of</code>, <code>that</code>, <code>was</code>, <code>in</code>, <code>to</code>, <code>for</code>, and <code>with</code>. Every sentence needs some glue, but when more than 55% of a sentence's words are glue, the reader has to wade through filler to reach the meaning.</p>
 
-        <h2>Highlight Tiers</h2>
+        <h2>Reading the Highlights</h2>
         <ul>
-            <li><strong>Amber (Sticky)</strong>: Sentences at or above your configured <strong>Glue Limit</strong> (default 55%).</li>
-            <li><strong>Red (Very Sticky)</strong>: Sentences 10% or more above your limit (default 65%+), where the prose is heavily bogged down.</li>
-        </ul>
-        <p>Short sentences (fewer than 12 words by default, configurable via <strong>Min Words</strong>) are automatically skipped so crisp punches like <em>"He had to make it want to let go."</em> are never flagged.</p>
-
-        <h2>Toolbar &amp; Settings Controls</h2>
-        <ul>
-            <li><strong>Glue Limit Slider (40%–75%)</strong>: Adjusts the sensitivity threshold (also available in <strong>File → Settings → Mode Settings</strong>).</li>
-            <li><strong>Min Words (6–25)</strong>: Minimum word count before a sentence is evaluated (default 12).</li>
-            <li><strong>Ignore Dialogue</strong> (checked by default): Skips sentences inside quotation marks, because natural speech relies heavily on glue words.</li>
-            <li><strong>Custom Glue Words List</strong>: Add or remove words in <strong>File → Settings → Mode Lists → Sticky Glue Words</strong>.</li>
+            <li><span class="swatch" style="background:#f9e2af;"></span><strong>Amber (Sticky):</strong> Sentences at or above your <strong>Glue &ge;</strong> threshold (default <code>55%</code>).</li>
+            <li><span class="swatch" style="background:#f38ba8;"></span><strong>Red (Very Sticky):</strong> Sentences <code>10%</code> or more above your threshold (default <code>65%+</code>).</li>
         </ul>
 
-        <h2>Right-Click Diagnostics &amp; Navigation</h2>
+        <h2>How to Use It</h2>
         <ul>
-            <li><strong>Right-click</strong> any highlighted sentence to inspect its exact glue percentage and glue-word count (e.g., <code>Sticky Sentence: 62% glue (13 of 21 words)</code>).</li>
-            <li>Use <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span> or the toolbar arrows to jump cleanly from one sticky sentence to the next, and <span class="shortcut">F5</span> to re-scan after tightening.</li>
+            <li><strong>Toolbar Controls:</strong> Tune <strong>Glue &ge;</strong> (40%–75%), <strong>Min Words</strong> (6–25, default 12 so short punches aren't flagged), and <strong>Ignore Dialogue</strong> (On by default).</li>
+            <li><strong>Right-Click Breakdown:</strong> Right-click any highlighted sentence to inspect its exact glue ratio (e.g., <em>68% glue — 13 of 19 words</em>).</li>
+            <li><strong>Customize Glue Words:</strong> Edit the list in <strong>File &rarr; Settings &rarr; Mode Lists &rarr; Sticky Glue Words</strong>.</li>
         </ul>
-
     </main>
 </body>
 </html>

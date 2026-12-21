@@ -3,33 +3,25 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Editorial User Manual</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <title>Tools Menu — Editorial User Manual</title>
     <style>
-        
 :root {
     --bg: #1e1e2e;
     --bg-surface: #181825;
     --bg-overlay: #313244;
     --text: #cdd6f4;
-    --text-subtle: #6c7086;
+    --text-subtle: #a6adc8;
     --accent: #89b4fa;
-    
+
     --red: #f38ba8;
     --green: #a6e3a1;
     --yellow: #f9e2af;
-    --orange: #f2cd96;
+    --orange: #fab387;
     --purple: #cba6f7;
-    --grey: #94e2d5;
+    --teal: #94e2d5;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
 html {
     font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
@@ -37,107 +29,64 @@ html {
     color: var(--text);
 }
 
-body {
-    display: flex;
-    min-height: 100vh;
-}
+body { display: flex; min-height: 100vh; }
 
-/* Sidebar Navigation */
 .sidebar {
     width: 280px;
     background-color: var(--bg-surface);
     border-right: 1px solid var(--bg-overlay);
     position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
+    top: 0; bottom: 0; left: 0;
     overflow-y: auto;
     padding: 24px 16px;
 }
 
 .sidebar h2 {
-    font-size: 1.1rem;
+    font-size: 0.95rem;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     color: var(--accent);
-    margin-bottom: 16px;
+    margin-bottom: 10px;
+    margin-top: 16px;
     padding-left: 8px;
 }
+.sidebar h2:first-child { margin-top: 0; }
 
-.sidebar ul {
-    list-style: none;
-    margin-bottom: 24px;
-}
-
-.sidebar li {
-    margin-bottom: 4px;
-}
-
+.sidebar ul { list-style: none; margin-bottom: 16px; }
+.sidebar li { margin-bottom: 3px; }
 .sidebar a {
     display: block;
-    padding: 8px 12px;
+    padding: 7px 12px;
     color: var(--text);
     text-decoration: none;
     font-size: 0.9rem;
     border-radius: 6px;
-    transition: all 0.2s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
-
-.sidebar a:hover {
+.sidebar a:hover, .sidebar a.active {
     background-color: var(--bg-overlay);
     color: var(--accent);
 }
+.sidebar a.active { font-weight: 600; }
 
-.sidebar a.active {
-    background-color: var(--bg-overlay);
-    color: var(--accent);
-    font-weight: 500;
-}
-
-/* Content Area */
 .content {
     margin-left: 280px;
     flex-grow: 1;
-    padding: 40px 60px;
-    max-width: 1000px;
-    line-height: 1.6;
+    padding: 40px 56px;
+    max-width: 980px;
+    line-height: 1.65;
 }
 
-h1 {
-    font-size: 2.2rem;
-    color: var(--accent);
-    margin-bottom: 12px;
-}
-
-h2 {
-    font-size: 1.6rem;
-    color: var(--accent);
-    margin-top: 24px;
-    margin-bottom: 16px;
-}
-
-h3 {
-    font-size: 1.2rem;
-    margin-top: 20px;
-    margin-bottom: 10px;
-}
-
-p {
-    margin-bottom: 16px;
-    color: var(--text);
-}
-
-ul, ol {
-    margin-bottom: 16px;
-    padding-left: 24px;
-}
-
-li {
-    margin-bottom: 8px;
-}
+h1 { font-size: 2.1rem; color: var(--accent); margin-bottom: 14px; }
+h2 { font-size: 1.45rem; color: var(--accent); margin-top: 28px; margin-bottom: 12px; }
+h3 { font-size: 1.12rem; color: var(--text); margin-top: 20px; margin-bottom: 8px; }
+p { margin-bottom: 14px; color: var(--text); }
+ul, ol { margin-bottom: 16px; padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--accent); }
 
 code {
-    font-family: 'Consolas', monospace;
+    font-family: 'Consolas', 'Courier New', monospace;
     background-color: var(--bg-surface);
     padding: 2px 6px;
     border-radius: 4px;
@@ -147,19 +96,19 @@ code {
 .shortcut {
     display: inline-block;
     background-color: var(--bg-overlay);
-    border: 1px solid var(--text-subtle);
+    border: 1px solid #585b70;
     border-radius: 4px;
-    padding: 1px 5px;
-    font-size: 0.8em;
+    padding: 1px 6px;
+    font-size: 0.82em;
     font-family: inherit;
-    box-shadow: 0 1px 0 rgba(0,0,0,0.2);
     color: var(--accent);
 }
 
-/* Tool specific header borders for visual grouping */
 .tool-header {
-    padding-left: 12px;
-    margin-bottom: 12px;
+    padding-left: 14px;
+    margin-bottom: 16px;
+    margin-top: 0;
+    font-size: 1.9rem;
 }
 .tool-filter { border-left: 4px solid var(--red); }
 .tool-weak { border-left: 4px solid var(--orange); }
@@ -168,49 +117,71 @@ code {
 .tool-emotion { border-left: 4px solid var(--yellow); }
 .tool-echo { border-left: 4px solid var(--accent); }
 .tool-pacing { border-left: 4px solid var(--orange); }
-.tool-cliche { border-left: 4px solid var(--green); }
+.tool-cliche { border-left: 4px solid var(--teal); }
 .tool-redundancy { border-left: 4px solid var(--yellow); }
 .tool-passive { border-left: 4px solid var(--red); }
 .tool-arch { border-left: 4px solid var(--accent); }
-.tool-spell { border-left: 4px solid var(--red); text-decoration: underline wavy var(--red) 2px; }
+.tool-spell { border-left: 4px solid var(--red); }
 .tool-ngram { border-left: 4px solid var(--accent); }
+.tool-consistency { border-left: 4px solid var(--green); }
+.tool-sticky { border-left: 4px solid var(--orange); }
+.tool-crutch { border-left: 4px solid var(--purple); }
+
+.example-box {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--bg-overlay);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin: 14px 0 18px 0;
+}
+.example-box p { margin-bottom: 8px; }
+.example-box p:last-child { margin-bottom: 0; }
+.ex-before { color: var(--red); font-weight: 600; }
+.ex-after { color: var(--green); font-weight: 600; }
+
+.tip-box {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--bg-overlay);
+    border-left: 4px solid var(--yellow);
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin: 16px 0;
+    font-size: 0.95rem;
+}
+
+.swatch {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
 
 .pacing-gradient {
     display: flex;
-    height: 8px;
-    border-radius: 4px;
+    height: 10px;
+    border-radius: 5px;
     overflow: hidden;
-    margin-bottom: 12px;
+    margin: 10px 0 16px 0;
     width: 100%;
 }
-.pacing-gradient div {
-    flex-grow: 1;
-}
+.pacing-gradient div { flex-grow: 1; }
 
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-    width: 10px;
-}
-::-webkit-scrollbar-track {
-    background: var(--bg);
-}
-::-webkit-scrollbar-thumb {
-    background: var(--bg-overlay);
-    border-radius: 5px;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: var(--text-subtle);
-}
-
-    </style>
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--bg-overlay); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #585b70; }
+</style>
 </head>
 <body>
     <nav class="sidebar">
         <h2>Manual Index</h2>
         <ul>
             <li><a href="index.html">Introduction</a></li>
+            <li><a href="formatting.html">Formatting & Word (.docx)</a></li>
         </ul>
-
         <h2>Menu References</h2>
         <ul>
             <li><a href="file_menu.html">File Menu</a></li>
@@ -220,7 +191,6 @@ code {
             <li><a href="tools_menu.html" class="active">Tools Menu</a></li>
             <li><a href="help_menu.html">Help Menu</a></li>
         </ul>
-
         <h2>Analysis Tools</h2>
         <ul>
             <li><a href="filter_words.html">1. Filter Words</a></li>
@@ -240,23 +210,46 @@ code {
             <li><a href="sticky_sentences.html">15. Sticky Sentences</a></li>
             <li><a href="crutch_words.html">16. Crutch Words</a></li>
         </ul>
-
     </nav>
     <main class="content">
+<h1>Tools Menu Reference</h1>
+        <p>Editorial organizes its <strong>15 exclusive analysis modes</strong> by revision stage so you can work systematically from big-picture voice down to final copyediting, plus the companion <strong>N-gram Scan</strong> drawer.</p>
 
-        <h2>Tools Menu Reference</h2>
-        <p>Houses all contextual analysis modes grouped by editing stage (<strong>Line Edit</strong>, <strong>Rhythm &amp; Repetition</strong>, and <strong>Copyedit</strong>). Using these radio buttons is identical to clicking the <strong>Editorial Mode</strong> combobox in the toolbar.</p>
+        <h2>Line Edit / Immersion</h2>
         <ul>
-            <li><strong>Editor Off</strong>: Disables active analysis highlighting, providing a distraction-free writing state.</li>
-            <li><strong>Spelling Checker</strong>: Highlights typos in red and contextual word confusions in blue. Right-clicking offers case-aware replacements, ignore options, custom dictionary additions, and session-level rule ignores.</li>
-            <li><strong>Consistency Checker</strong>: Flags internal spelling, hyphenation/compound, and optional mid-sentence capitalization conflicts. Right-clicking offers single/batch standardization and dual-color pair focusing.</li>
-            <li><strong>Sticky Sentences</strong>: Flags sentences overloaded with structural "glue" words (default 55%+ amber, 65%+ red, minimum 12 words), with toolbar/Settings controls for Glue Limit, Min Words, Ignore Dialogue, and a customizable <code>Sticky Glue Words</code> list.</li>
-            <li><strong>Crutch Words</strong>: Highlights your personal watchlist of habitual gestures and filler phrases (<code>crutch_words.txt</code>) in lavender, with an Ignore Dialogue toggle and right-click Add/Remove support.</li>
-            <li><strong>Refresh (F5)</strong>: Re-analyzes the document when changes are pending.</li>
-            <li><strong>Character / POV Names...</strong>: Opens the character roster used across Filter Words, Spelling Checker, Weak Modifiers, Emotion Catcher, and Proximity Echo Radar.</li>
-            <li><strong>Hit Navigation (F3 / Shift+F3)</strong>: Use the toolbar <code>◀</code> / <code>▶</code> buttons or <code>F3</code> / <code>Shift+F3</code> to step through highlighted hits in any active mode.</li>
-            <li><strong>Word Count...</strong>: Opens a popup reporting detailed counts (total words, characters with/without spaces, and standard lines).</li>
+            <li><a href="filter_words.html">Filter Words</a> (<span class="shortcut">Ctrl+Shift+F</span>) — Sensory distance verbs (<em>saw, heard, felt, noticed</em>).</li>
+            <li><a href="emotion_catcher.html">Emotion Catcher</a> (<span class="shortcut">Ctrl+Shift+E</span>) — Abstract "told" emotions (<em>angry, terrified, sad</em>).</li>
+            <li><a href="passive_voice.html">Passive Voice</a> — Passive verb constructions (<em>was thrown, had been seen</em>).</li>
+            <li><a href="weak_modifiers.html">Weak Modifiers</a> (<span class="shortcut">Ctrl+Shift+W</span>) — Lazy qualifiers and <code>-ly</code> adverbs (<em>very, suddenly, slightly</em>).</li>
         </ul>
-        </main>
+
+        <h2>Rhythm &amp; Repetition</h2>
+        <ul>
+            <li><a href="rhythm_and_pacing.html">Rhythm &amp; Pacing</a> (<span class="shortcut">Ctrl+Shift+M</span>) — Sentence-length color heatmap.</li>
+            <li><a href="sentence_architecture.html">Sentence Architecture</a> (<span class="shortcut">Ctrl+Shift+A</span>) — Sentence opener patterns and consecutive stacks.</li>
+            <li><a href="sticky_sentences.html">Sticky Sentences</a> — Wordy sentences overloaded with structural glue words.</li>
+            <li><a href="crutch_words.html">Crutch Words</a> — Your personal watchlist of habitual gestures and pet phrases.</li>
+            <li><a href="proximity_echo_radar.html">Proximity Echo Radar</a> (<span class="shortcut">Ctrl+Shift+R</span>) — Repeated words/stems too close together.</li>
+            <li><a href="cliches.html">Cliches</a> — Overused fiction idioms and stock descriptions.</li>
+            <li><a href="redundancies.html">Redundancies</a> — Duplicate wording (<em>completely empty, past history</em>).</li>
+        </ul>
+
+        <h2>Copyedit / Mechanics</h2>
+        <ul>
+            <li><a href="dialogue_tags.html">Dialogue Tags</a> (<span class="shortcut">Ctrl+Shift+D</span>) — Adverbial tags and mispunctuated action beats.</li>
+            <li><a href="punctuation_mode.html">Punctuation</a> (<span class="shortcut">Ctrl+Shift+P</span>) — Unbalanced quotes, spaced dashes, loud punctuation.</li>
+            <li><a href="spell_checking.html">Spelling Checker</a> — Typos and 68+ contextual word-confusion rules.</li>
+            <li><a href="consistency.html">Consistency Checker</a> — Internal spelling, hyphenation, capitalization, and near-miss name conflicts.</li>
+        </ul>
+
+        <h2>Utilities</h2>
+        <ul>
+            <li><strong>Editor Off:</strong> Turns off the active analysis mode and clears its highlights.</li>
+            <li><strong>Refresh</strong> <span class="shortcut">F5</span>: Re-runs the active mode after you have made edits.</li>
+            <li><strong>Character / POV Names...</strong>: Opens your book-specific POV character names list (used by Filter Words, Echo Radar, Spellcheck, and Consistency Checker).</li>
+            <li><strong>Word Count...</strong>: Displays total words, characters, paragraphs, and estimated print page count.</li>
+            <li><a href="n_gram_scan.html">N-gram Scan</a>: Opens the companion drawer showing your most repeated single words, 2-word pairs, and 3-word triples.</li>
+        </ul>
+    </main>
 </body>
 </html>

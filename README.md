@@ -3,9 +3,9 @@
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v1.9.10/Editorial-Setup-1.9.10.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v1.9.10/Editorial-1.9.10-portable.zip
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v1.9.10
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.0/Editorial-Setup-2.0.0.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.0/Editorial-2.0.0-portable.zip
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.0
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
@@ -34,7 +34,11 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Spelling Checker & Word Confusion**: Highlights typos in red and contextual word confusions in blue using 68 fiction-focused rules plus bidirectional spaCy POS analysis (supporting curly apostrophes, case/tense preservation, custom dictionaries, POV names, instant zero-freeze dictionary/POV additions, and session rule ignores).
 - **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), optional mid-sentence capitalization (`Check Capitalization`), and optional near-miss proper-noun typos (`Check Near-Miss Names`, including POV-anchored matching for dictionary names like `Nita`/`Nina`). Right-click any conflict to fix one, standardize all in either direction (`A → B` or `B → A`), or highlight & heatmap every occurrence of that pair across the book.
 
-### Companion Tools & Manuscript Safety
+### Companion Tools, `.docx` Round-Trip & Manuscript Safety
+- **Native Word (`.docx`) Support & Lossless Round-Trip**: Open, revise, and save `.docx` manuscripts (including Scrivener exports) with in-place XML patching that leaves unmodified paragraphs, headers, footers, page setup, footnotes, and section breaks intact—backed by automatic `.bak` safety backups on every save.
+- **Simple View & Formatted View**: Toggle **View → Formatted View** to switch between distraction-free flat text (with all underlying formatting preserved) and rich formatting controls (fonts, sizes, bold/italic/underline/strikethrough, text colors, 5 highlight colors, alignment, headings `H1`–`H3`, and Word comments/notes) with proportional zoom and full format-aware Undo/Redo.
+- **Rich Copy & Paste (`CF_HTML`)**: Copy and paste formatted prose seamlessly between Editorial, Word, Scrivener, and Google Docs, or use **Edit → Paste Plain Text (`Ctrl+Shift+V`)**.
+- **Recent Files**: Quickly reopen recent manuscripts from `File → Recent Files`.
 - **N-gram Scan**: Analyzes overused single words, word pairs, and word triples in a persistent companion drawer. Clicking any phrase highlights all matches and plots occurrence ticks in the left density gutter.
 - **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript so separate books never cross-contaminate.
 - **Silent Auto-Save & Crash Recovery**: Periodically writes local recovery snapshots every 60 seconds and saves files atomically, prompting to restore unsaved work after unexpected shutdowns.

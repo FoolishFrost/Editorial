@@ -70,6 +70,32 @@ from mode_crutch_words import (
 )
 from project_settings import load_project_settings, save_project_settings
 from autosave_subsystem import AutosaveSubsystem
+from docx_subsystem import (
+    ALIGN_TAGS,
+    COLOR_TAG_PREFIX,
+    DOC_HIGHLIGHT_TO_WD,
+    FONT_TAG_PREFIX,
+    HEADING_TAGS,
+    INLINE_FORMAT_TAGS,
+    SIZE_TAG_PREFIX,
+    DocxNote,
+    DocxSession,
+    ParagraphLoadData,
+    decode_color_tag,
+    decode_font_tag,
+    decode_size_tag,
+    encode_color_tag,
+    encode_font_tag,
+    encode_size_tag,
+    is_inline_format_tag,
+)
+from clipboard_subsystem import (
+    RichClipboardData,
+    html_to_rich_data,
+    read_clipboard_html,
+    rich_data_to_html_fragment,
+    write_clipboard_rich,
+)
 
 
 
@@ -151,6 +177,22 @@ class EditorialApp:
 
         self.current_file: str | None = None
         self._doc_title_name: str = "Untitled"
+        self._docx_session: DocxSession | None = None
+        self._formatted_view_var = tk.BooleanVar(value=False)
+        self._show_doc_highlights_var = tk.BooleanVar(value=True)
+        self._active_highlight_tag: str = "doc_hl_yellow"
+        self._active_text_color_hex: str = "C0392B"
+        self._doc_notes: dict[str, dict[str, str]] = {}
+        self._doc_note_seq: int = 0
+        self._format_icons: dict[str, tk.PhotoImage] = {}
+        self._dynamic_fmt_fonts: dict[tuple[str, int, str, str], tkfont.Font] = {}
+        self._dynamic_fmt_tags: set[str] = set()
+        self._vis_font_tags: dict[str, tuple[str | None, int | None, bool, bool]] = {}
+        self._undo_timeline: list[tuple[str, Any]] = []
+        self._redo_timeline: list[tuple[str, Any]] = []
+        self._in_undo_redo: bool = False
+        self._text_undo_mode: str | None = None
+        self._recent_files: list[str] = []
         self.filter_active: bool = False
         self._filter_update_needed: bool = False
         self._weak_update_needed: bool = False
@@ -355,6 +397,9 @@ class EditorialApp:
         fm = tk.Menu(bar, **cfg)
         fm.add_command(label="New",       command=self.new_file,     accelerator="Ctrl+N")
         fm.add_command(label="Open…",     command=self.open_file,    accelerator="Ctrl+O")
+        self._recent_menu = tk.Menu(fm, **cfg)
+        fm.add_cascade(label="Open Recent", menu=self._recent_menu)
+        self._rebuild_recent_files_menu()
         fm.add_command(label="Save",      command=self.save_file,    accelerator="Ctrl+S")
         fm.add_command(label="Save As…",  command=self.save_file_as, accelerator="Ctrl+Shift+S")
         fm.add_separator()
@@ -368,9 +413,10 @@ class EditorialApp:
         em.add_command(label="Undo",       command=self._undo,      accelerator="Ctrl+Z")
         em.add_command(label="Redo",       command=self._redo,      accelerator="Ctrl+Y")
         em.add_separator()
-        em.add_command(label="Cut",        command=self.cut,        accelerator="Ctrl+X")
-        em.add_command(label="Copy",       command=self.copy,       accelerator="Ctrl+C")
-        em.add_command(label="Paste",      command=self.paste,      accelerator="Ctrl+V")
+        em.add_command(label="Cut",              command=self.cut,        accelerator="Ctrl+X")
+        em.add_command(label="Copy",             command=self.copy,       accelerator="Ctrl+C")
+        em.add_command(label="Paste",            command=self.paste,      accelerator="Ctrl+V")
+        em.add_command(label="Paste Plain Text", command=self.paste_plain, accelerator="Ctrl+Shift+V")
         em.add_separator()
         em.add_command(label="Select All", command=self.select_all, accelerator="Ctrl+A")
         em.add_separator()
@@ -378,6 +424,48 @@ class EditorialApp:
         em.add_command(label="Replace…",   command=lambda: self.show_find_dialog(show_replace=True),
                    accelerator="Ctrl+H")
         bar.add_cascade(label="Edit", menu=em)
+
+        # Format -------------------------------------------------------------
+        fmtm = tk.Menu(bar, **cfg)
+        fmtm.add_command(label="Bold",          command=lambda: self._toggle_inline_format("fmt_bold"),      accelerator="Ctrl+B")
+        fmtm.add_command(label="Italic",        command=lambda: self._toggle_inline_format("fmt_italic"),    accelerator="Ctrl+I")
+        fmtm.add_command(label="Underline",     command=lambda: self._toggle_inline_format("fmt_underline"), accelerator="Ctrl+U")
+        fmtm.add_command(label="Strikethrough", command=lambda: self._toggle_inline_format("fmt_strike"))
+        fmtm.add_separator()
+        fmtm.add_command(label="Align Left",    command=lambda: self._set_paragraph_alignment("left"))
+        fmtm.add_command(label="Align Center",  command=lambda: self._set_paragraph_alignment("center"))
+        fmtm.add_command(label="Align Right",   command=lambda: self._set_paragraph_alignment("right"))
+        fmtm.add_separator()
+        hlm = tk.Menu(fmtm, **cfg)
+        for hl_label, hl_tag in (
+            ("Yellow", "doc_hl_yellow"),
+            ("Cyan",   "doc_hl_cyan"),
+            ("Green",  "doc_hl_green"),
+            ("Pink",   "doc_hl_pink"),
+            ("Gray",   "doc_hl_gray"),
+        ):
+            hlm.add_command(label=hl_label, command=lambda t=hl_tag: self._apply_highlight_color(t))
+        hlm.add_separator()
+        hlm.add_command(label="Clear Highlight", command=self._clear_selection_doc_highlights)
+        fmtm.add_cascade(label="Highlight Color", menu=hlm)
+        tcm = tk.Menu(fmtm, **cfg)
+        for tc_label, tc_hex in (
+            ("Default (Auto)", ""),
+            ("Red",            "C0392B"),
+            ("Blue",           "1F618D"),
+            ("Green",          "1E8449"),
+            ("Purple",         "6C3483"),
+            ("Orange",         "CA6F1E"),
+            ("Gray",           "5D6D7E"),
+        ):
+            tcm.add_command(label=tc_label, command=lambda h=tc_hex: self._apply_text_color(h))
+        fmtm.add_cascade(label="Text Color", menu=tcm)
+        fmtm.add_separator()
+        fmtm.add_command(label="Add / Edit Note…", command=self._add_or_edit_note, accelerator="Ctrl+Alt+M")
+        fmtm.add_command(label="Remove Note",      command=self._remove_note_at_cursor)
+        self._menubar = bar
+        self._format_menu = fmtm
+        self._format_menu_visible: bool = False
 
         # View ---------------------------------------------------------------
         vm = tk.Menu(bar, **cfg)
@@ -389,6 +477,13 @@ class EditorialApp:
         vm.add_checkbutton(label="Indent First Line",
                    variable=self._indent_first_line_var,
                    command=self._toggle_first_line_indent)
+        vm.add_separator()
+        vm.add_checkbutton(label="Formatted View",
+                   variable=self._formatted_view_var,
+                   command=self._toggle_formatted_view)
+        vm.add_checkbutton(label="Show Document Highlights",
+                   variable=self._show_doc_highlights_var,
+                   command=self._refresh_doc_highlight_visibility)
         vm.add_separator()
         vm.add_command(label="Zoom In",  command=self._zoom_in,  accelerator="Ctrl+=")
         vm.add_command(label="Zoom Out", command=self._zoom_out, accelerator="Ctrl+-")
@@ -555,7 +650,7 @@ class EditorialApp:
         hm.add_command(label="About Editorial", command=self.show_about_dialog)
         bar.add_cascade(label="Help", menu=hm)
 
-        self._menus: list[tk.Menu] = [fm, em, vm, pm, tm, hm]
+        self._menus: list[tk.Menu] = [fm, em, fmtm, vm, pm, tm, hm]
         self._tools_menu = tm
 
         self.root.config(menu=bar)
@@ -979,6 +1074,24 @@ class EditorialApp:
         )
         self._ngram_btn.pack(side=tk.RIGHT, padx=(6, 8))
 
+        self._view_mode_btn = tk.Button(
+            self._toolbar,
+            text="Simple View",
+            command=self._cycle_view_mode,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        ToolTip(self._view_mode_btn, "Toggle between Simple View (dark drafting) and Formatted View (rich layout)")
+        self._view_mode_btn.pack(side=tk.RIGHT, padx=(4, 2))
+
         self._filter_refresh_btn = tk.Button(
             self._toolbar,
             text="Refresh",
@@ -997,6 +1110,364 @@ class EditorialApp:
         ToolTip(self._filter_refresh_btn, "Refresh active mode (F5)")
 
         self._sync_editor_mode_ui()
+        self._build_format_bar()
+
+    @staticmethod
+    def _make_icon_photo(rows: list[str], palette: dict[str, str]) -> tk.PhotoImage:
+        h = len(rows)
+        w = max((len(r) for r in rows), default=16)
+        img = tk.PhotoImage(width=w, height=h)
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                col = palette.get(ch)
+                if col:
+                    img.put(col, (x, y))
+        return img
+
+    def _build_format_icons(self) -> None:
+        fg = TEXT
+        hl_swatch_map = {
+            "doc_hl_yellow": "#f9e2af",
+            "doc_hl_cyan":   "#89dceb",
+            "doc_hl_green":  "#a6e3a1",
+            "doc_hl_pink":   "#f5c2e7",
+            "doc_hl_gray":   "#9399b2",
+        }
+        swatch = hl_swatch_map.get(self._active_highlight_tag, "#f9e2af")
+
+        self._format_icons["align_left"] = self._make_icon_photo(
+            [
+                "................",
+                ".##############.",
+                ".##############.",
+                "................",
+                ".#########......",
+                ".#########......",
+                "................",
+                ".#############..",
+                ".#############..",
+                "................",
+                ".########.......",
+                ".########.......",
+                "................",
+                ".###########....",
+                ".###########....",
+                "................",
+            ],
+            {"#": fg},
+        )
+        self._format_icons["align_center"] = self._make_icon_photo(
+            [
+                "................",
+                ".##############.",
+                ".##############.",
+                "................",
+                "...##########...",
+                "...##########...",
+                "................",
+                "..############..",
+                "..############..",
+                "................",
+                "....########....",
+                "....########....",
+                "................",
+                "..############..",
+                "..############..",
+                "................",
+            ],
+            {"#": fg},
+        )
+        self._format_icons["align_right"] = self._make_icon_photo(
+            [
+                "................",
+                ".##############.",
+                ".##############.",
+                "................",
+                "......#########.",
+                "......#########.",
+                "................",
+                "..#############.",
+                "..#############.",
+                "................",
+                ".......########.",
+                ".......########.",
+                "................",
+                "....###########.",
+                "....###########.",
+                "................",
+            ],
+            {"#": fg},
+        )
+        self._format_icons["highlight"] = self._make_icon_photo(
+            [
+                ".........###....",
+                "........#####...",
+                ".......#######..",
+                "......#######...",
+                ".....#######....",
+                "....#######.....",
+                "...#######......",
+                "..#######.......",
+                "..######........",
+                "..####..........",
+                "..##............",
+                "................",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                "................",
+            ],
+            {"#": fg, "S": swatch},
+        )
+        self._format_icons["clear_hl"] = self._make_icon_photo(
+            [
+                "................",
+                "..XX........XX..",
+                "...XX......XX...",
+                "....XX....XX....",
+                ".....XX..XX.....",
+                "......XXXX......",
+                ".......XX.......",
+                "......XXXX......",
+                ".....XX..XX.....",
+                "....XX....XX....",
+                "...XX......XX...",
+                "..XX........XX..",
+                ".##############.",
+                ".##############.",
+                "................",
+                "................",
+            ],
+            {"#": TEXT_SUBTLE, "X": RED_FG},
+        )
+        self._format_icons["note"] = self._make_icon_photo(
+            [
+                "................",
+                "..############..",
+                ".#............#.",
+                ".#.##########.#.",
+                ".#............#.",
+                ".#.########...#.",
+                ".#............#.",
+                ".#.######.....#.",
+                ".#............#.",
+                "..#####..#####..",
+                "......#.#.......",
+                "......##........",
+                "......#.........",
+                "................",
+                "................",
+                "................",
+            ],
+            {"#": "#f9e2af"},
+        )
+        self._update_text_color_icon()
+
+    def _update_text_color_icon(self) -> None:
+        swatch = f"#{self._active_text_color_hex}" if self._active_text_color_hex else TEXT
+        self._format_icons["text_color"] = self._make_icon_photo(
+            [
+                "................",
+                ".......##.......",
+                "......####......",
+                ".....##..##.....",
+                ".....##..##.....",
+                "....##....##....",
+                "....########....",
+                "...##......##...",
+                "...##......##...",
+                "..##........##..",
+                "................",
+                "................",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                "................",
+            ],
+            {"#": TEXT, "S": swatch},
+        )
+        if hasattr(self, "_tc_main_btn"):
+            self._tc_main_btn.config(image=self._format_icons["text_color"])
+
+    def _build_format_bar(self) -> None:
+        """Standard word-processor formatting bar shown below the toolbar in Formatted View."""
+        fbar = tk.Frame(self.root, bg=BG_SURFACE, height=34)
+        fbar.pack_propagate(False)
+        self._format_bar = fbar
+        self._build_format_icons()
+
+        # 1. Font Family & Font Size comboboxes (standard Word / Docs placement)
+        self._fmt_font_var = tk.StringVar(value="Georgia")
+        self._fmt_font_combo = ttk.Combobox(
+            fbar,
+            textvariable=self._fmt_font_var,
+            values=[
+                "Georgia",
+                "Times New Roman",
+                "Garamond",
+                "Palatino Linotype",
+                "Calibri",
+                "Arial",
+                "Verdana",
+                "Consolas",
+                "Courier New",
+            ],
+            state="readonly",
+            width=15,
+        )
+        self._fmt_font_combo.pack(side=tk.LEFT, padx=(10, 4), pady=4)
+        self._fmt_font_combo.bind("<<ComboboxSelected>>", self._on_fmt_font_selected)
+        ToolTip(self._fmt_font_combo, "Font family for selected text")
+
+        self._fmt_size_var = tk.StringVar(value="13")
+        self._fmt_size_combo = ttk.Combobox(
+            fbar,
+            textvariable=self._fmt_size_var,
+            values=["8", "9", "10", "11", "12", "13", "14", "16", "18", "20", "24", "28", "36"],
+            state="readonly",
+            width=4,
+        )
+        self._fmt_size_combo.pack(side=tk.LEFT, padx=(0, 4), pady=4)
+        self._fmt_size_combo.bind("<<ComboboxSelected>>", self._on_fmt_size_selected)
+        ToolTip(self._fmt_size_combo, "Font size (pt) for selected text")
+
+        tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
+
+        # 2. Inline Style: B, I, U, S
+        bkw = dict(
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=3,
+            cursor="hand2",
+        )
+        btn_b = tk.Button(fbar, text="B", font=("Segoe UI", 9, "bold"), command=lambda: self._toggle_inline_format("fmt_bold"), **bkw)
+        btn_b.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_b, "Bold (Ctrl+B)")
+
+        btn_i = tk.Button(fbar, text="I", font=("Segoe UI", 9, "italic"), command=lambda: self._toggle_inline_format("fmt_italic"), **bkw)
+        btn_i.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_i, "Italic (Ctrl+I)")
+
+        btn_u = tk.Button(fbar, text="U", font=("Segoe UI", 9, "underline"), command=lambda: self._toggle_inline_format("fmt_underline"), **bkw)
+        btn_u.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_u, "Underline (Ctrl+U)")
+
+        btn_s = tk.Button(fbar, text="S", font=("Segoe UI", 9, "overstrike"), command=lambda: self._toggle_inline_format("fmt_strike"), **bkw)
+        btn_s.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_s, "Strikethrough")
+
+        tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
+
+        # 3. Text Color & Highlight Color pickers
+        ikw = dict(
+            bg=BG_OVERLAY,
+            activebackground=ACCENT,
+            relief="flat",
+            bd=0,
+            padx=5,
+            pady=3,
+            cursor="hand2",
+        )
+        self._tc_main_btn = tk.Button(
+            fbar,
+            image=self._format_icons["text_color"],
+            command=lambda: self._apply_text_color(self._active_text_color_hex),
+            **ikw,
+        )
+        self._tc_main_btn.pack(side=tk.LEFT, padx=(2, 0))
+        ToolTip(self._tc_main_btn, "Apply active text color to selection")
+
+        self._tc_picker_btn = tk.Button(
+            fbar,
+            text="\u25be",
+            font=("Segoe UI", 8),
+            command=self._show_text_color_menu,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=3,
+            pady=3,
+            cursor="hand2",
+        )
+        self._tc_picker_btn.pack(side=tk.LEFT, padx=(0, 4))
+        ToolTip(self._tc_picker_btn, "Choose text color")
+
+        self._hl_main_btn = tk.Button(
+            fbar,
+            image=self._format_icons["highlight"],
+            command=lambda: self._toggle_doc_highlight(self._active_highlight_tag),
+            **ikw,
+        )
+        self._hl_main_btn.pack(side=tk.LEFT, padx=(2, 0))
+        ToolTip(self._hl_main_btn, "Toggle active highlight color on selection")
+
+        self._hl_picker_btn = tk.Button(
+            fbar,
+            text="\u25be",
+            font=("Segoe UI", 8),
+            command=self._show_highlight_color_menu,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=3,
+            pady=3,
+            cursor="hand2",
+        )
+        self._hl_picker_btn.pack(side=tk.LEFT, padx=(0, 2))
+        ToolTip(self._hl_picker_btn, "Choose highlight color (Yellow, Cyan, Green, Pink, Gray)")
+
+        btn_chl = tk.Button(fbar, image=self._format_icons["clear_hl"], command=self._clear_selection_doc_highlights, **ikw)
+        btn_chl.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_chl, "Clear highlight from selection")
+
+        tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
+
+        # 4. Paragraph Alignment
+        btn_al = tk.Button(fbar, image=self._format_icons["align_left"], command=lambda: self._set_paragraph_alignment("left"), **ikw)
+        btn_al.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_al, "Align Left")
+
+        btn_ac = tk.Button(fbar, image=self._format_icons["align_center"], command=lambda: self._set_paragraph_alignment("center"), **ikw)
+        btn_ac.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_ac, "Align Center (headings / *** scene breaks)")
+
+        btn_ar = tk.Button(fbar, image=self._format_icons["align_right"], command=lambda: self._set_paragraph_alignment("right"), **ikw)
+        btn_ar.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_ar, "Align Right")
+
+        tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
+
+        # 5. Notes & Highlight Visibility
+        btn_note = tk.Button(fbar, image=self._format_icons["note"], command=self._add_or_edit_note, **ikw)
+        btn_note.pack(side=tk.LEFT, padx=2)
+        ToolTip(btn_note, "Add or edit a note / Word comment on selected text (Ctrl+Alt+M)")
+
+        tk.Checkbutton(
+            fbar,
+            text="Show Highlights",
+            variable=self._show_doc_highlights_var,
+            command=self._refresh_doc_highlight_visibility,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 8),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(10, 4))
 
     # --------------------------------------------------------------- editor
 
@@ -1206,7 +1677,7 @@ class EditorialApp:
             insertbackground=ACCENT,
             selectbackground=ACCENT, selectforeground=BG,
             font=self._editor_font,
-            undo=True, maxundo=-1,
+            undo=True, maxundo=-1, autoseparators=False,
             wrap=tk.WORD,
             padx=22, pady=14,
             relief="flat", bd=0,
@@ -1220,6 +1691,8 @@ class EditorialApp:
         # Tag styles for each filter category
         self.text.tag_configure("filter_red",
                                 background=RED_BG, foreground=RED_FG)
+        # Document rich-formatting tags (configured & layered below analysis highlights)
+        self._init_document_format_tags()
         self.text.tag_configure(
             "filter_purple",
             background=PURPLE_BG,
@@ -1958,55 +2431,78 @@ class EditorialApp:
                 except tk.TclError:
                     pass
 
-            # Selection fallback: allow adding a selected word/phrase (1-5 words) to Editorial lists
+            # Document Note / Word Comment right-click menu (Formatted View only)
+            if self._formatted_view_var.get():
+                note_tag = next((t for t in tags if t.startswith("doc_note_")), None)
+                if note_tag and note_tag in self._doc_notes:
+                    note_info = self._doc_notes[note_tag]
+                    preview = note_info.get("text", "").replace("\n", " ").strip()
+                    if len(preview) > 60:
+                        preview = preview[:57] + "..."
+                    author = note_info.get("author", "Editorial")
+                    menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                    menu.add_command(label=f"Note ({author}): {preview}", state="disabled")
+                    menu.add_separator()
+                    menu.add_command(label="Edit Note\u2026", command=lambda nt=note_tag: self._open_note_dialog(note_tag=nt))
+                    menu.add_command(label="Remove Note", command=lambda nt=note_tag: self._remove_note_by_tag(nt))
+                    menu.tk_popup(event.x_root, event.y_root)
+                    return
+
+            # Selection fallback: allow adding a selected word/phrase to Editorial lists (and Add Note in Formatted View)
             try:
                 if self.text.tag_ranges(tk.SEL):
                     sel_text = self.text.get(tk.SEL_FIRST, tk.SEL_LAST).strip()
                     words_in_sel = sel_text.split()
-                    if sel_text and "\n" not in sel_text and 1 <= len(words_in_sel) <= 5 and len(sel_text) <= 45:
+                    in_formatted = bool(self._formatted_view_var.get())
+                    can_add_list = bool(sel_text and "\n" not in sel_text and 1 <= len(words_in_sel) <= 5 and len(sel_text) <= 45)
+                    if sel_text and (in_formatted or can_add_list):
                         menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
-                        is_single = len(words_in_sel) == 1
-
-                        if "," not in sel_text and len(words_in_sel) <= 3:
+                        if in_formatted:
+                            menu.add_command(label="Add Note\u2026", command=self._add_or_edit_note)
+                            if can_add_list:
+                                menu.add_separator()
+                        if can_add_list:
+                            is_single = len(words_in_sel) == 1
+                            if "," not in sel_text and len(words_in_sel) <= 3:
+                                menu.add_command(
+                                    label=f"Add '{sel_text}' to POV Names",
+                                    command=lambda w=sel_text: self._add_to_pov_names(w),
+                                )
+                            if is_single:
+                                menu.add_command(
+                                    label=f"Add '{sel_text}' to Custom Dictionary",
+                                    command=lambda w=sel_text: self._add_to_dictionary(w),
+                                )
                             menu.add_command(
-                                label=f"Add '{sel_text}' to POV Names",
-                                command=lambda w=sel_text: self._add_to_pov_names(w),
+                                label=f"Add '{sel_text}' to Crutch Words",
+                                command=lambda w=sel_text: self._add_to_crutch_words(w),
                             )
-                        if is_single:
-                            menu.add_command(
-                                label=f"Add '{sel_text}' to Custom Dictionary",
-                                command=lambda w=sel_text: self._add_to_dictionary(w),
-                            )
-                        menu.add_command(
-                            label=f"Add '{sel_text}' to Crutch Words",
-                            command=lambda w=sel_text: self._add_to_crutch_words(w),
-                        )
 
-                        more = tk.Menu(menu, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
-                        if is_single:
-                            more.add_command(
-                                label="Filter Words",
-                                command=lambda w=sel_text: self._add_to_custom_mode_list("filter_words.txt", w),
-                            )
-                            more.add_command(
-                                label="Emotion Catcher",
-                                command=lambda w=sel_text: self._add_to_custom_mode_list("emotions.txt", w),
-                            )
-                            more.add_command(
-                                label="Sticky Glue Words",
-                                command=lambda w=sel_text: self._add_to_custom_mode_list("glue_words.txt", w),
-                            )
-                        else:
-                            more.add_command(
-                                label="Cliches",
-                                command=lambda w=sel_text: self._add_to_custom_mode_list("cliches.txt", w),
-                            )
-                            more.add_command(
-                                label="Redundancies",
-                                command=lambda w=sel_text: self._add_to_custom_mode_list("redundancies.txt", w),
-                            )
-                        menu.add_separator()
-                        menu.add_cascade(label=f"Add '{sel_text}' to Other List", menu=more)
+                            more = tk.Menu(menu, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                            if is_single:
+                                more.add_command(
+                                    label="Filter Words",
+                                    command=lambda w=sel_text: self._add_to_custom_mode_list("filter_words.txt", w),
+                                )
+                                more.add_command(
+                                    label="Emotion Catcher",
+                                    command=lambda w=sel_text: self._add_to_custom_mode_list("emotions.txt", w),
+                                )
+                                more.add_command(
+                                    label="Sticky Glue Words",
+                                    command=lambda w=sel_text: self._add_to_custom_mode_list("glue_words.txt", w),
+                                )
+                            else:
+                                more.add_command(
+                                    label="Cliches",
+                                    command=lambda w=sel_text: self._add_to_custom_mode_list("cliches.txt", w),
+                                )
+                                more.add_command(
+                                    label="Redundancies",
+                                    command=lambda w=sel_text: self._add_to_custom_mode_list("redundancies.txt", w),
+                                )
+                            menu.add_separator()
+                            menu.add_cascade(label=f"Add '{sel_text}' to Other List", menu=more)
                         menu.tk_popup(event.x_root, event.y_root)
             except tk.TclError:
                 pass
@@ -2267,13 +2763,12 @@ class EditorialApp:
         )
 
         try:
-            self.text.edit_separator()
+            self._begin_atomic_text_undo()
             for s_idx, e_idx in unique_spans:
                 orig = self.text.get(s_idx, e_idx)
                 repl = pref_form if category == "capitalization" else preserve_case(orig, pref_form)
-                self.text.delete(s_idx, e_idx)
-                self.text.insert(s_idx, repl)
-            self.text.edit_separator()
+                self._replace_preserving_format(s_idx, e_idx, repl)
+            self._end_atomic_text_undo()
             self._update_status()
             self._update_word_char_count()
             self._apply_first_line_indent()
@@ -2502,10 +2997,25 @@ class EditorialApp:
         self._sync_editor_mode_ui()
         self._request_density_redraw()
 
+    def _replace_preserving_format(self, start: str, end: str, new_text: str) -> None:
+        """Replace text in [start, end) while preserving any inline format & doc highlight tags."""
+        preserved_tags = [
+            t for t in self.text.tag_names(start)
+            if is_inline_format_tag(t) or t == "fmt_bold_italic" or t.startswith("vis_font_")
+        ]
+        self.text.delete(start, end)
+        self.text.insert(start, new_text)
+        if preserved_tags and new_text:
+            new_end = f"{start} + {len(new_text)}c"
+            for t in preserved_tags:
+                self.text.tag_add(t, start, new_end)
+            self._sync_visual_fonts(start, new_end)
+
     def _apply_suggestion(self, start: str, end: str, new_text: str) -> None:
         try:
-            self.text.delete(start, end)
-            self.text.insert(start, new_text)
+            self._begin_atomic_text_undo()
+            self._replace_preserving_format(start, end, new_text)
+            self._end_atomic_text_undo()
             self._mark_active_mode_needs_update()
             self._update_status()
             self._update_word_char_count()
@@ -2787,6 +3297,32 @@ class EditorialApp:
         root.bind("<Control-Shift-M>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_PACING))
         root.bind("<Control-f>",       lambda _e: self.show_find_dialog())
         root.bind("<Control-h>",       lambda _e: self.show_find_dialog(show_replace=True))
+        # Bind inline formatting directly on self.text so Tk's built-in Text bindings
+        # (e.g. Ctrl+I inserting Tab, Ctrl+B moving cursor back) are intercepted cleanly.
+        for seq, tag in (
+            ("<Control-b>", "fmt_bold"),
+            ("<Control-B>", "fmt_bold"),
+            ("<Control-i>", "fmt_italic"),
+            ("<Control-I>", "fmt_italic"),
+            ("<Control-u>", "fmt_underline"),
+            ("<Control-U>", "fmt_underline"),
+        ):
+            self.text.bind(seq, lambda _e, t=tag: (self._toggle_inline_format(t), "break")[1])
+        self.text.bind("<Control-Alt-m>", lambda _e: (self._add_or_edit_note(), "break")[1])
+        self.text.bind("<Control-Alt-M>", lambda _e: (self._add_or_edit_note(), "break")[1])
+        for seq in ("<Control-z>", "<Control-Z>"):
+            self.text.bind(seq, lambda _e: (self._undo(), "break")[1])
+        for seq in ("<Control-y>", "<Control-Y>"):
+            self.text.bind(seq, lambda _e: (self._redo(), "break")[1])
+        for seq in ("<Control-c>", "<Control-C>"):
+            self.text.bind(seq, lambda _e: (self.copy(), "break")[1])
+        for seq in ("<Control-x>", "<Control-X>"):
+            self.text.bind(seq, lambda _e: (self.cut(), "break")[1])
+        self.text.bind("<Control-v>", lambda _e: (self.paste(), "break")[1])
+        self.text.bind("<Control-Shift-V>", lambda _e: (self.paste_plain(), "break")[1])
+        self.text.bind("<Control-Shift-v>", lambda _e: (self.paste_plain(), "break")[1])
+        self.text.bind("<KeyPress>", self._on_text_edit_key, add="+")
+        self.text.bind("<Button-1>", self._break_text_undo_group, add="+")
         root.bind("<Control-equal>",   lambda _e: self._zoom_in())
         root.bind("<Control-minus>",   lambda _e: self._zoom_out())
         root.protocol("WM_DELETE_WINDOW", self.quit_app)
@@ -2813,10 +3349,15 @@ class EditorialApp:
         if not self._confirm_discard():
             return
         self._autosave.clear_snapshot(self.current_file)
+        self._docx_session = None
         self.text.delete("1.0", tk.END)
+        self._clear_document_format_tags()
         self._clear_pacing_highlights()
         self._apply_first_line_indent()
         self.text.edit_reset()
+        self._undo_timeline.clear()
+        self._redo_timeline.clear()
+        self._text_undo_mode = None
         self.text.edit_modified(False)
         self.current_file = None
         self._consistency_ignored_groups.clear()
@@ -2828,17 +3369,92 @@ class EditorialApp:
         if not self._confirm_discard():
             return
         path = filedialog.askopenfilename(
-            filetypes=[("Text files", "*.txt"),
-                       ("Markdown",   "*.md"),
-                       ("All files",  "*.*")])
+            filetypes=[("Documents",      "*.docx *.txt *.md"),
+                       ("Word Document",  "*.docx"),
+                       ("Text files",     "*.txt"),
+                       ("Markdown",       "*.md"),
+                       ("All files",      "*.*")])
         if not path:
             return
-        try:
-            with open(path, encoding="utf-8") as fh:
-                content = fh.read()
-        except OSError as exc:
-            messagebox.showerror("Open Error", str(exc))
+        self._open_file_path(path)
+
+    def _open_recent_file(self, path: str) -> None:
+        if not os.path.exists(path):
+            messagebox.showwarning(
+                "File Not Found",
+                f"This recent file could not be found:\n{path}\n\nIt will be removed from Open Recent.",
+            )
+            norm = os.path.normcase(os.path.abspath(path))
+            self._recent_files = [
+                p for p in self._recent_files
+                if os.path.normcase(os.path.abspath(p)) != norm
+            ]
+            self._rebuild_recent_files_menu()
+            self._save_user_settings()
             return
+        if not self._confirm_discard():
+            return
+        self._open_file_path(path)
+
+    def _record_recent_file(self, path: str) -> None:
+        if not path:
+            return
+        abs_path = os.path.abspath(path)
+        norm = os.path.normcase(abs_path)
+        updated = [abs_path] + [
+            p for p in self._recent_files
+            if os.path.normcase(os.path.abspath(p)) != norm
+        ]
+        self._recent_files = updated[:10]
+        self._rebuild_recent_files_menu()
+        self._save_user_settings()
+
+    def _clear_recent_files(self) -> None:
+        self._recent_files.clear()
+        self._rebuild_recent_files_menu()
+        self._save_user_settings()
+
+    def _rebuild_recent_files_menu(self) -> None:
+        if not hasattr(self, "_recent_menu"):
+            return
+        try:
+            self._recent_menu.delete(0, tk.END)
+        except tk.TclError:
+            return
+        if not self._recent_files:
+            self._recent_menu.add_command(label="(No Recent Files)", state=tk.DISABLED)
+            return
+        for idx, fpath in enumerate(self._recent_files[:10], start=1):
+            base = os.path.basename(fpath)
+            parent = os.path.dirname(fpath)
+            if len(parent) > 42:
+                parent = "…" + parent[-41:]
+            label = f"{idx}. {base}   ({parent})" if parent else f"{idx}. {base}"
+            self._recent_menu.add_command(
+                label=label,
+                command=lambda p=fpath: self._open_recent_file(p),
+            )
+        self._recent_menu.add_separator()
+        self._recent_menu.add_command(label="Clear Recent Files", command=self._clear_recent_files)
+
+    def _open_file_path(self, path: str) -> None:
+        is_docx = path.lower().endswith(".docx")
+        docx_session: DocxSession | None = None
+        docx_paragraphs: list[ParagraphLoadData] | None = None
+        if is_docx:
+            try:
+                docx_session, docx_paragraphs = DocxSession.load(path)
+                content = "\n".join(p.text for p in docx_paragraphs)
+            except Exception as exc:
+                messagebox.showerror("Open Error", f"Could not open Word document:\n{exc}")
+                return
+        else:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    content = fh.read()
+            except OSError as exc:
+                messagebox.showerror("Open Error", str(exc))
+                return
 
         restored_from_autosave = False
         recovery = self._autosave.has_newer_recovery(path, disk_content=content)
@@ -2852,23 +3468,41 @@ class EditorialApp:
             if restore:
                 content = str(recovery["content"])
                 restored_from_autosave = True
+                docx_paragraphs = None  # recovered plain text supersedes loaded runs
             else:
                 self._autosave.clear_snapshot(path)
 
+        self._docx_session = docx_session
         self.text.delete("1.0", tk.END)
-        self.text.insert("1.0", content)
+        self._clear_document_format_tags()
+        if docx_paragraphs is not None:
+            self._apply_docx_paragraphs_to_editor(docx_paragraphs)
+        else:
+            self.text.insert("1.0", content)
         self._clear_pacing_highlights()
         self._apply_first_line_indent()
+        self._refresh_doc_highlight_visibility()
         self.text.edit_reset()
+        self._undo_timeline.clear()
+        self._redo_timeline.clear()
+        self._text_undo_mode = None
         self.text.edit_modified(restored_from_autosave)
         self.current_file = path
         self._consistency_ignored_groups.clear()
         self._load_user_settings()
         self._apply_project_settings_for_file(path)
+        self._record_recent_file(path)
         self._set_title(os.path.basename(path))
         self._update_status()
         self._update_word_char_count()
         self._redraw_lineno()
+        if docx_session is not None and self.root.winfo_viewable():
+            warn_lines = docx_session.warnings.summary_lines()
+            if warn_lines:
+                messagebox.showinfo(
+                    "Word Document Notes",
+                    "\n".join(f"• {line}" for line in warn_lines),
+                )
         if self._weak_mod_active:
             self.refresh_weak_modifiers()
         if self.filter_active:
@@ -2969,6 +3603,7 @@ class EditorialApp:
         self._editor_mode_label_var.set(self._mode_to_label.get(mode, "Editor Off"))
         self._update_status_legend()
         self._refresh_tools_mode_markers()
+        self._refresh_doc_highlight_visibility()
 
         if self._tools_menu is not None and self._tools_refresh_index is not None:
             refresh_state = "disabled" if mode == EDITOR_MODE_OFF else "normal"
@@ -3421,15 +4056,65 @@ class EditorialApp:
             self.save_file_as()
 
     def save_file_as(self) -> None:
-        path = filedialog.asksaveasfilename(
-            defaultextension=".txt",
-            filetypes=[("Text files", "*.txt"),
-                       ("Markdown",   "*.md"),
-                       ("All files",  "*.*")])
-        if path:
-            self._write(path)
-            self.current_file = path
-            self._set_title(os.path.basename(path))
+        is_docx = self._docx_session is not None or (
+            bool(self.current_file) and self.current_file.lower().endswith(".docx")
+        )
+        if is_docx:
+            filetypes = [
+                ("Word Document", "*.docx"),
+                ("Text files",    "*.txt"),
+                ("Markdown",      "*.md"),
+                ("All files",     "*.*"),
+            ]
+        else:
+            filetypes = [
+                ("Text files",    "*.txt"),
+                ("Word Document", "*.docx"),
+                ("Markdown",      "*.md"),
+                ("All files",     "*.*"),
+            ]
+
+        dlg_kwargs: dict[str, object] = {
+            "defaultextension": "",
+            "filetypes": filetypes,
+        }
+        if self.current_file:
+            dlg_kwargs["initialdir"] = os.path.dirname(self.current_file)
+            stem, _ext = os.path.splitext(os.path.basename(self.current_file))
+            if stem:
+                dlg_kwargs["initialfile"] = stem
+
+        type_var = tk.StringVar(value="")
+        dlg_kwargs["typevariable"] = type_var
+
+        path = filedialog.asksaveasfilename(**dlg_kwargs)
+        if not path:
+            return
+
+        selected_type = type_var.get().strip()
+        type_to_ext = {
+            "Word Document": ".docx",
+            "Text files": ".txt",
+            "Markdown": ".md",
+        }
+        wanted_ext = type_to_ext.get(selected_type)
+        if wanted_ext and not path.lower().endswith(wanted_ext):
+            base, cur_ext = os.path.splitext(path)
+            # If user clicked an existing .txt/.md/.docx to grab its name and switched Save as type,
+            # replace the old extension with the newly chosen format's extension.
+            if cur_ext.lower() in (".txt", ".md", ".docx", ""):
+                new_path = base + wanted_ext
+                if os.path.exists(new_path) and os.path.abspath(new_path) != os.path.abspath(path):
+                    if not messagebox.askyesno(
+                        "Confirm Save As",
+                        f"{os.path.basename(new_path)} already exists.\nDo you want to replace it?",
+                    ):
+                        return
+                path = new_path
+
+        self._write(path)
+        self.current_file = path
+        self._set_title(os.path.basename(path))
 
     def _mark_arch_needs_update(self) -> None:
         if not getattr(self, "_arch_active", False):
@@ -3549,15 +4234,22 @@ class EditorialApp:
 
     def _write(self, path: str) -> None:
         try:
-            content = self.text.get("1.0", "end-1c")
-            tmp_path = path + ".tmp"
-            try:
-                with open(tmp_path, "w", encoding="utf-8") as fh:
-                    fh.write(content)
-                os.replace(tmp_path, path)
-            except OSError:
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.write(content)
+            if path.lower().endswith(".docx"):
+                paragraphs = self._collect_paragraphs_from_editor()
+                session = self._docx_session if self._docx_session is not None else DocxSession.create_new()
+                backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
+                session.save(path, paragraphs, backup_dir=backup_dir)
+                self._docx_session = session
+            else:
+                content = self.text.get("1.0", "end-1c")
+                tmp_path = path + ".tmp"
+                try:
+                    with open(tmp_path, "w", encoding="utf-8") as fh:
+                        fh.write(content)
+                    os.replace(tmp_path, path)
+                except OSError:
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(content)
             self.text.edit_modified(False)
             self._update_title_dirty()
             if self.current_file is None:
@@ -3566,9 +4258,10 @@ class EditorialApp:
             prev = self.current_file
             self.current_file = path
             self._save_current_project_settings()
+            self._record_recent_file(path)
             if prev is None:
                 self.current_file = path
-        except OSError as exc:
+        except Exception as exc:
             messagebox.showerror("Save Error", str(exc))
 
     def _confirm_discard(self) -> bool:
@@ -3597,28 +4290,570 @@ class EditorialApp:
 
     # ---------------------------------------------------------- edit actions
 
-    def _undo(self) -> None:
+    def _break_text_undo_group(self, _event=None) -> None:
+        """Close the current typing undo group so the next text edit starts a new undo block."""
+        self._text_undo_mode = None
+
+    def _on_text_edit_key(self, event) -> None:
+        """Track user text edits 1-to-1 with Tk undo separators on the unified undo timeline."""
+        if self._in_undo_redo:
+            return
+        # Ignore Ctrl/Alt shortcuts (handled by their own commands)
+        if getattr(event, "state", 0) & 0x0004:
+            return
+        keysym = getattr(event, "keysym", "")
+        if keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next"):
+            self._text_undo_mode = None
+            return
+        if keysym in ("BackSpace", "Delete"):
+            self._note_text_edit_for_undo(mode="delete")
+            return
+        if keysym in ("Return", "KP_Enter"):
+            # Start a fresh undo block for each newline
+            self._text_undo_mode = None
+            self._note_text_edit_for_undo(mode="insert")
+            self._text_undo_mode = None
+            return
+        ch = getattr(event, "char", "")
+        if ch or keysym == "Tab":
+            self._note_text_edit_for_undo(mode="insert")
+
+    def _note_text_edit_for_undo(self, mode: str = "atomic") -> None:
+        if self._in_undo_redo:
+            return
+        if mode == "atomic" or self._text_undo_mode != mode:
+            try:
+                self.text.edit_separator()
+            except tk.TclError:
+                pass
+            self._undo_timeline.append(("text", None))
+            self._text_undo_mode = None if mode == "atomic" else mode
+        self._redo_timeline.clear()
+
+    def _begin_atomic_text_undo(self) -> None:
+        """Start a dedicated, single-step text undo block for programmatic replacements."""
+        self._note_text_edit_for_undo(mode="atomic")
+
+    def _end_atomic_text_undo(self) -> None:
+        if self._in_undo_redo:
+            return
+        self._text_undo_mode = None
         try:
-            self.text.edit_undo()
+            self.text.edit_separator()
         except tk.TclError:
             pass
+
+    def _snapshot_tags_in_range(
+        self,
+        start: str,
+        end: str,
+        tags: list[str] | tuple[str, ...],
+    ) -> list[tuple[str, str, str]]:
+        """Capture exact (tag, seg_start, seg_end) spans overlapping [start, end)."""
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        s_ln, s_col = s_idx.split(".")
+        e_ln, e_col = e_idx.split(".")
+        s_pt = (int(s_ln), int(s_col))
+        e_pt = (int(e_ln), int(e_col))
+        if s_pt >= e_pt:
+            return []
+        out: list[tuple[str, str, str]] = []
+        for tag in tags:
+            try:
+                raw = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(raw), 2):
+                rs = str(raw[i])
+                re_ = str(raw[i + 1])
+                rsl, rsc = rs.split(".")
+                rel, rec = re_.split(".")
+                rs_pt = (int(rsl), int(rsc))
+                re_pt = (int(rel), int(rec))
+                if re_pt <= s_pt or rs_pt >= e_pt:
+                    continue
+                if rs_pt >= s_pt:
+                    cs, cs_pt = rs, rs_pt
+                else:
+                    cs, cs_pt = s_idx, s_pt
+                if re_pt <= e_pt:
+                    ce, ce_pt = re_, re_pt
+                else:
+                    ce, ce_pt = e_idx, e_pt
+                if cs_pt < ce_pt:
+                    out.append((tag, cs, ce))
+        return out
+
+    def _record_format_undo(
+        self,
+        start: str,
+        end: str,
+        tracked_tags: list[str] | tuple[str, ...],
+        before: list[tuple[str, str, str]],
+        after: list[tuple[str, str, str]],
+        *,
+        needs_vis_sync: bool = False,
+        needs_hl_refresh: bool = False,
+    ) -> None:
+        if self._in_undo_redo or before == after:
+            return
+        self._text_undo_mode = None
+        try:
+            self.text.edit_separator()
+        except tk.TclError:
+            pass
+        snap = {
+            "start": self.text.index(start),
+            "end": self.text.index(end),
+            "tracked_tags": tuple(dict.fromkeys(tracked_tags)),
+            "before": before,
+            "after": after,
+            "needs_vis_sync": needs_vis_sync,
+            "needs_hl_refresh": needs_hl_refresh,
+        }
+        self._undo_timeline.append(("format", snap))
+        self._redo_timeline.clear()
+
+    def _record_note_undo(self, snap: dict[str, Any]) -> None:
+        if self._in_undo_redo:
+            return
+        self._text_undo_mode = None
+        try:
+            self.text.edit_separator()
+        except tk.TclError:
+            pass
+        self._undo_timeline.append(("note", snap))
+        self._redo_timeline.clear()
+
+    def _reapply_all_doc_note_underlines(self) -> None:
+        try:
+            self.text.tag_remove("doc_note", "1.0", tk.END)
+        except tk.TclError:
+            pass
+        for rem_tag in self._doc_notes:
+            try:
+                raw = self.text.tag_ranges(rem_tag)
+                for i in range(0, len(raw), 2):
+                    self.text.tag_add("doc_note", raw[i], raw[i + 1])
+            except tk.TclError:
+                pass
+
+    def _apply_note_snapshot(self, snap: dict[str, Any], *, use_after: bool) -> None:
+        op = snap["op"]
+        note_tag = snap["note_tag"]
+        if op == "edit":
+            if note_tag in self._doc_notes:
+                self._doc_notes[note_tag]["text"] = snap["new_text"] if use_after else snap["old_text"]
+        elif (op == "add" and use_after) or (op == "remove" and not use_after):
+            # Restore / add note
+            self._doc_notes[note_tag] = {"text": snap["text"], "author": snap.get("author", "Editorial")}
+            for rs, re_ in snap.get("ranges", []):
+                try:
+                    self.text.tag_add(note_tag, rs, re_)
+                except tk.TclError:
+                    pass
+            self._reapply_all_doc_note_underlines()
+        else:
+            # Remove note (undo add or redo remove)
+            try:
+                self.text.tag_delete(note_tag)
+            except tk.TclError:
+                pass
+            self._doc_notes.pop(note_tag, None)
+            self._reapply_all_doc_note_underlines()
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _apply_format_snapshot(self, snap: dict[str, Any], *, use_after: bool) -> None:
+        start = snap["start"]
+        end = snap["end"]
+        tracked_tags = snap["tracked_tags"]
+        spans = snap["after"] if use_after else snap["before"]
+        for tag in tracked_tags:
+            try:
+                self.text.tag_remove(tag, start, end)
+            except tk.TclError:
+                pass
+        for tag, seg_s, seg_e in spans:
+            if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+                self._configure_dynamic_format_tag(tag)
+            try:
+                self.text.tag_add(tag, seg_s, seg_e)
+            except tk.TclError:
+                pass
+        if snap.get("needs_vis_sync"):
+            self._sync_bold_italic_combo(start, end)
+            self._sync_visual_fonts(start, end)
+        if snap.get("needs_hl_refresh"):
+            self._refresh_doc_highlight_visibility()
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _undo(self) -> None:
+        self._in_undo_redo = True
+        self._text_undo_mode = None
+        try:
+            if self._undo_timeline:
+                kind, payload = self._undo_timeline.pop()
+                if kind == "format":
+                    self._apply_format_snapshot(payload, use_after=False)
+                    self._redo_timeline.append(("format", payload))
+                    return
+                if kind == "note":
+                    self._apply_note_snapshot(payload, use_after=False)
+                    self._redo_timeline.append(("note", payload))
+                    return
+                try:
+                    self.text.edit_undo()
+                    if isinstance(payload, dict) and "before_tags" in payload:
+                        self._restore_text_edit_tags(payload, use_after=False)
+                    self._redo_timeline.append(("text", payload))
+                except tk.TclError:
+                    pass
+                return
+            try:
+                self.text.edit_undo()
+                self._redo_timeline.append(("text", None))
+            except tk.TclError:
+                pass
+        finally:
+            self._in_undo_redo = False
 
     def _redo(self) -> None:
+        self._in_undo_redo = True
+        self._text_undo_mode = None
         try:
-            self.text.edit_redo()
+            if self._redo_timeline:
+                kind, payload = self._redo_timeline.pop()
+                if kind == "format":
+                    self._apply_format_snapshot(payload, use_after=True)
+                    self._undo_timeline.append(("format", payload))
+                    return
+                if kind == "note":
+                    self._apply_note_snapshot(payload, use_after=True)
+                    self._undo_timeline.append(("note", payload))
+                    return
+                try:
+                    self.text.edit_redo()
+                    if isinstance(payload, dict) and "after_tags" in payload:
+                        self._restore_text_edit_tags(payload, use_after=True)
+                    self._undo_timeline.append(("text", payload))
+                except tk.TclError:
+                    pass
+                return
+            try:
+                self.text.edit_redo()
+                self._undo_timeline.append(("text", None))
+            except tk.TclError:
+                pass
+        finally:
+            self._in_undo_redo = False
+
+    def _extract_rich_selection(self, sel_s: str, sel_e: str) -> RichClipboardData:
+        """Extract plain text, inline format spans, and paragraph styles for [sel_s, sel_e]."""
+        text = self.text.get(sel_s, sel_e)
+        if not text:
+            return RichClipboardData(text="")
+
+        start_ln, start_col = map(int, sel_s.split("."))
+        end_ln, end_col = map(int, sel_e.split("."))
+        paragraphs = text.split("\n")
+
+        # Precompute char offset of each line's start within `text`
+        line_offsets: dict[int, int] = {}
+        off = 0
+        for i, p_txt in enumerate(paragraphs):
+            line_offsets[start_ln + i] = off
+            off += len(p_txt) + 1
+
+        def _idx_to_offset(idx: str) -> int:
+            ln, col = map(int, idx.split("."))
+            if ln < start_ln:
+                return 0
+            if ln > end_ln:
+                return len(text)
+            base = line_offsets.get(ln, 0)
+            if ln == start_ln:
+                return max(0, min(len(text), base + (col - start_col)))
+            return max(0, min(len(text), base + col))
+
+        # Collect inline formatting spans
+        inline_tags = list(INLINE_FORMAT_TAGS) + sorted(self._dynamic_fmt_tags)
+        raw_spans: list[tuple[int, int, str]] = []
+        for tag in inline_tags:
+            try:
+                ranges = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(ranges), 2):
+                rs = str(ranges[i])
+                re_ = str(ranges[i + 1])
+                if self.text.compare(re_, "<=", sel_s) or self.text.compare(rs, ">=", sel_e):
+                    continue
+                cs = rs if self.text.compare(rs, ">=", sel_s) else sel_s
+                ce = re_ if self.text.compare(re_, "<=", sel_e) else sel_e
+                a, b = _idx_to_offset(cs), _idx_to_offset(ce)
+                if a < b:
+                    raw_spans.append((a, b, tag))
+
+        # Merge into disjoint (start, end, set_of_tags) spans
+        inline_spans: list[tuple[int, int, set[str]]] = []
+        if raw_spans:
+            cuts = sorted({pt for a, b, _ in raw_spans for pt in (a, b)})
+            for a, b in zip(cuts, cuts[1:]):
+                if a >= b:
+                    continue
+                tset = {t for sa, sb, t in raw_spans if sa <= a and sb >= b}
+                if tset:
+                    if inline_spans and inline_spans[-1][1] == a and inline_spans[-1][2] == tset:
+                        ps, _, pt = inline_spans[-1]
+                        inline_spans[-1] = (ps, b, pt)
+                    else:
+                        inline_spans.append((a, b, tset))
+
+        # Collect paragraph styles (only if multi-line or covering whole line)
+        para_styles: list[tuple[int, set[str]]] = []
+        full_single_line = (
+            len(paragraphs) == 1
+            and start_col == 0
+            and self.text.compare(sel_e, ">=", f"{start_ln}.end")
+        )
+        if len(paragraphs) > 1 or full_single_line:
+            block_tags = list(ALIGN_TAGS) + list(HEADING_TAGS)
+            for p_idx in range(len(paragraphs)):
+                ln = start_ln + p_idx
+                ln_tags = set(self.text.tag_names(f"{ln}.0"))
+                p_matched = {t for t in block_tags if t in ln_tags}
+                if p_matched:
+                    para_styles.append((p_idx, p_matched))
+
+        return RichClipboardData(
+            text=text,
+            inline_spans=inline_spans,
+            para_styles=para_styles,
+        )
+
+    def _paste_rich_data(self, data: RichClipboardData) -> None:
+        """Insert RichClipboardData at selection/cursor with full formatting & atomic undo/redo."""
+        text_to_insert = data.text
+        if not text_to_insert:
+            return
+        try:
+            s_idx = self.text.index(tk.SEL_FIRST)
+            e_idx = self.text.index(tk.SEL_LAST)
+            has_sel = True
         except tk.TclError:
-            pass
+            s_idx = self.text.index(tk.INSERT)
+            e_idx = s_idx
+            has_sel = False
+
+        start_ln, start_col = map(int, s_idx.split("."))
+        before_end_ln = int(e_idx.split(".")[0])
+        line_was_empty = (
+            start_col == 0
+            and self.text.compare(e_idx, ">=", f"{start_ln}.end")
+        )
+        apply_para_styles = bool(data.para_styles) and (
+            "\n" in text_to_insert or line_was_empty
+        )
+
+        all_tags = self._all_document_format_tags()
+        snap_start = f"{start_ln}.0" if apply_para_styles else s_idx
+        snap_before_end = f"{before_end_ln}.end+1c" if apply_para_styles else e_idx
+        before_tags = self._snapshot_tags_in_range(snap_start, snap_before_end, all_tags)
+
+        self._begin_atomic_text_undo()
+        if has_sel:
+            self.text.delete(s_idx, e_idx)
+        self.text.insert(s_idx, text_to_insert)
+        self._end_atomic_text_undo()
+
+        # Precompute line-start character offsets once in Python so every span
+        # maps to a Tk "line.col" index in O(log L) with zero Tcl index() calls.
+        ins_lines = text_to_insert.split("\n")
+        line_starts: list[int] = []
+        off = 0
+        for ln_txt in ins_lines:
+            line_starts.append(off)
+            off += len(ln_txt) + 1
+        text_len = len(text_to_insert)
+
+        def _offset_to_idx(pos: int) -> str:
+            li = bisect.bisect_right(line_starts, pos) - 1
+            col = pos - line_starts[li]
+            if li == 0:
+                col += start_col
+            return f"{start_ln + li}.{col}"
+
+        new_end = _offset_to_idx(text_len)
+        after_end_ln = start_ln + len(ins_lines) - 1
+
+        # Apply inline formatting spans in batched Tcl calls
+        if data.inline_spans:
+            by_tag: dict[str, list[str]] = {}
+            dyn_tags: set[str] = set()
+            for a, b, tags in data.inline_spans:
+                if a >= b or a < 0 or b > text_len:
+                    continue
+                seg_s = _offset_to_idx(a)
+                seg_e = _offset_to_idx(b)
+                for tag in tags:
+                    if (
+                        tag.startswith(FONT_TAG_PREFIX)
+                        or tag.startswith(SIZE_TAG_PREFIX)
+                        or tag.startswith(COLOR_TAG_PREFIX)
+                    ):
+                        dyn_tags.add(tag)
+                    by_tag.setdefault(tag, []).extend((seg_s, seg_e))
+            for tag in dyn_tags:
+                self._configure_dynamic_format_tag(tag)
+            for tag, flat in by_tag.items():
+                for i in range(0, len(flat), 4000):
+                    try:
+                        self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
+                    except tk.TclError:
+                        pass
+
+        # Apply paragraph alignment / heading styles in batched Tcl calls
+        if apply_para_styles:
+            align_rm: list[str] = []
+            head_rm: list[str] = []
+            para_by_tag: dict[str, list[str]] = {}
+            align_set = set(ALIGN_TAGS)
+            head_set = set(HEADING_TAGS)
+            for p_idx, p_tags in data.para_styles:
+                target_ln = start_ln + p_idx
+                ln_s = f"{target_ln}.0"
+                ln_e = f"{target_ln}.end+1c"
+                if any(t in align_set for t in p_tags):
+                    align_rm.extend((ln_s, ln_e))
+                if any(t in head_set for t in p_tags):
+                    head_rm.extend((ln_s, ln_e))
+                for tag in p_tags:
+                    para_by_tag.setdefault(tag, []).extend((ln_s, ln_e))
+            if align_rm:
+                for at in ALIGN_TAGS:
+                    for i in range(0, len(align_rm), 4000):
+                        try:
+                            self.text.tk.call(self.text._w, "tag", "remove", at, *align_rm[i : i + 4000])
+                        except tk.TclError:
+                            pass
+            if head_rm:
+                for ht in HEADING_TAGS:
+                    for i in range(0, len(head_rm), 4000):
+                        try:
+                            self.text.tk.call(self.text._w, "tag", "remove", ht, *head_rm[i : i + 4000])
+                        except tk.TclError:
+                            pass
+            for tag, flat in para_by_tag.items():
+                for i in range(0, len(flat), 4000):
+                    try:
+                        self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
+                    except tk.TclError:
+                        pass
+
+        sync_s = f"{start_ln}.0"
+        sync_e = f"{after_end_ln}.end"
+        self._sync_bold_italic_combo(sync_s, sync_e)
+        self._sync_visual_fonts(sync_s, sync_e)
+        self._refresh_doc_highlight_visibility()
+
+        all_tags_after = self._all_document_format_tags()
+        snap_after_end = f"{after_end_ln}.end+1c" if apply_para_styles else new_end
+        after_tags = self._snapshot_tags_in_range(snap_start, snap_after_end, all_tags_after)
+        if before_tags or after_tags:
+            if self._undo_timeline and self._undo_timeline[-1][0] == "text":
+                self._undo_timeline[-1] = (
+                    "text",
+                    {
+                        "start": snap_start,
+                        "before_end": snap_before_end,
+                        "after_end": snap_after_end,
+                        "before_tags": before_tags,
+                        "after_tags": after_tags,
+                    },
+                )
+
+        self.text.mark_set(tk.INSERT, new_end)
+        self.text.see(new_end)
+        self.text.edit_modified(True)
+        self._update_word_char_count()
+        self._apply_first_line_indent()
+        self._mark_active_mode_needs_update()
 
     def cut(self) -> None:
-        self.text.event_generate("<<Cut>>")
+        try:
+            s_idx = self.text.index(tk.SEL_FIRST)
+            e_idx = self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(s_idx, ">=", e_idx):
+            return
+        self.copy()
+        all_tags = self._all_document_format_tags()
+        before_tags = self._snapshot_tags_in_range(s_idx, e_idx, all_tags)
+        self._begin_atomic_text_undo()
+        self.text.delete(s_idx, e_idx)
+        self._end_atomic_text_undo()
+        if before_tags and self._undo_timeline and self._undo_timeline[-1][0] == "text":
+            self._undo_timeline[-1] = (
+                "text",
+                {
+                    "start": s_idx,
+                    "before_end": e_idx,
+                    "after_end": s_idx,
+                    "before_tags": before_tags,
+                    "after_tags": [],
+                },
+            )
+        self.text.edit_modified(True)
+        self._update_word_char_count()
+        self._apply_first_line_indent()
         self._mark_active_mode_needs_update()
 
     def copy(self) -> None:
-        self.text.event_generate("<<Copy>>")
+        self._skip_filter_schedule_once = True
+        try:
+            s_idx = self.text.index(tk.SEL_FIRST)
+            e_idx = self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(s_idx, ">=", e_idx):
+            return
+        if self._formatted_view_var.get():
+            rich = self._extract_rich_selection(s_idx, e_idx)
+            html_frag = rich_data_to_html_fragment(rich)
+            if write_clipboard_rich(rich.text, html_frag):
+                return
+        # Fallback (Simple View or non-Windows): plain text copy
+        plain = self.text.get(s_idx, e_idx)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(plain)
 
-    def paste(self) -> None:
-        self.text.event_generate("<<Paste>>")
-        self._mark_active_mode_needs_update()
+    def paste_plain(self) -> None:
+        self.paste(plain_only=True)
+
+    def paste(self, *, plain_only: bool = False) -> None:
+        if not plain_only and self._formatted_view_var.get():
+            raw_html = read_clipboard_html()
+            if raw_html:
+                try:
+                    rich = html_to_rich_data(raw_html)
+                    if rich.text:
+                        self._paste_rich_data(rich)
+                        return
+                except Exception:
+                    pass
+        # Plain text paste (Simple View, Paste Plain Text, or clipboard without HTML)
+        try:
+            clip_text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        if not clip_text:
+            return
+        clip_text = clip_text.replace("\r\n", "\n").replace("\r", "\n")
+        self._paste_rich_data(RichClipboardData(text=clip_text))
 
     def _get_text_range(self) -> tuple[str, str, str]:
         """Returns (start_index, end_index, selected_text) based on selection or whole document."""
@@ -3630,8 +4865,38 @@ class EditorialApp:
             # No selection, use entire document
             return "1.0", "end-1c", self.text.get("1.0", "end-1c")
 
+    def _all_document_format_tags(self) -> list[str]:
+        return (
+            list(INLINE_FORMAT_TAGS)
+            + ["fmt_bold_italic"]
+            + list(ALIGN_TAGS)
+            + list(HEADING_TAGS)
+            + sorted(self._dynamic_fmt_tags)
+        )
+
+    def _restore_text_edit_tags(self, payload: dict[str, Any], *, use_after: bool) -> None:
+        start = payload["start"]
+        end = payload["after_end"] if use_after else payload["before_end"]
+        spans = payload["after_tags"] if use_after else payload["before_tags"]
+        all_tags = self._all_document_format_tags()
+        for tag in all_tags:
+            try:
+                self.text.tag_remove(tag, start, end)
+            except tk.TclError:
+                pass
+        for tag, seg_s, seg_e in spans:
+            if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+                self._configure_dynamic_format_tag(tag)
+            try:
+                self.text.tag_add(tag, seg_s, seg_e)
+            except tk.TclError:
+                pass
+        self._sync_bold_italic_combo(start, end)
+        self._sync_visual_fonts(start, end)
+        self._refresh_doc_highlight_visibility()
+
     def _replace_text_range(self, start: str, end: str, new_text: str) -> None:
-        """Replaces text in the given range and selects the new text if it was originally selected."""
+        """Replaces text in the given range, preserving formatting tags & full undo/redo."""
         try:
             had_sel = bool(self.text.tag_ranges(tk.SEL))
         except tk.TclError:
@@ -3640,13 +4905,43 @@ class EditorialApp:
         # Save cursor position and vertical scroll state
         cursor_pos = self.text.index(tk.INSERT)
         y_scroll = self.text.yview()[0]
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        old_text = self.text.get(s_idx, e_idx)
+        all_tags = self._all_document_format_tags()
+        before_tags = self._snapshot_tags_in_range(s_idx, e_idx, all_tags)
 
-        self.text.delete(start, end)
-        self.text.insert(start, new_text)
+        self._begin_atomic_text_undo()
+        self.text.delete(s_idx, e_idx)
+        self.text.insert(s_idx, new_text)
+        self._end_atomic_text_undo()
+
+        new_end = self.text.index(f"{s_idx}+{len(new_text)}c")
+        if before_tags and len(new_text) == len(old_text):
+            for tag, seg_s, seg_e in before_tags:
+                try:
+                    self.text.tag_add(tag, seg_s, seg_e)
+                except tk.TclError:
+                    pass
+            self._sync_bold_italic_combo(s_idx, new_end)
+            self._sync_visual_fonts(s_idx, new_end)
+        after_tags = self._snapshot_tags_in_range(s_idx, new_end, all_tags)
+        if before_tags or after_tags:
+            # Attach tag snapshot to the just-pushed atomic text undo entry
+            if self._undo_timeline and self._undo_timeline[-1][0] == "text":
+                self._undo_timeline[-1] = (
+                    "text",
+                    {
+                        "start": s_idx,
+                        "before_end": e_idx,
+                        "after_end": new_end,
+                        "before_tags": before_tags,
+                        "after_tags": after_tags,
+                    },
+                )
 
         if had_sel:
-            new_end = f"{start}+{len(new_text)}c"
-            self.text.tag_add(tk.SEL, start, new_end)
+            self.text.tag_add(tk.SEL, s_idx, new_end)
             self.text.mark_set(tk.INSERT, new_end)
         else:
             self.text.mark_set(tk.INSERT, cursor_pos)
@@ -5479,6 +6774,20 @@ class EditorialApp:
         sticky_ignore_dialogue = data.get("sticky_ignore_dialogue", True)
         self._sticky_ignore_dialogue_var.set(bool(sticky_ignore_dialogue))
 
+        recent_raw = data.get("recent_files", [])
+        if isinstance(recent_raw, list):
+            seen_norm: set[str] = set()
+            cleaned_recent: list[str] = []
+            for item in recent_raw:
+                if isinstance(item, str) and item.strip():
+                    ap = os.path.abspath(item.strip())
+                    nk = os.path.normcase(ap)
+                    if nk not in seen_norm:
+                        seen_norm.add(nk)
+                        cleaned_recent.append(ap)
+            self._recent_files = cleaned_recent[:10]
+            self._rebuild_recent_files_menu()
+
     def _save_user_settings(self) -> None:
         try:
             os.makedirs(os.path.dirname(self._settings_path), exist_ok=True)
@@ -5503,6 +6812,7 @@ class EditorialApp:
                 "sticky_min_words": int(self._sticky_min_words),
                 "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
                 "highlight_word_confusions": bool(self._highlight_word_confusions),
+                "recent_files": list(self._recent_files[:10]),
             }
             with open(self._settings_path, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2)
@@ -6685,6 +7995,7 @@ class EditorialApp:
 
     def _zoom_in(self) -> None:
         self._editor_font.config(size=self._editor_font.cget("size") + 1)
+        self._refresh_format_fonts()
         self._apply_first_line_indent()
         self.root.after(20, self._redraw_lineno)
         self._schedule_layout_refresh()
@@ -6693,9 +8004,1037 @@ class EditorialApp:
         s = self._editor_font.cget("size")
         if s > 7:
             self._editor_font.config(size=s - 1)
+            self._refresh_format_fonts()
             self._apply_first_line_indent()
             self.root.after(20, self._redraw_lineno)
             self._schedule_layout_refresh()
+
+    # ---------------------------------------------- simple / formatted view
+
+    def _init_document_format_tags(self) -> None:
+        self._fmt_font_bold = tkfont.Font(family="Consolas", size=13, weight="bold")
+        self._fmt_font_italic = tkfont.Font(family="Consolas", size=13, slant="italic")
+        self._fmt_font_bold_italic = tkfont.Font(family="Consolas", size=13, weight="bold", slant="italic")
+        self._fmt_font_h1 = tkfont.Font(family="Georgia", size=20, weight="bold")
+        self._fmt_font_h2 = tkfont.Font(family="Georgia", size=16, weight="bold")
+        self._fmt_font_h3 = tkfont.Font(family="Georgia", size=14, weight="bold")
+
+        # Semantic inline font tags carry no direct font override; visual fonts are
+        # rendered via composite vis_font_* tags so family + size + bold + italic compose cleanly.
+        self.text.tag_configure("fmt_bold", font="")
+        self.text.tag_configure("fmt_italic", font="")
+        self.text.tag_configure("fmt_bold_italic", font="")
+        self.text.tag_configure("fmt_underline", underline=True)
+        self.text.tag_configure("fmt_strike", overstrike=True)
+        self.text.tag_configure("align_left", justify="left")
+        self.text.tag_configure("align_center", justify="center", lmargin1=0)
+        self.text.tag_configure("align_right", justify="right", lmargin1=0)
+        self.text.tag_configure("align_justify", justify="left")
+        self.text.tag_configure("doc_h1", font=self._fmt_font_h1, spacing1=12, spacing3=6)
+        self.text.tag_configure("doc_h2", font=self._fmt_font_h2, spacing1=10, spacing3=4)
+        self.text.tag_configure("doc_h3", font=self._fmt_font_h3, spacing1=8, spacing3=4)
+        self.text.tag_configure("doc_note", underline=True, underlinefg="#f9e2af")
+
+        for hl_tag in DOC_HIGHLIGHT_TO_WD:
+            self.text.tag_configure(hl_tag, background="")
+            self.text.tag_lower(hl_tag)
+        self._refresh_format_fonts()
+        self._refresh_doc_highlight_visibility()
+
+    def _refresh_format_fonts(self) -> None:
+        if not hasattr(self, "_fmt_font_bold"):
+            return
+        is_formatted = bool(self._formatted_view_var.get())
+        fam = "Georgia" if is_formatted else "Consolas"
+        sz = int(self._editor_font.cget("size"))
+        self._editor_font.config(family=fam)
+        if is_formatted:
+            self._fmt_font_bold.config(family=fam, size=sz, weight="bold")
+            self._fmt_font_italic.config(family=fam, size=sz, slant="italic")
+            self._fmt_font_bold_italic.config(family=fam, size=sz, weight="bold", slant="italic")
+            self._fmt_font_h1.config(family=fam, size=sz + 7, weight="bold")
+            self._fmt_font_h2.config(family=fam, size=sz + 4, weight="bold")
+            self._fmt_font_h3.config(family=fam, size=sz + 2, weight="bold")
+            self.text.tag_configure("fmt_underline", underline=True)
+            self.text.tag_configure("fmt_strike", overstrike=True)
+            self.text.tag_configure("align_left", justify="left")
+            self.text.tag_configure("align_center", justify="center", lmargin1=0)
+            self.text.tag_configure("align_right", justify="right", lmargin1=0)
+            self.text.tag_configure("align_justify", justify="left")
+            self.text.tag_configure("doc_h1", font=self._fmt_font_h1, spacing1=12, spacing3=6)
+            self.text.tag_configure("doc_h2", font=self._fmt_font_h2, spacing1=10, spacing3=4)
+            self.text.tag_configure("doc_h3", font=self._fmt_font_h3, spacing1=8, spacing3=4)
+        else:
+            # Simple View: visually hide ALL rich formatting while preserving underlying tags
+            self._fmt_font_bold.config(family=fam, size=sz, weight="normal")
+            self._fmt_font_italic.config(family=fam, size=sz, slant="roman")
+            self._fmt_font_bold_italic.config(family=fam, size=sz, weight="normal", slant="roman")
+            self._fmt_font_h1.config(family=fam, size=sz, weight="normal")
+            self._fmt_font_h2.config(family=fam, size=sz, weight="normal")
+            self._fmt_font_h3.config(family=fam, size=sz, weight="normal")
+            self.text.tag_configure("fmt_underline", underline=False)
+            self.text.tag_configure("fmt_strike", overstrike=False)
+            self.text.tag_configure("align_left", justify="left")
+            self.text.tag_configure("align_center", justify="left")
+            self.text.tag_configure("align_right", justify="left")
+            self.text.tag_configure("align_justify", justify="left")
+            self.text.tag_configure("doc_h1", font=self._fmt_font_h1, spacing1=3, spacing3=3)
+            self.text.tag_configure("doc_h2", font=self._fmt_font_h2, spacing1=3, spacing3=3)
+            self.text.tag_configure("doc_h3", font=self._fmt_font_h3, spacing1=3, spacing3=3)
+        self._refresh_dynamic_format_tags()
+        self._refresh_visual_font_tags()
+
+    def _get_dynamic_font(self, family: str, size: int, weight: str = "normal", slant: str = "roman") -> tkfont.Font:
+        key = (family, int(size), weight, slant)
+        fnt = self._dynamic_fmt_fonts.get(key)
+        if fnt is None:
+            fnt = tkfont.Font(family=family, size=int(size), weight=weight, slant=slant)
+            self._dynamic_fmt_fonts[key] = fnt
+        return fnt
+
+    def _get_or_create_vis_font_tag(
+        self,
+        family: str | None,
+        size: int | None,
+        is_bold: bool,
+        is_italic: bool,
+    ) -> str | None:
+        """Return a composite visual font tag name for (family, size, bold, italic), or None if default."""
+        if family is None and size is None and not is_bold and not is_italic:
+            return None
+        fam_key = family.strip().replace(" ", "_") if family else "DEF"
+        sz_key = str(int(size)) if size is not None else "DEF"
+        vis_tag = f"vis_font_{fam_key}_{sz_key}_{'b' if is_bold else 'n'}_{'i' if is_italic else 'r'}"
+        if vis_tag not in self._vis_font_tags:
+            self._vis_font_tags[vis_tag] = (family, int(size) if size is not None else None, bool(is_bold), bool(is_italic))
+            self._configure_visual_font_tag(vis_tag)
+        return vis_tag
+
+    def _configure_visual_font_tag(self, vis_tag: str) -> None:
+        spec = self._vis_font_tags.get(vis_tag)
+        if spec is None:
+            return
+        is_formatted = bool(self._formatted_view_var.get())
+        if not is_formatted:
+            self.text.tag_configure(vis_tag, font="")
+            return
+        fam, pt, is_bold, is_italic = spec
+        base_sz = int(self._editor_font.cget("size"))
+        if pt is not None:
+            # Scale explicit document font sizes proportionally to the current zoom level
+            # (default _editor_font size is 13) without altering underlying semantic fmt_size_* tags.
+            display_sz = max(6, int(round(pt * (base_sz / 13.0))))
+        else:
+            display_sz = base_sz
+        fnt = self._get_dynamic_font(
+            fam or "Georgia",
+            display_sz,
+            "bold" if is_bold else "normal",
+            "italic" if is_italic else "roman",
+        )
+        self.text.tag_configure(vis_tag, font=fnt)
+
+    def _refresh_visual_font_tags(self) -> None:
+        for vis_tag in list(self._vis_font_tags.keys()):
+            try:
+                self._configure_visual_font_tag(vis_tag)
+            except tk.TclError:
+                pass
+
+    def _sync_visual_fonts(self, start: str, end: str) -> None:
+        """Recompute composite vis_font_* tags over [start, end) from semantic font/size/bold/italic tags."""
+        try:
+            s_idx = self.text.index(start)
+            e_idx = self.text.index(end)
+        except tk.TclError:
+            return
+        if self.text.compare(s_idx, ">=", e_idx):
+            return
+
+        for vtag in list(self._vis_font_tags.keys()):
+            try:
+                self.text.tag_remove(vtag, s_idx, e_idx)
+            except tk.TclError:
+                pass
+
+        s_ln, s_col = (int(x) for x in s_idx.split("."))
+        e_ln, e_col = (int(x) for x in e_idx.split("."))
+        s_pt = (s_ln, s_col)
+        e_pt = (e_ln, e_col)
+
+        # Collect relevant semantic tags that exist on the widget
+        font_tags = [t for t in self._dynamic_fmt_tags if t.startswith(FONT_TAG_PREFIX)]
+        size_tags = [t for t in self._dynamic_fmt_tags if t.startswith(SIZE_TAG_PREFIX)]
+        relevant = ["fmt_bold", "fmt_italic"] + font_tags + size_tags
+
+        # Fetch line lengths across [s_ln, e_ln] in a single Tcl call
+        line_lens: list[int] | None = None
+
+        # Gather intervals per line within [s_ln, e_ln]
+        per_line: dict[int, list[tuple[int, int, str]]] = {}
+        for tag in relevant:
+            try:
+                raw = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(raw), 2):
+                rs = str(raw[i])
+                re_ = str(raw[i + 1])
+                rsl, rsc = rs.split(".")
+                rel, rec = re_.split(".")
+                rs_pt = (int(rsl), int(rsc))
+                re_pt = (int(rel), int(rec))
+                if re_pt <= s_pt or rs_pt >= e_pt:
+                    continue
+                ln0, c0 = rs_pt if rs_pt >= s_pt else s_pt
+                ln1, c1 = re_pt if re_pt <= e_pt else e_pt
+                if ln0 == ln1:
+                    if c1 > c0:
+                        per_line.setdefault(ln0, []).append((c0, c1, tag))
+                else:
+                    if line_lens is None:
+                        line_lens = [
+                            len(t)
+                            for t in self.text.get(f"{s_ln}.0", f"{e_ln}.end").split("\n")
+                        ]
+                    for ln in range(ln0, ln1 + 1):
+                        seg_a = c0 if ln == ln0 else 0
+                        if ln == ln1:
+                            seg_b = c1
+                        else:
+                            idx_off = ln - s_ln
+                            seg_b = line_lens[idx_off] if 0 <= idx_off < len(line_lens) else 0
+                        if seg_b > seg_a:
+                            per_line.setdefault(ln, []).append((seg_a, seg_b, tag))
+
+        by_vis: dict[str, list[str]] = {}
+        for ln, spans in per_line.items():
+            cuts: set[int] = set()
+            for a, b, _ in spans:
+                cuts.add(a)
+                cuts.add(b)
+            pts = sorted(cuts)
+            for i in range(len(pts) - 1):
+                a, b = pts[i], pts[i + 1]
+                if b <= a:
+                    continue
+                fam: str | None = None
+                pt: int | None = None
+                is_b = False
+                is_i = False
+                for sa, sb, tag in spans:
+                    if sa <= a and sb >= b:
+                        if tag == "fmt_bold":
+                            is_b = True
+                        elif tag == "fmt_italic":
+                            is_i = True
+                        elif tag.startswith(FONT_TAG_PREFIX):
+                            fam = decode_font_tag(tag)
+                        elif tag.startswith(SIZE_TAG_PREFIX):
+                            pt = decode_size_tag(tag)
+                vtag = self._get_or_create_vis_font_tag(fam, pt, is_b, is_i)
+                if vtag is not None:
+                    by_vis.setdefault(vtag, []).extend((f"{ln}.{a}", f"{ln}.{b}"))
+
+        for vtag, flat in by_vis.items():
+            for i in range(0, len(flat), 4000):
+                self.text.tk.call(self.text._w, "tag", "add", vtag, *flat[i : i + 4000])
+
+    def _configure_dynamic_format_tag(self, tag: str) -> None:
+        """Configure a dynamic fmt_font_*, fmt_size_*, or fmt_color_* tag for the active view mode."""
+        self._dynamic_fmt_tags.add(tag)
+        is_formatted = bool(self._formatted_view_var.get())
+        if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX):
+            # Purely semantic; visual font rendering is handled by composite vis_font_* tags.
+            self.text.tag_configure(tag, font="")
+        elif tag.startswith(COLOR_TAG_PREFIX):
+            if is_formatted:
+                self.text.tag_configure(tag, foreground=decode_color_tag(tag))
+            else:
+                self.text.tag_configure(tag, foreground="")
+
+    def _refresh_dynamic_format_tags(self) -> None:
+        for tag in list(self._dynamic_fmt_tags):
+            try:
+                self._configure_dynamic_format_tag(tag)
+            except tk.TclError:
+                pass
+
+    def _on_fmt_font_selected(self, _event=None) -> None:
+        if not self._formatted_view_var.get():
+            return
+        fam = self._fmt_font_var.get().strip()
+        if not fam:
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            return
+        tag = encode_font_tag(fam)
+        tracked = [t for t in self._dynamic_fmt_tags if t.startswith(FONT_TAG_PREFIX)] + [tag]
+        before = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        for existing in list(self._dynamic_fmt_tags):
+            if existing.startswith(FONT_TAG_PREFIX):
+                self.text.tag_remove(existing, sel_s, sel_e)
+        self._configure_dynamic_format_tag(tag)
+        self.text.tag_add(tag, sel_s, sel_e)
+        self._sync_visual_fonts(sel_s, sel_e)
+        after = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        self._record_format_undo(sel_s, sel_e, tracked, before, after, needs_vis_sync=True)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _on_fmt_size_selected(self, _event=None) -> None:
+        if not self._formatted_view_var.get():
+            return
+        raw = self._fmt_size_var.get().strip()
+        try:
+            pt = int(raw)
+        except ValueError:
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            return
+        tag = encode_size_tag(pt)
+        tracked = [t for t in self._dynamic_fmt_tags if t.startswith(SIZE_TAG_PREFIX)] + [tag]
+        before = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        for existing in list(self._dynamic_fmt_tags):
+            if existing.startswith(SIZE_TAG_PREFIX):
+                self.text.tag_remove(existing, sel_s, sel_e)
+        self._configure_dynamic_format_tag(tag)
+        self.text.tag_add(tag, sel_s, sel_e)
+        self._sync_visual_fonts(sel_s, sel_e)
+        after = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        self._record_format_undo(sel_s, sel_e, tracked, before, after, needs_vis_sync=True)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _apply_text_color(self, hex_rgb: str) -> None:
+        if not self._formatted_view_var.get():
+            return
+        cleaned = hex_rgb.strip().lstrip("#").upper()
+        if cleaned:
+            self._active_text_color_hex = cleaned
+            self._update_text_color_icon()
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            return
+        tracked = [t for t in self._dynamic_fmt_tags if t.startswith(COLOR_TAG_PREFIX)]
+        if cleaned:
+            tracked.append(encode_color_tag(cleaned))
+        before = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        for existing in list(self._dynamic_fmt_tags):
+            if existing.startswith(COLOR_TAG_PREFIX):
+                self.text.tag_remove(existing, sel_s, sel_e)
+        if cleaned:
+            tag = encode_color_tag(cleaned)
+            self._configure_dynamic_format_tag(tag)
+            self.text.tag_add(tag, sel_s, sel_e)
+        after = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        self._record_format_undo(sel_s, sel_e, tracked, before, after)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _show_text_color_menu(self) -> None:
+        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+        options = [
+            ("Default (Auto)", "",       TEXT),
+            ("Red",            "C0392B", "#C0392B"),
+            ("Blue",           "1F618D", "#1F618D"),
+            ("Green",          "1E8449", "#1E8449"),
+            ("Purple",         "6C3483", "#6C3483"),
+            ("Orange",         "CA6F1E", "#CA6F1E"),
+            ("Gray",           "5D6D7E", "#5D6D7E"),
+        ]
+        for label, hex_val, swatch_hex in options:
+            key = f"tc_swatch_{hex_val or 'auto'}"
+            if key not in self._format_icons:
+                self._format_icons[key] = self._make_icon_photo(
+                    ["............", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", "............"],
+                    {"#": swatch_hex},
+                )
+            menu.add_command(
+                label=f"  {label}",
+                image=self._format_icons[key],
+                compound=tk.LEFT,
+                command=lambda h=hex_val: self._apply_text_color(h),
+            )
+        try:
+            x = self._tc_picker_btn.winfo_rootx()
+            y = self._tc_picker_btn.winfo_rooty() + self._tc_picker_btn.winfo_height()
+            menu.tk_popup(x, y)
+        except tk.TclError:
+            pass
+
+    def _refresh_doc_highlight_visibility(self) -> None:
+        if not hasattr(self, "text"):
+            return
+        is_formatted = bool(self._formatted_view_var.get())
+        show = is_formatted and bool(self._show_doc_highlights_var.get())
+        light_palette = {
+            "doc_hl_yellow": "#fff3a1",
+            "doc_hl_cyan": "#b8f1ff",
+            "doc_hl_green": "#c6f6c6",
+            "doc_hl_pink": "#ffd1e8",
+            "doc_hl_gray": "#e0e2e8",
+        }
+        for hl_tag in DOC_HIGHLIGHT_TO_WD:
+            self.text.tag_configure(hl_tag, background=light_palette[hl_tag] if show else "")
+            self.text.tag_lower(hl_tag)
+        try:
+            self.text.tag_configure(
+                "doc_note",
+                underline=is_formatted,
+                underlinefg="#d97706" if is_formatted else TEXT,
+            )
+        except tk.TclError:
+            self.text.tag_configure("doc_note", underline=is_formatted)
+
+    def _cycle_view_mode(self) -> None:
+        self._formatted_view_var.set(not self._formatted_view_var.get())
+        self._toggle_formatted_view()
+
+    def _toggle_formatted_view(self) -> None:
+        is_formatted = bool(self._formatted_view_var.get())
+        if hasattr(self, "_view_mode_btn"):
+            self._view_mode_btn.config(
+                text="Formatted View" if is_formatted else "Simple View",
+                bg=ACCENT if is_formatted else BG_OVERLAY,
+                fg=BG if is_formatted else TEXT,
+            )
+        if hasattr(self, "_format_bar"):
+            if is_formatted:
+                if not self._format_bar.winfo_manager():
+                    self._format_bar.pack(side=tk.TOP, fill=tk.X, after=self._toolbar)
+            else:
+                if self._format_bar.winfo_manager():
+                    self._format_bar.pack_forget()
+
+        if hasattr(self, "_menubar") and hasattr(self, "_format_menu"):
+            if is_formatted and not self._format_menu_visible:
+                try:
+                    # Insert Format menu right after Edit (index 2: File=0, Edit=1, Format=2)
+                    self._menubar.insert_cascade(2, label="Format", menu=self._format_menu)
+                    self._format_menu_visible = True
+                except tk.TclError:
+                    pass
+            elif not is_formatted and self._format_menu_visible:
+                try:
+                    self._menubar.delete("Format")
+                    self._format_menu_visible = False
+                except tk.TclError:
+                    pass
+
+        if is_formatted:
+            self.text.config(
+                bg="#f8f9fa",
+                fg="#1e1e2e",
+                insertbackground="#1e1e2e",
+                selectbackground="#89b4fa",
+                selectforeground="#1e1e2e",
+                padx=56,
+                pady=24,
+                spacing1=5,
+                spacing3=5,
+            )
+        else:
+            self.text.config(
+                bg=BG,
+                fg=TEXT,
+                insertbackground=ACCENT,
+                selectbackground=ACCENT,
+                selectforeground=BG,
+                padx=22,
+                pady=14,
+                spacing1=3,
+                spacing3=3,
+            )
+        self._refresh_format_fonts()
+        self._refresh_doc_highlight_visibility()
+        self._apply_first_line_indent()
+        self.root.after(20, self._redraw_lineno)
+        self._schedule_layout_refresh()
+
+    def _clear_document_format_tags(self) -> None:
+        for tag in INLINE_FORMAT_TAGS + ("fmt_bold_italic", "doc_note") + ALIGN_TAGS + HEADING_TAGS:
+            try:
+                self.text.tag_remove(tag, "1.0", tk.END)
+            except tk.TclError:
+                pass
+        for note_tag in list(self._doc_notes.keys()):
+            try:
+                self.text.tag_delete(note_tag)
+            except tk.TclError:
+                pass
+        for dyn_tag in list(self._dynamic_fmt_tags):
+            try:
+                self.text.tag_delete(dyn_tag)
+            except tk.TclError:
+                pass
+        for vis_tag in list(self._vis_font_tags.keys()):
+            try:
+                self.text.tag_delete(vis_tag)
+            except tk.TclError:
+                pass
+        self._dynamic_fmt_tags.clear()
+        self._vis_font_tags.clear()
+        self._doc_notes.clear()
+        self._doc_note_seq = 0
+
+    def _sync_bold_italic_combo(self, start: str, end: str) -> None:
+        """Keep fmt_bold_italic synced wherever both fmt_bold and fmt_italic overlap in [start, end)."""
+        self.text.tag_remove("fmt_bold_italic", start, end)
+        bold_ranges = self.text.tag_ranges("fmt_bold")
+        italic_ranges = self.text.tag_ranges("fmt_italic")
+        if not bold_ranges or not italic_ranges:
+            return
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        s_pt = tuple(int(x) for x in s_idx.split("."))
+        e_pt = tuple(int(x) for x in e_idx.split("."))
+
+        def _parse_filtered(raw) -> list[tuple[tuple[int, int], tuple[int, int], str, str]]:
+            out: list[tuple[tuple[int, int], tuple[int, int], str, str]] = []
+            for i in range(0, len(raw), 2):
+                rs = str(raw[i])
+                re_ = str(raw[i + 1])
+                rsl, rsc = rs.split(".")
+                rel, rec = re_.split(".")
+                rp0 = (int(rsl), int(rsc))
+                rp1 = (int(rel), int(rec))
+                if rp1 <= s_pt or rp0 >= e_pt:
+                    continue
+                out.append((rp0, rp1, rs, re_))
+            return out
+
+        b_list = _parse_filtered(bold_ranges)
+        i_list = _parse_filtered(italic_ranges)
+        if not b_list or not i_list:
+            return
+
+        # O(B + I) two-pointer intersection on sorted Tk tag_ranges
+        flat: list[str] = []
+        bi = 0
+        ii = 0
+        while bi < len(b_list) and ii < len(i_list):
+            b0, b1, bs, be = b_list[bi]
+            i0, i1, is_, ie = i_list[ii]
+            ov0, ovs = (b0, bs) if b0 >= i0 else (i0, is_)
+            ov1, ove = (b1, be) if b1 <= i1 else (i1, ie)
+            if ov0 < ov1:
+                flat.extend((ovs, ove))
+            if b1 <= i1:
+                bi += 1
+            else:
+                ii += 1
+        for k in range(0, len(flat), 4000):
+            self.text.tk.call(self.text._w, "tag", "add", "fmt_bold_italic", *flat[k : k + 4000])
+
+    def _toggle_inline_format(self, tag_name: str) -> None:
+        if not self._formatted_view_var.get():
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            return
+        tracked = (tag_name,)
+        before = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        if tag_name in self.text.tag_names(sel_s):
+            self.text.tag_remove(tag_name, sel_s, sel_e)
+        else:
+            self.text.tag_add(tag_name, sel_s, sel_e)
+        needs_vis = tag_name in ("fmt_bold", "fmt_italic")
+        if needs_vis:
+            self._sync_bold_italic_combo(sel_s, sel_e)
+            self._sync_visual_fonts(sel_s, sel_e)
+        after = self._snapshot_tags_in_range(sel_s, sel_e, tracked)
+        self._record_format_undo(sel_s, sel_e, tracked, before, after, needs_vis_sync=needs_vis)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _set_paragraph_alignment(self, align: str) -> None:
+        if not self._formatted_view_var.get():
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            sel_s = sel_e = self.text.index(tk.INSERT)
+        line_start = f"{sel_s.split('.')[0]}.0"
+        line_end = f"{sel_e.split('.')[0]}.end+1c"
+        before = self._snapshot_tags_in_range(line_start, line_end, ALIGN_TAGS)
+        for t in ALIGN_TAGS:
+            self.text.tag_remove(t, line_start, line_end)
+        if align == "left":
+            self.text.tag_add("align_left", line_start, line_end)
+        elif align == "center":
+            self.text.tag_add("align_center", line_start, line_end)
+        elif align == "right":
+            self.text.tag_add("align_right", line_start, line_end)
+        elif align == "justify":
+            self.text.tag_add("align_justify", line_start, line_end)
+        after = self._snapshot_tags_in_range(line_start, line_end, ALIGN_TAGS)
+        self._record_format_undo(line_start, line_end, ALIGN_TAGS, before, after)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _toggle_doc_highlight(self, hl_tag: str) -> None:
+        if not self._formatted_view_var.get():
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            return
+        hl_tags = tuple(DOC_HIGHLIGHT_TO_WD.keys())
+        before = self._snapshot_tags_in_range(sel_s, sel_e, hl_tags)
+        had_same = hl_tag in self.text.tag_names(sel_s)
+        for t in DOC_HIGHLIGHT_TO_WD:
+            self.text.tag_remove(t, sel_s, sel_e)
+        if not had_same:
+            self.text.tag_add(hl_tag, sel_s, sel_e)
+            if not self._show_doc_highlights_var.get():
+                self._show_doc_highlights_var.set(True)
+        self._refresh_doc_highlight_visibility()
+        after = self._snapshot_tags_in_range(sel_s, sel_e, hl_tags)
+        self._record_format_undo(sel_s, sel_e, hl_tags, before, after, needs_hl_refresh=True)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _clear_selection_doc_highlights(self) -> None:
+        if not self._formatted_view_var.get():
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            return
+        hl_tags = tuple(DOC_HIGHLIGHT_TO_WD.keys())
+        before = self._snapshot_tags_in_range(sel_s, sel_e, hl_tags)
+        for t in DOC_HIGHLIGHT_TO_WD:
+            self.text.tag_remove(t, sel_s, sel_e)
+        after = self._snapshot_tags_in_range(sel_s, sel_e, hl_tags)
+        self._record_format_undo(sel_s, sel_e, hl_tags, before, after, needs_hl_refresh=True)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _update_highlight_icon(self) -> None:
+        hl_swatch_map = {
+            "doc_hl_yellow": "#f9e2af",
+            "doc_hl_cyan":   "#89dceb",
+            "doc_hl_green":  "#a6e3a1",
+            "doc_hl_pink":   "#f5c2e7",
+            "doc_hl_gray":   "#9399b2",
+        }
+        swatch = hl_swatch_map.get(self._active_highlight_tag, "#f9e2af")
+        self._format_icons["highlight"] = self._make_icon_photo(
+            [
+                ".........###....",
+                "........#####...",
+                ".......#######..",
+                "......#######...",
+                ".....#######....",
+                "....#######.....",
+                "...#######......",
+                "..#######.......",
+                "..######........",
+                "..####..........",
+                "..##............",
+                "................",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                ".SSSSSSSSSSSSSS.",
+                "................",
+            ],
+            {"#": TEXT, "S": swatch},
+        )
+        if hasattr(self, "_hl_main_btn"):
+            self._hl_main_btn.config(image=self._format_icons["highlight"])
+
+    def _apply_highlight_color(self, hl_tag: str) -> None:
+        if not self._formatted_view_var.get():
+            return
+        self._active_highlight_tag = hl_tag
+        self._update_highlight_icon()
+        self._toggle_doc_highlight(hl_tag)
+
+    def _show_highlight_color_menu(self) -> None:
+        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+        color_options = [
+            ("Yellow", "doc_hl_yellow", "#f9e2af"),
+            ("Cyan",   "doc_hl_cyan",   "#89dceb"),
+            ("Green",  "doc_hl_green",  "#a6e3a1"),
+            ("Pink",   "doc_hl_pink",   "#f5c2e7"),
+            ("Gray",   "doc_hl_gray",   "#9399b2"),
+        ]
+        for label, tag, hex_col in color_options:
+            swatch_key = f"swatch_{tag}"
+            if swatch_key not in self._format_icons:
+                self._format_icons[swatch_key] = self._make_icon_photo(
+                    ["............", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", ".##########.", "............"],
+                    {"#": hex_col},
+                )
+            menu.add_command(
+                label=f"  {label}",
+                image=self._format_icons[swatch_key],
+                compound=tk.LEFT,
+                command=lambda t=tag: self._apply_highlight_color(t),
+            )
+        menu.add_separator()
+        menu.add_command(label="Clear Highlight", command=self._clear_selection_doc_highlights)
+        try:
+            x = self._hl_picker_btn.winfo_rootx()
+            y = self._hl_picker_btn.winfo_rooty() + self._hl_picker_btn.winfo_height()
+            menu.tk_popup(x, y)
+        except tk.TclError:
+            pass
+
+    def _find_note_tag_at(self, idx: str) -> str | None:
+        try:
+            for t in self.text.tag_names(idx):
+                if t.startswith("doc_note_") and t in self._doc_notes:
+                    return t
+        except tk.TclError:
+            pass
+        return None
+
+    def _add_or_edit_note(self) -> None:
+        if not self._formatted_view_var.get():
+            return
+        existing = self._find_note_tag_at(self.text.index(tk.INSERT))
+        if existing:
+            self._open_note_dialog(note_tag=existing)
+            return
+        try:
+            sel_s, sel_e = self.text.index(tk.SEL_FIRST), self.text.index(tk.SEL_LAST)
+        except tk.TclError:
+            messagebox.showinfo("Add Note", "Select a passage of text first to attach a note.")
+            return
+        if self.text.compare(sel_s, ">=", sel_e):
+            messagebox.showinfo("Add Note", "Select a passage of text first to attach a note.")
+            return
+        self._open_note_dialog(sel_range=(sel_s, sel_e))
+
+    def _open_note_dialog(
+        self,
+        sel_range: tuple[str, str] | None = None,
+        note_tag: str | None = None,
+    ) -> None:
+        is_edit = note_tag is not None and note_tag in self._doc_notes
+        initial_text = self._doc_notes[note_tag]["text"] if is_edit else ""
+
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Edit Note" if is_edit else "Add Note")
+        dlg.configure(bg=BG_SURFACE)
+        dlg.transient(self.root)
+        dlg.grab_set()
+        dlg.resizable(True, True)
+        dlg.geometry("420x220")
+
+        tk.Label(
+            dlg,
+            text="Note / Word Comment:",
+            bg=BG_SURFACE,
+            fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, padx=14, pady=(12, 4))
+
+        txt = tk.Text(
+            dlg,
+            bg=BG,
+            fg=TEXT,
+            insertbackground=ACCENT,
+            font=("Segoe UI", 10),
+            wrap=tk.WORD,
+            height=6,
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=6,
+        )
+        txt.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 10))
+        if initial_text:
+            txt.insert("1.0", initial_text)
+        txt.focus_set()
+
+        btn_row = tk.Frame(dlg, bg=BG_SURFACE)
+        btn_row.pack(fill=tk.X, padx=14, pady=(0, 12))
+
+        def _save_note() -> None:
+            note_val = txt.get("1.0", "end-1c").strip()
+            if not note_val:
+                if is_edit and note_tag:
+                    self._remove_note_by_tag(note_tag)
+                dlg.destroy()
+                return
+            if is_edit and note_tag:
+                old_val = self._doc_notes[note_tag]["text"]
+                if old_val != note_val:
+                    self._doc_notes[note_tag]["text"] = note_val
+                    self._record_note_undo({
+                        "op": "edit",
+                        "note_tag": note_tag,
+                        "old_text": old_val,
+                        "new_text": note_val,
+                    })
+            elif sel_range is not None:
+                self._attach_note_to_range(sel_range[0], sel_range[1], note_val, record_undo=True)
+            self.text.edit_modified(True)
+            self._update_title_dirty()
+            dlg.destroy()
+
+        tk.Button(
+            btn_row,
+            text="Save Note",
+            command=_save_note,
+            bg=ACCENT,
+            fg=BG,
+            relief="flat",
+            padx=12,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        tk.Button(
+            btn_row,
+            text="Cancel",
+            command=dlg.destroy,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            relief="flat",
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        if is_edit and note_tag:
+            def _delete_and_close() -> None:
+                self._remove_note_by_tag(note_tag)
+                dlg.destroy()
+
+            tk.Button(
+                btn_row,
+                text="Delete Note",
+                command=_delete_and_close,
+                bg=RED_BG,
+                fg=RED_FG,
+                relief="flat",
+                padx=10,
+                pady=4,
+                font=("Segoe UI", 9),
+                cursor="hand2",
+            ).pack(side=tk.LEFT)
+
+        self._center_popup(dlg)
+
+    def _attach_note_to_range(
+        self,
+        start: str,
+        end: str,
+        text: str,
+        author: str = "Editorial",
+        *,
+        record_undo: bool = False,
+    ) -> str:
+        self._doc_note_seq += 1
+        note_tag = f"doc_note_{self._doc_note_seq}"
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        self._doc_notes[note_tag] = {"text": text, "author": author}
+        self.text.tag_add(note_tag, s_idx, e_idx)
+        self.text.tag_add("doc_note", s_idx, e_idx)
+        if record_undo:
+            self._record_note_undo({
+                "op": "add",
+                "note_tag": note_tag,
+                "ranges": [(s_idx, e_idx)],
+                "text": text,
+                "author": author,
+            })
+        return note_tag
+
+    def _remove_note_by_tag(self, note_tag: str) -> None:
+        if note_tag not in self._doc_notes:
+            return
+        info = self._doc_notes[note_tag]
+        saved_ranges: list[tuple[str, str]] = []
+        try:
+            raw = self.text.tag_ranges(note_tag)
+            for i in range(0, len(raw), 2):
+                saved_ranges.append((str(raw[i]), str(raw[i + 1])))
+            self.text.tag_delete(note_tag)
+        except tk.TclError:
+            pass
+        self._doc_notes.pop(note_tag, None)
+        self._reapply_all_doc_note_underlines()
+        self._record_note_undo({
+            "op": "remove",
+            "note_tag": note_tag,
+            "ranges": saved_ranges,
+            "text": info.get("text", ""),
+            "author": info.get("author", "Editorial"),
+        })
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+    def _remove_note_at_cursor(self) -> None:
+        existing = self._find_note_tag_at(self.text.index(tk.INSERT))
+        if existing:
+            self._remove_note_by_tag(existing)
+
+    def _apply_docx_paragraphs_to_editor(self, paragraphs: list[ParagraphLoadData]) -> None:
+        clean_lines = [
+            p.text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+            for p in paragraphs
+        ]
+        full_text = "\n".join(clean_lines)
+        self.text.insert("1.0", full_text)
+        by_tag: dict[str, list[str]] = {}
+        by_vis: dict[str, list[str]] = {}
+        for idx, p in enumerate(paragraphs, start=1):
+            font_spans: list[tuple[int, int, str]] = []
+            for s, e, tag in p.spans:
+                by_tag.setdefault(tag, []).extend([f"{idx}.{s}", f"{idx}.{e}"])
+                if (
+                    tag in ("fmt_bold", "fmt_italic")
+                    or tag.startswith(FONT_TAG_PREFIX)
+                    or tag.startswith(SIZE_TAG_PREFIX)
+                ):
+                    font_spans.append((s, e, tag))
+            if font_spans:
+                cuts: set[int] = set()
+                for s, e, _ in font_spans:
+                    cuts.add(s)
+                    cuts.add(e)
+                pts = sorted(cuts)
+                for i in range(len(pts) - 1):
+                    a, b = pts[i], pts[i + 1]
+                    if b <= a:
+                        continue
+                    fam: str | None = None
+                    pt: int | None = None
+                    is_b = False
+                    is_i = False
+                    for sa, sb, tag in font_spans:
+                        if sa <= a and sb >= b:
+                            if tag == "fmt_bold":
+                                is_b = True
+                            elif tag == "fmt_italic":
+                                is_i = True
+                            elif tag.startswith(FONT_TAG_PREFIX):
+                                fam = decode_font_tag(tag)
+                            elif tag.startswith(SIZE_TAG_PREFIX):
+                                pt = decode_size_tag(tag)
+                    vtag = self._get_or_create_vis_font_tag(fam, pt, is_b, is_i)
+                    if vtag is not None:
+                        by_vis.setdefault(vtag, []).extend([f"{idx}.{a}", f"{idx}.{b}"])
+            if p.align == "left":
+                by_tag.setdefault("align_left", []).extend([f"{idx}.0", f"{idx}.end+1c"])
+            elif p.align == "center":
+                by_tag.setdefault("align_center", []).extend([f"{idx}.0", f"{idx}.end+1c"])
+            elif p.align == "right":
+                by_tag.setdefault("align_right", []).extend([f"{idx}.0", f"{idx}.end+1c"])
+            elif p.align == "justify":
+                by_tag.setdefault("align_justify", []).extend([f"{idx}.0", f"{idx}.end+1c"])
+            if p.heading_level in (1, 2, 3) and clean_lines[idx - 1]:
+                by_tag.setdefault(f"doc_h{p.heading_level}", []).extend([f"{idx}.0", f"{idx}.end"])
+            for note in p.notes:
+                self._attach_note_to_range(f"{idx}.{note.start}", f"{idx}.{note.end}", note.text, author=note.author)
+        for tag, flat in by_tag.items():
+            if flat:
+                if tag.startswith(FONT_TAG_PREFIX) or tag.startswith(SIZE_TAG_PREFIX) or tag.startswith(COLOR_TAG_PREFIX):
+                    self._configure_dynamic_format_tag(tag)
+                self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
+        for vtag, flat in by_vis.items():
+            if flat:
+                self.text.tk.call(self.text._w, "tag", "add", vtag, *flat)
+        if "fmt_bold" in by_tag and "fmt_italic" in by_tag:
+            self._sync_bold_italic_combo("1.0", "end")
+
+    def _collect_paragraphs_from_editor(self) -> list[ParagraphLoadData]:
+        """Collect all paragraphs and their live inline/alignment/note tags from self.text."""
+        full_text = self.text.get("1.0", "end-1c")
+        lines = full_text.split("\n")
+        num_lines = len(lines)
+        per_line_spans: list[list[tuple[int, int, str]]] = [[] for _ in range(num_lines)]
+        per_line_align: list[str | None] = [None] * num_lines
+        per_line_notes: list[list[DocxNote]] = [[] for _ in range(num_lines)]
+
+        all_inline_tags = list(INLINE_FORMAT_TAGS) + sorted(self._dynamic_fmt_tags)
+        for tag in all_inline_tags:
+            try:
+                raw = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(raw), 2):
+                s_ln, s_col = (int(x) for x in str(raw[i]).split("."))
+                e_ln, e_col = (int(x) for x in str(raw[i + 1]).split("."))
+                for ln in range(max(1, s_ln), min(num_lines, e_ln) + 1):
+                    c0 = s_col if ln == s_ln else 0
+                    c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    if c1 > c0:
+                        per_line_spans[ln - 1].append((c0, c1, tag))
+
+        for align_tag, align_name in (
+            ("align_left", "left"),
+            ("align_center", "center"),
+            ("align_right", "right"),
+            ("align_justify", "justify"),
+        ):
+            try:
+                raw = self.text.tag_ranges(align_tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(raw), 2):
+                s_ln = int(str(raw[i]).split(".")[0])
+                e_parts = str(raw[i + 1]).split(".")
+                e_ln, e_col = int(e_parts[0]), int(e_parts[1])
+                last_ln = e_ln - 1 if (e_col == 0 and e_ln > s_ln) else e_ln
+                for ln in range(max(1, s_ln), min(num_lines, last_ln) + 1):
+                    per_line_align[ln - 1] = align_name
+
+        for note_tag, info in self._doc_notes.items():
+            try:
+                raw = self.text.tag_ranges(note_tag)
+            except tk.TclError:
+                continue
+            note_txt = info.get("text", "").strip()
+            note_author = info.get("author", "Editorial")
+            if not note_txt:
+                continue
+            for i in range(0, len(raw), 2):
+                s_ln, s_col = (int(x) for x in str(raw[i]).split("."))
+                e_ln, e_col = (int(x) for x in str(raw[i + 1]).split("."))
+                for ln in range(max(1, s_ln), min(num_lines, e_ln) + 1):
+                    c0 = s_col if ln == s_ln else 0
+                    c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    if c1 > c0:
+                        per_line_notes[ln - 1].append(
+                            DocxNote(start=c0, end=c1, text=note_txt, author=note_author)
+                        )
+
+        return [
+            ParagraphLoadData(
+                text=lines[i],
+                spans=per_line_spans[i],
+                align=per_line_align[i],
+                notes=per_line_notes[i],
+            )
+            for i in range(num_lines)
+        ]
 
     def _indent_pixels(self) -> int:
         # Approximate two visible spaces for the active editor font.

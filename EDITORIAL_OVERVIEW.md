@@ -15,6 +15,10 @@ Editorial is a lightweight, offline-first, zero-AI desktop editor designed speci
 
 ## Standard Features
 
+* **Native `.docx` Round-Trip**: Opens and saves Word (`.docx`) manuscripts alongside `.txt` and `.md` files. Unmodified `.docx` paragraphs retain their original XML byte-for-byte (preserving page setup, headers, footers, footnotes, and section breaks), with automatic `.bak` backups on save.
+* **Simple View & Formatted View**: Toggle between distraction-free flat-text editing (Simple View) and rich typography controls (Formatted View: fonts, sizes, bold, italic, underline, strikethrough, text colors, highlight colors, alignment, headings `H1`–`H3`, and Word comments/notes), with proportional zoom and full format-aware Undo/Redo.
+* **Rich Clipboard (`CF_HTML`)**: Copy and paste formatted prose directly between Editorial, Word, Scrivener, and Google Docs, plus **Paste Plain Text** (`Ctrl+Shift+V`).
+* **Recent Files**: Quickly reopen recent manuscripts from `File → Recent Files`.
 * **Drafting Layout**: Includes paragraph-level first-line indent toggling (simulating a print book layout) and line numbering.
 * **Smart Punctuation Utilities**: Automated conversion between smart (curly) and straight quotes, spaced and unspaced ellipses, and clean whitespace operations.
 * **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript.

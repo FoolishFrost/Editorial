@@ -245,12 +245,13 @@ code {
     <main class="content">
 
         <h2>File Menu Reference</h2>
-        <p>Manages file operations, settings, and application shutdown.</p>
+        <p>Manages file operations, recent manuscripts, settings, and application shutdown.</p>
         <ul>
             <li><strong>New</strong> <span class="shortcut">Ctrl + N</span>: Clears the editor to begin a new document. If you have unsaved changes, the app asks to confirm.</li>
-            <li><strong>Open...</strong> <span class="shortcut">Ctrl + O</span>: Opens a text document (<code>.txt</code> or <code>.md</code>) from disk. If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists alongside the file, book-specific POV names and mode settings are loaded automatically.</li>
-            <li><strong>Save</strong> <span class="shortcut">Ctrl + S</span>: Atomically saves the current file, clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar settings. Prompts for a location if the file is new.</li>
-            <li><strong>Save As...</strong> <span class="shortcut">Ctrl + Shift + S</span>: Saves the current file under a new name or location.</li>
+            <li><strong>Open...</strong> <span class="shortcut">Ctrl + O</span>: Opens a Word document (<code>.docx</code>), plain text file (<code>.txt</code>), or Markdown file (<code>.md</code>) from disk. If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists alongside the file, book-specific POV names and mode settings are loaded automatically.</li>
+            <li><strong>Recent Files</strong>: Lists your most recently opened manuscripts for one-click reopening.</li>
+            <li><strong>Save</strong> <span class="shortcut">Ctrl + S</span>: Atomically saves the current file, clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar settings. For <code>.docx</code> files, Editorial automatically creates a <code>.bak</code> backup and patches only modified paragraphs in place so untouched paragraphs, headers, footers, page setup, footnotes, and section breaks stay intact. Prompts for a location if the file is new.</li>
+            <li><strong>Save As...</strong> <span class="shortcut">Ctrl + Shift + S</span>: Saves the current file under a new name, location, or format (<code>.docx</code>, <code>.txt</code>, or <code>.md</code>).</li>
             <li><strong>Silent Auto-Save &amp; Crash Recovery</strong>: Every 60 seconds, if you have unsaved edits, Editorial writes a local recovery snapshot to its AppData autosave folder. Clean saves and clean exits remove the snapshot automatically.</li>
             <li><strong>Settings...</strong>: Opens the configuration panel with three tabs — <strong>Spelling Checker</strong>, <strong>Mode Settings</strong> (Echo Radar, Rhythm &amp; Pacing, Sticky Sentences, Consistency Checker, Sentence Architecture, Filter Words POV, and Dialogue Ignore toggles), and <strong>Mode Lists</strong> (POV Names, Filter Words, Cliches, Redundancies, Emotion Catcher, Sticky Glue Words, Crutch Words) — plus a <strong>Reset to Defaults</strong> button.</li>
             <li><strong>Exit</strong>: Closes the application.</li>

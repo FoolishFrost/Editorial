@@ -216,8 +216,9 @@ class SearchSubsystem:
             matches = selected == needle if case_sensitive else selected.lower() == needle.lower()
             if matches:
                 replacement = self._replace_var.get()
-                self.app.text.delete(sel_start, sel_end)
-                self.app.text.insert(sel_start, replacement)
+                self.app._begin_atomic_text_undo()
+                self.app._replace_preserving_format(sel_start, sel_end, replacement)
+                self.app._end_atomic_text_undo()
                 new_end = f"{sel_start}+{len(replacement)}c"
                 self.app.text.tag_add(tk.SEL, sel_start, new_end)
                 self.app.text.mark_set(tk.INSERT, new_end)
@@ -254,22 +255,29 @@ class SearchSubsystem:
             except re.error as exc:
                 messagebox.showerror("Regex Error", f"Invalid regular expression:\n{exc}")
                 return
-            all_text = self.app.text.get("1.0", tk.END)
+            all_text = self.app.text.get("1.0", "end-1c")
             new_text, count = pattern.subn(replacement, all_text)
             if count:
-                self.app.text.delete("1.0", tk.END)
+                self.app._begin_atomic_text_undo()
+                self.app.text.delete("1.0", "end-1c")
                 self.app.text.insert("1.0", new_text)
+                self.app._end_atomic_text_undo()
         else:
+            matches: list[tuple[str, str]] = []
             start = "1.0"
             while True:
                 idx = self.app.text.search(needle, start, stopindex=tk.END, nocase=not case_sensitive)
                 if not idx:
                     break
                 end = f"{idx}+{len(needle)}c"
-                self.app.text.delete(idx, end)
-                self.app.text.insert(idx, replacement)
-                start = f"{idx}+{len(replacement)}c"
-                count += 1
+                matches.append((idx, end))
+                start = end
+            count = len(matches)
+            if count:
+                self.app._begin_atomic_text_undo()
+                for idx, end in reversed(matches):
+                    self.app._replace_preserving_format(idx, end, replacement)
+                self.app._end_atomic_text_undo()
 
         self._clear_find_tag()
         self._find_index = "1.0"

@@ -245,16 +245,17 @@ code {
     <main class="content">
 
         <h1>Editorial User Manual</h1>
-        <p>Welcome to Editorial, a fiction-focused desktop text editor built to assist writers with drafting, revising, and running stylistic analysis checks against manuscripts.</p>
-        <p>Editorial keeps the writing interface minimal and distraction-free while offering rich visual analysis modes to help you identify repetitive structures, pacing ruts, word echoes, and passive voice patterns.</p>
+        <p>Welcome to Editorial 2.0, a fiction-focused desktop editor built to assist writers with drafting, revising, and running stylistic analysis checks against <code>.docx</code>, <code>.txt</code>, and <code>.md</code> manuscripts.</p>
+        <p>Editorial keeps the writing interface minimal and distraction-free while offering <strong>Simple View</strong> and <strong>Formatted View</strong>, lossless Word (<code>.docx</code>) round-trip editing, rich copy/paste, and 15 algorithmic analysis modes to help you spot repetitive structures, pacing ruts, word echoes, and passive voice patterns.</p>
         
         <h2>Typical Revision Workflow</h2>
         <ol>
-            <li>Open or paste your draft into the editor. If a manuscript has a <code>&lt;manuscript&gt;.editorial.json</code> sidecar, its book-specific POV names and mode thresholds load automatically.</li>
+            <li>Open a <code>.docx</code>, <code>.txt</code>, or <code>.md</code> manuscript—or paste formatted prose directly from Word or Scrivener. If a manuscript has a <code>&lt;manuscript&gt;.editorial.json</code> sidecar, its book-specific POV names and mode settings load automatically.</li>
+            <li>Use <strong>View &rarr; Formatted View</strong> to see and edit rich typography, highlights, alignment, headings, and Word comments—or switch to <strong>Simple View</strong> for flat-text revision while keeping all underlying formatting intact.</li>
             <li>Pick an analysis mode from the <strong>Editorial Mode</strong> dropdown in the toolbar, or trigger an <strong>N-gram Scan</strong>.</li>
             <li>Review the colored highlights in the editor text and the matching ticks/bars in the left-gutter density map, stepping through hits with <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span>.</li>
             <li>Edit your text. If a mode's highlights change, the status indicator will flag it as pending. Click <strong>Refresh</strong> (<span class="shortcut">F5</span>) to re-run the analyzer on your updated draft.</li>
-            <li>Silent auto-save writes local crash-recovery snapshots every 60 seconds while you work, and saving writes your manuscript atomically.</li>
+            <li>Silent auto-save writes local crash-recovery snapshots every 60 seconds while you work, and saving writes your manuscript atomically (with automatic <code>.bak</code> safety backups for <code>.docx</code> files).</li>
         </ol>
         </main>
 </body>

@@ -245,11 +245,13 @@ code {
     <main class="content">
 
         <h2>Edit Menu Reference</h2>
-        <p>Provides standard text editing shortcuts and tools.</p>
+        <p>Provides unified format-aware history, rich clipboard actions, and search tools.</p>
         <ul>
-            <li><strong>Undo</strong> <span class="shortcut">Ctrl + Z</span>: Reverts the last text entry.</li>
-            <li><strong>Redo</strong> <span class="shortcut">Ctrl + Y</span>: Re-applies the last undone change.</li>
-            <li><strong>Cut / Copy / Paste / Select All</strong>: Standard system clip actions.</li>
+            <li><strong>Undo</strong> <span class="shortcut">Ctrl + Z</span>: Reverts the last text edit, rich paste, formatting change (font, size, bold, italic, underline, strikethrough, color, highlight, alignment, heading), or note change.</li>
+            <li><strong>Redo</strong> <span class="shortcut">Ctrl + Y</span>: Re-applies the last undone text or formatting change.</li>
+            <li><strong>Cut / Copy / Paste</strong> (<span class="shortcut">Ctrl + X</span> / <span class="shortcut">Ctrl + C</span> / <span class="shortcut">Ctrl + V</span>): In <strong>Formatted View</strong>, preserves rich formatting (<code>CF_HTML</code>) when copying and pasting between Editorial, Microsoft Word, Scrivener, Google Docs, and browsers. In <strong>Simple View</strong>, operates as plain text.</li>
+            <li><strong>Paste Plain Text</strong> <span class="shortcut">Ctrl + Shift + V</span>: Pastes clipboard contents without any formatting tags, even while in Formatted View.</li>
+            <li><strong>Select All</strong> <span class="shortcut">Ctrl + A</span>: Selects the entire document.</li>
             <li><strong>Find...</strong> <span class="shortcut">Ctrl + F</span>: Opens the search toolbar. Matches are highlighted in grey.</li>
             <li><strong>Replace...</strong> <span class="shortcut">Ctrl + H</span>: Opens search and replace controls. Allows step-by-step or global word replacements.</li>
         </ul>

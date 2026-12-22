@@ -6,6 +6,8 @@ import json
 import os
 import threading
 import tkinter as tk
+import webbrowser
+from pathlib import Path
 from tkinter import ttk
 from typing import Any
 
@@ -37,6 +39,11 @@ from editorial_ui._compat import filedialog, messagebox
 from mode_sticky_sentences import DEFAULT_STICKY_THRESHOLD_PCT, MIN_SENTENCE_WORDS
 from ngram_subsystem import calculate_ngrams
 from project_settings import load_project_settings, save_project_settings
+from report_subsystem import (
+    build_diagnostic_summary,
+    render_report_html,
+    render_report_markdown,
+)
 
 
 class FileIOMixin:
@@ -860,6 +867,78 @@ class FileIOMixin:
                 self._safe_after(0, lambda: finish(exc))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def export_diagnostic_report(self) -> None:
+        """Build and export a one-page HTML or Markdown Diagnostic Summary Report (#28)."""
+        if self._ui_lock_count > 0:
+            return
+        text = self.text.get("1.0", "end-1c")
+        if not text.strip():
+            messagebox.showinfo("Diagnostic Summary Report", "No text to analyze.")
+            return
+
+        stem = "manuscript_report"
+        initial_dir = None
+        if self.current_file:
+            initial_dir = os.path.dirname(self.current_file)
+            base_stem, _ = os.path.splitext(os.path.basename(self.current_file))
+            if base_stem:
+                stem = f"{base_stem}_report"
+
+        dlg_kwargs: dict[str, object] = {
+            "title": "Export Diagnostic Summary Report",
+            "defaultextension": ".html",
+            "initialfile": stem,
+            "filetypes": [
+                ("HTML Report (Printable)", "*.html"),
+                ("Markdown Report", "*.md"),
+            ],
+        }
+        if initial_dir:
+            dlg_kwargs["initialdir"] = initial_dir
+
+        out_path = filedialog.asksaveasfilename(**dlg_kwargs)
+        if not out_path:
+            return
+
+        doc_title = self._doc_title_name or "Untitled"
+        pov_names = self._get_all_pov_names()
+        active_pov = self._get_active_pov_pronouns()
+        sticky_pct = self._sticky_threshold_pct
+        sticky_min = self._sticky_min_words
+        echo_range = self._echo_focus_window_words
+        check_cap = bool(self._consistency_check_cap_var.get())
+        check_fuzzy = bool(self._consistency_check_fuzzy_var.get())
+
+        def _task() -> None:
+            summary = build_diagnostic_summary(
+                text,
+                doc_title=doc_title,
+                pov_names=pov_names,
+                active_pov_pronouns=active_pov,
+                sticky_threshold_pct=sticky_pct,
+                sticky_min_words=sticky_min,
+                echo_range_words=echo_range,
+                check_capitalization=check_cap,
+                check_fuzzy_names=check_fuzzy,
+            )
+            if out_path.lower().endswith(".md"):
+                payload = render_report_markdown(summary)
+            else:
+                payload = render_report_html(summary)
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            if out_path.lower().endswith(".html"):
+                try:
+                    webbrowser.open(Path(out_path).resolve().as_uri())
+                except Exception:
+                    pass
+
+        self._run_task_with_progress(
+            "Generating Diagnostic Summary Report…",
+            _task,
+            f"Saved Diagnostic Summary Report to:\n{out_path}",
+        )
 
     def run_ngram_scan(self) -> None:
         if self._ui_lock_count > 0:

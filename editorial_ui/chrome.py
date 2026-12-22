@@ -363,6 +363,7 @@ class ChromeMixin:
         tm.add_command(label="Character / POV Names…", command=self.show_pov_names_dialog)
         tm.add_separator()
         tm.add_command(label="Word Count…", command=self._word_count_dialog)
+        tm.add_command(label="Diagnostic Summary Report…", command=self.export_diagnostic_report)
         bar.add_cascade(label="Tools", menu=tm)
 
         # Help ---------------------------------------------------------------

@@ -1,0 +1,544 @@
+# Changelog
+
+All notable changes to **Editorial** are documented below (newest first).
+
+---
+
+## Release Notes — Editorial v2.0.2
+
+## Bug Fixes & Stability
+* **Preserve `.docx` Tracked Deletions (`<w:del>`) (#31):** Editing a paragraph containing tracked deletions now preserves `<w:del>` elements at their character offset instead of stripping them on save.
+* **Smooth Window Resizing & Even N-gram Layout (#18):** Lower-right corner grip drags now delegate to Windows's native `HTBOTTOMRIGHT` resize loop (with full 64-bit `wintypes.HWND` signatures), mid-drag statusbar/canvas redraw storms are eliminated, and the **N-gram Scan** drawer uses a uniform 3-row grid so **Top Word Triples** never clips off the bottom edge when shrinking vertically.
+* **Find/Replace Regex Timeout Guard (#27):** Regex Find and Replace now uses the `regex` engine with a `2.0s` timeout and warning dialog to prevent UI freezes on catastrophic-backtracking patterns.
+* **Multi-Window Icon Safety:** Bound `tk.PhotoImage` instances explicitly to `master=self.root`.
+
+## Analyzer & Security Hardening Improvements
+* **British Single-Quoted Dialogue, `'Its over'`, & Compound POV Filter Verbs (#23):**
+  * `Ignore Dialogue` now detects British-style single-quoted dialogue while ignoring contractions and possessives.
+  * Added the `its_over` Word Confusion rule (`"Its over"`, `"Its okay"`, etc.) while protecting possessives.
+  * POV-aware **Filter Words** now propagates the subject across conjoined verbs (`"He saw the door and felt the cold"`).
+* **Defense-in-Depth Input Size Caps (#26):** Added uncompressed `.docx` archive size guard (`1 GB`) and `CF_HTML` clipboard payload cap (`64 MB`).
+* **Release Checksums (#25):** Published `SHA256SUMS.txt` alongside the Windows installer and portable ZIP for download integrity verification.
+* **Explicit License (#24):** Added a Proprietary / All Rights Reserved `LICENSE` file clarifying free personal and commercial use of the compiled app for writing and editing.
+
+---
+
+## Release Notes — Editorial v2.0.1
+
+## Critical Data-Safety & `.docx` Round-Trip Fixes
+* **Prevent Data Loss on Cancelled or Failed Save on Exit (#19):** Fixed `_confirm_discard()`, `save_file()`, `save_file_as()`, and `_write()` so cancelling **Save As** on an untitled document—or hitting a write error on a locked/unwritable file—keeps Editorial open and preserves your autosave recovery snapshot instead of closing the app.
+* **Preserve `.docx` Hyperlinks & Tracked Insertions (`<w:ins>`) (#20):** `DocxSession.load()` now walks runs inside `<w:hyperlink>` and `<w:ins>` so zero visible text is ever hidden on load or deleted when editing a paragraph, and re-wraps hyperlinked spans cleanly in `<w:hyperlink r:id="..."/>` on save.
+* **Preserve Page Breaks, Small Caps, Superscript/Subscript & Eliminate Duplicate Comments (#21):**
+  * Explicit `<w:br w:type="page"/>` and column breaks survive editing the paragraph they live in.
+  * Run-level `<w:smallCaps/>`, `<w:caps/>`, and `<w:vertAlign/>` (`superscript`/`subscript`) now round-trip cleanly in strict OOXML schema order.
+  * Orphaned `<w:comment>` entries in `comments.xml` are pruned before re-attaching notes so Word comments are never duplicated across repeated saves.
+* **Accurate Backup Documentation (#22):** Updated README, offline Help, and GitHub Wiki to accurately document rolling `.docx` backups (up to 10 timestamped `.bak` copies, created before the first overwrite each session) in `%APPDATA%\Foolish Designs\Editorial\backups`.
+
+---
+
+## Release Notes — Editorial v2.0.0
+
+## Major New Features (Native `.docx` & Formatted Editing)
+* **Native Word (`.docx`) Load, Edit & Lossless Round-Trip Save**: Open, revise, and save Microsoft Word and Scrivener-exported `.docx` manuscripts directly in Editorial. Unmodified paragraphs keep 100% of their original XML byte-for-byte (preserving page setup, headers, footers, page numbers, footnotes, tables, and section breaks), and every `.docx` save automatically creates a `.bak` backup before patching in place.
+* **Simple View vs. Formatted View Toggle (`View → Formatted View`)**:
+  * **Formatted View**: Displays and lets you edit rich document typography—font family, font size, **Bold** (`Ctrl+B`), *Italic* (`Ctrl+I`), Underline (`Ctrl+U`), Strikethrough, Text Color, multi-color Highlights (Yellow, Cyan, Green, Pink, Gray), Paragraph Alignment (Left, Center, Right, Justify), Headings (`H1`–`H3`), and inline **Notes / Word Comments** (`w:commentRangeStart`/`End`).
+  * **Simple View**: Hides all rich formatting and the formatting toolbar for distraction-free, flat-text prose revision—while preserving every underlying `.docx` style tag safely until you switch back or save.
+* **Native Rich Copy & Paste (`CF_HTML`)**: Copy and paste formatted text seamlessly between Editorial, Microsoft Word, Scrivener, Google Docs, and browsers. Preserves bold, italic, underline, strikethrough, highlights, text colors, fonts, sizes, headings, and paragraph alignment—and handles full-length 170k+ word novels in under half a second. Includes **Edit → Paste Plain Text (`Ctrl+Shift+V`)** when you want unformatted text.
+* **Full Format-Aware Undo & Redo**: Every text edit, rich paste, font/size/color/highlight/alignment/heading change, and note addition or edit is tracked on a single unified Undo/Redo timeline (`Ctrl+Z` / `Ctrl+Y`).
+* **Recent Files Menu (`File → Recent Files`)**: Quickly reopen your most recent manuscripts directly from the File menu.
+
+## Improvements & Fixes
+* **Proportional Zoom in Formatted View**: `Ctrl+=` / `Ctrl+-` (and `Ctrl+MouseWheel`) now scales explicit `.docx` font sizes proportionally on screen without altering the saved document's point sizes.
+* **Clean Save As Extension Switching**: Changing file type in **Save As** (e.g., `.txt` to `.docx`) now updates the extension cleanly without false overwrite prompts.
+* **Centered Note Dialogs**: Note/comment dialogs open centered directly over the active Editorial window on multi-monitor setups.
+* **High-Speed Rich Tagging Engine**: Replaced `O(N²)` Tk index walks and per-span Tcl `compare` calls with `O(log L)` offset mapping, pure-Python index comparisons, and batched Tcl tag updates across paste, visual font sync, and undo snapshots.
+
+---
+
+## Release Notes — Editorial v1.9.10
+
+## Simple Change Notes
+* **Much Smoother Performance & Zero-Freeze Scrolling**: Eliminated multi-second UI freezes during startup, mode switching, Spellcheck, and spaCy analysis passes — middle-mouse and wheel scrolling now stay smooth while scans run.
+* **Live Progressive Heatmaps**: The left-gutter density heatmap now builds non-blockingly and fills in top-to-bottom after editing unlocks, so you can keep working right away.
+* **Instant Dictionary & POV Additions**: Adding a word to your custom dictionary, POV Names, or Ignore list in Spellcheck removes its highlights and updates the heatmap instantly without re-running the full scan.
+* **Unified `Ignore Dialogue` Toggle**: Placed a single consistent `Ignore Dialogue` checkbox on the toolbar across all 10 applicable modes (including Filter Words, Emotion Catcher, Passive Voice, Weak Modifiers, Echo Radar, Sentence Architecture, Sticky Sentences, Crutch Words, Clichés, and Redundancies).
+* **Two-Way Consistency Fixes & Better Name Matching**: Consistency Checker now lets you standardize conflicts in **either direction** (`A → B` or `B → A`) and catches near-miss POV character typos even when the variant appears in the standard dictionary (e.g., `Nina` vs. POV name `Nita`).
+* **Removed Legacy Exports**: Removed `File → Export` (Highlighted RTF & Tagged Text) to keep the File menu clean ahead of native `.docx` and `.rtf` document support.
+
+## User-Facing Changes
+* **Unified Mode Lifecycle**: All 15 analysis modes now run through one shared wrapper (`_run_wrapped_mode_scan`), guaranteeing consistent UI paint-first switching, locked editing/toolbar controls while scanning & tagging, immediate unlock when highlights finish, and progressive non-blocking heatmaps.
+* **Sentence Architecture**: Skips chapter headings and scene breaks (`***`, `---`) so they aren't flagged as prose fragments, and defaults **Ignore Dialogue** to `On`.
+* **Echo Radar Control**: Replaced the jumpy range slider with a dampened drag slider (4px per word) paired with a `1–100` numeric spinbox.
+* **Find & Replace Alignment**: Aligned the left edges of the Find and Replace input boxes cleanly.
+* **Window Title Dirty Indicator**: Displays `*` in the window title whenever unsaved changes are present.
+* **Writable User Mode Lists**: Editable mode lists (`crutch_words.txt`, `cliches.txt`, `redundancies.txt`, `glue_words.txt`, etc.) are now stored in `%APPDATA%\Foolish Designs\Editorial\lists\` so installed builds under `C:\Program Files` never hit permission errors.
+
+## Fixes
+* **Live Tag Spans for Right-Click Replacements**: Fixed an off-by-N replacement bug in Word Confusion and Consistency Checker when earlier document edits shifted character offsets before applying a right-click fix.
+* **Startup & GIL Responsiveness**: Moved `dictionary.json` parsing off the main thread on startup, reduced spaCy `nlp.pipe` batch size from `64` to `8` with cooperative GIL yields, and eliminated `O(N²)` `"1.0 + {offset}c"` Tk index walks in Sentence Architecture, Rhythm & Pacing, Filter Words, and Punctuation.
+* **Safe Shutdown**: Guarded background thread UI callbacks with `_safe_after` to prevent shutdown race warnings.
+
+---
+
+## Release Notes v1.9.3
+
+## Simple Change Notes
+* **New Crutch Words ("Pet Tics") mode**: Tracks your personal watchlist of habitual gestures and filler phrases (`crutch_words.txt`, 28 curated fiction starter tics) in lavender with density bar, `F3`/`Shift+F3` navigation, and **Ignore Dialogue**.
+* **Near-Miss Proper-Noun Consistency (+ POV Names)**: Optional **Check Near-Miss Names** pass inside Consistency Checker catches 1-letter character/place name typos (`Kaelin` vs `Kaelen`, `Aldermire` vs `Aldermere`) using both non-dictionary proper nouns and your **POV Names** list.
+* **Ignore Dialogue for Clichés & Redundancies**: Added **Ignore Dialogue** toggles to both toolbars, **Settings → Mode Settings**, **Reset to Defaults**, and per-manuscript `.editorial.json` sidecars.
+* **Right-Click List Promotion**: Right-click any row in **N-gram Scan** to promote real matched surface variants (`shook his head`, `shook her head`) to **Crutch Words**, or right-click any selected word/phrase (1–5 words) in the editor to add it to **POV Names**, **Custom Dictionary**, **Crutch Words**, or other mode lists.
+* **Dialogue Tags Action-Beat Fix**: Stopped flagging genuine action sentences after terminal punctuation (`"I knew the victim as Lillith..." He continued to talk...`).
+
+---
+
+## User-Facing Changes
+
+### Crutch Words (New Mode)
+* Added **Crutch Words** under **Rhythm & Repetition** in the Editorial Mode dropdown and `Tools` menu (`mode_crutch_words.py`).
+* Backed by `crutch_words.txt` (editable in **File → Settings → Mode Lists → Crutch Words**) with 28 starter fiction tics (`nodded`, `shrugged`, `sighed`, `began to`, `a moment later`, etc.). Runs in <0.2s on 100k words.
+* Includes toolbar **Ignore Dialogue** toggle (default On), left density bar, `F3`/`Shift+F3` navigation, `F5` refresh, RTF/Tagged export, right-click **Remove from Crutch Words** / session ignore, and dedicated local help page (`help/crutch_words.html`).
+
+### Fuzzy Proper-Noun Consistency (Near-Miss Names)
+* Added Pass 4 (`check_fuzzy_names`) to **Consistency Checker**, controlled by **Check Near-Miss Names** on the toolbar and in Settings.
+* Uses exact Damerau-Levenshtein distance 1 (substitution, insertion/deletion, or adjacent transposition) on Title-Case non-dictionary proper nouns and **POV Names** anchors.
+* Requires ≥3× majority dominance and non-dictionary minority checks so distinct recurring characters (`Mara` vs `Marla`) and common words (`Hope` vs `Home`) are never false-flagged.
+
+### Right-Click Workflow & Dialogue Masking
+* **N-gram Scan → Crutch Words**: Right-clicking any row in N-gram Scan extracts the actual surface phrases matched in your manuscript with occurrence counts and lets you add one or all variants to `crutch_words.txt`.
+* **Selection → Add to Lists**: Right-clicking any selected 1–5 word phrase in the editor lets you add it directly to **POV Names**, **Custom Dictionary**, **Crutch Words**, or **Other List** (`Filter Words`, `Emotion Catcher`, `Sticky Glue Words`, `Cliches`, `Redundancies`).
+* **Ignore Dialogue on Clichés & Redundancies**: Both modes now support an **Ignore Dialogue** toggle persisted in global settings and per-manuscript `.editorial.json`.
+
+### Fixes & Documentation
+* **Dialogue Tags**: Added an action-continuation guard so sentences like `"..." He continued to talk.` or `"Wait here." He continued walking.` are not flagged as dialogue tags, while real comma/period tags (`"..." he continued.`) remain caught.
+* **Manuals & Wiki**: Added `help/crutch_words.html` (`16. Crutch Words`), updated `consistency.html`, `n_gram_scan.html`, `file_menu.html`, `tools_menu.html`, all 23 local help sidebars, `README.md`, and the GitHub Wiki.
+
+---
+
+## Release Notes v1.8.4
+
+## Simple Change Notes
+* **New Sticky Sentences mode (Glue Word Ratio)**: Highlights wordy, sluggish sentences packed with structural "glue" words (default 55%+ amber, 65%+ red, minimum 12 words), with adjustable **Glue Limit**, **Min Words**, **Ignore Dialogue**, right-click glue breakdown, and an editable `glue_words.txt` list.
+* **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript so separate books never cross-contaminate.
+* **Silent Auto-Save & Crash Recovery**: Writes local atomic recovery snapshots every 60 seconds while editing, saves files atomically, and prompts to restore unsaved work after unexpected shutdowns.
+* **Full Settings Controls & Reset to Defaults**: Exposed all mode thresholds and toggles in `File → Settings → Mode Settings`, added **Sticky Glue Words** to **Mode Lists**, and added a one-click **Reset to Defaults** button.
+* **Full-Novel Mode Calibration**: Audited all 14 modes against a 143k-word novel and sharpened Sentence Architecture, Cliches, Word Confusion, Echo Radar, and Passive Voice.
+
+---
+
+## User-Facing Changes
+
+### Sticky Sentences (New Mode)
+* Added **Sticky Sentences** under **Rhythm & Repetition** in the Editorial Mode dropdown and `Tools` menu.
+* Uses two highlight tiers: **Amber** (`sticky_warn`, at/above threshold) and **Red** (`sticky_high`, 10%+ above threshold), skipping crisp short sentences under **Min Words** (default 12).
+* Toolbar & Settings controls for **Glue ≥ (40%–75%, default 55%)**, **Min Words (6–25, default 12)**, and **Ignore Dialogue** (default On).
+* Right-clicking any flagged sentence shows its exact glue ratio (e.g., `Sticky Sentence: 68% glue (13 of 19 words)`).
+* Backed by an editable `glue_words.txt` list in **File → Settings → Mode Lists → Sticky Glue Words**, with full density bar, `F3`/`Shift+F3` navigation, `F5` refresh, RTF/Tagged export, and local help page (`help/sticky_sentences.html`).
+
+### Per-Manuscript Settings & Silent Auto-Save
+* Opening or saving a manuscript reads/writes `<manuscript>.editorial.json` atomically (`project_settings.py`), isolating POV names, POV choice, ignored consistency conflicts, and mode settings per book.
+* `AutosaveSubsystem` writes atomic recovery snapshots every 60 seconds to `%APPDATA%\Foolish Designs\Editorial\autosave\`, clears snapshots on clean save/exit, and prompts to restore newer unsaved drafts on startup or file reopen.
+* Main file saves (`_write`) now use atomic temp-file replacement (`os.replace`).
+
+### Mode Calibration & Accuracy Improvements
+* **Sentence Architecture**: Syntax stacks now require 3+ *consecutive* same-archetype sentences within 100 words, cutting false-positive stack noise by more than half while preserving monotonous-run detection.
+* **Cliches**: Expanded `cliches.txt` from 46 to 92 entries with real fiction prose clichés (`eyes widened`, `took a deep breath`, `clenched his jaw`, `dead silence`, `gritting his teeth`, `frozen in place`, etc.).
+* **Word Confusion**: Eliminated false positives on `it's hard to...`, `forced to slow...`, and `A look passed between...` while preserving all real typo catches.
+* **Echo Radar**: Excluded common contractions (`didn't`, `don't`, `can't`, `won't`, etc.) and invisible dialogue tags (`said`, `asked`).
+* **Passive Voice**: Filtered pure stative adjectives (`was dressed`, `was gone`, `was done`, `'s stuck`) when no passive `by ...` agent is present.
+
+---
+
+## Release Notes v1.7.1
+
+## Simple Change Notes
+* **New Consistency Checker mode**: Catches places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards`, `armor/armour`), hyphenation (`door-way/doorway`, `star-ship/starship`), and optional mid-sentence capitalization (`Courtyard` vs. `courtyard`). Right-click any conflict to fix one, standardize all, or highlight and heatmap every occurrence of that pair across the whole book.
+* **Major Word Confusion upgrade**: Expanded from 19 to 68 fiction-focused rules plus smarter bidirectional grammar checks. Now supports curly apostrophes, preserves capitalization and verb tenses on replacement, and lets you silence a specific rule for the session.
+* **Step through hits with `F3` / `Shift+F3`**: New `◀` / `▶` buttons in the toolbar jump directly from hit to hit in any active mode, and `F5` refreshes the current pass.
+* **Right-click Quick Fixes**: Punctuation, Dialogue Tags, Redundancies, and Consistency Checker now offer one-click right-click fixes directly in the text.
+* **Faster and smoother on 100,000+ word novels**: Fixed the Echo Radar 98% stall, aligned the left-side density bar to wrapped visual lines across all modes, and sped up all analysis passes.
+
+---
+
+## User-Facing Changes
+
+### Consistency Checker (New Mode)
+* Added **Consistency Checker** under the **Copyedit** section of the Editorial Mode dropdown and `Tools` menu.
+* Checks **98 curated spelling-variant pairs (196 forms)**, **automatic hyphenation/compound variants** (including invented fantasy/sci-fi terms), and **optional mid-sentence capitalization** (controlled via the toolbar **Check Capitalization** checkbox).
+* Right-click any flagged conflict to **Change** that occurrence, **Standardize all** minority occurrences in one undoable step, **Highlight & heatmap all** occurrences of that pair (green majority vs. amber minority + dual-color left density bar + scoped `F3` navigation), or **Ignore** the conflict for the session.
+* Includes full Highlighted RTF and Tagged Text (`[CONSISTENCY:...]`) export support and a dedicated manual page (`help/consistency.html`).
+
+### Word Confusion & Spelling Checker Overhaul
+* Extracted into a dedicated hybrid engine (`word_confusion_subsystem.py`) sharing Editorial's lazy spaCy loader with paragraph chunking for 100k+ word manuscripts.
+* Expanded `word_confusions.json` to **68 high-precision fiction rules** (contractions/possessives, grammar pairs, homophones, and idioms/eggcorns like `shouldn't of`, `baited breath`, `free reign`, `wreak havoc`, `in plane site`).
+* Fixed curly-apostrophe matching, case preservation, exact target spans, and inflected verb replacements.
+* Added status bar progress/counts (`Spellcheck: X typos, Y confusions`), Highlighted RTF / Tagged Text export support, edit-resilient ignores, and session-level rule ignores.
+* On large manuscripts (>15,000 words), Spellcheck automatically switches to stale-on-edit Refresh (`F5`) to avoid background CPU spikes while typing.
+
+### Navigation, Quick Fixes & Interface Polish
+* Added **`◀` / `▶`** hit-navigation toolbar buttons (`F3` / `Shift+F3`) across all active modes and selected N-gram phrases.
+* Bound **`F5`** to Refresh the active mode.
+* Grouped modes by editing stage (**Line Edit** → **Rhythm & Repetition** → **Copyedit**) in the dropdown and `Tools` menu.
+* Added right-click Quick Fixes for **Punctuation** (em-dash, ellipsis, loud marks), **Dialogue Tags** (period-to-comma, pronoun lowercasing, adverb removal), and **Redundancies** (concise replacements).
+* Added **Ignore POV Names** toggle (enabled by default) to **Proximity Echo Radar**, defaulted Echo Range to **20 words**, and added lightweight stem grouping (`sword`/`swords`, `door`/`doors`).
+* Added **adverbial dialogue tag** (`said angrily`) and **inverted dialogue tag** (`"Wait." said Mara.`) checks to Dialogue Tags, and **infinitive filter frames** (`began to notice`) to Filter Words.
+* Renamed `Tools → Set POV Names…` to **`Character / POV Names…`** and added a subtle stale-rescan indicator to the N-gram panel after edits.
+
+---
+
+## Fixes
+* **Echo Radar 98% hang**: Fixed missing `import bisect` in `editorial.py` and replaced O(H × N) Tcl offset tagging with O(log L) `line.col` lookup + truly chunked async density calculation (88k-word draft with 59,400 hits now finishes in ~2s).
+* **Left density bar alignment**: Upgraded density bar calculations across all modes to use wrapped `displaylines` matching `text.yview()`, eliminating drift between the blue viewport box and hit bars.
+* **N-gram round-trip bug**: Preserved `_ngram_matches` when switching to an Editorial Mode or deselecting a phrase so clicking phrases in the open N-gram panel continues to work reliably.
+* **Weak Modifiers false positives**: Expanded non-adverb `-ly` exclusions from 11 to 120+ words (`holy`, `deadly`, `lonely`, `elderly`, `reply`, `ally`, `knightly`, etc.).
+* **Dialogue Tags false positives**: Stopped flagging capitalized `"I"` (`"Wait," I said.`) and valid action beats after periods (`"No." She laughed.`).
+* **Smart Quotes**: Fixed multi-paragraph dialogue openings, plural possessives (`knights’ swords`), and leading elisions (`’90s`, `’tis`).
+* **POV Name cross-references**: Fixed Settings Save order so newly added POV names clear Spellcheck underlines immediately, expanded multi-word/hyphenated POV names and possessives across Spellcheck, Weak Modifiers, Emotion Catcher, and Echo Radar.
+* **Performance**: Eliminated O(N²) string-slicing loops in Rhythm & Pacing and Sentence Architecture, batched spaCy modes via `nlp.pipe`, and combined Redundancies into a single compiled regex pass.
+
+---
+
+## Known Limitations
+* Windows builds are unsigned and may trigger a Windows SmartScreen prompt on first launch (choose **More info → Run anyway**).
+
+---
+
+## Release Notes v1.5.0
+
+## New Feature — Unified Mode Lists Management
+
+Replaced the separate **POV Settings** and **Mode Ignores** tabs in the Settings panel with a consolidated, fully-featured **Mode Lists** tab.
+
+**Features:**
+* **Dropdown Selection**: A single combobox to switch between and edit the following customizable lists:
+  * `POV Names` (active character names for the Sensory Filter Words mode)
+  * `Filter Words` (sensory lemmas like *see*, *look*, *hear*)
+  * `Cliches` (patterns from the cliché scanner database)
+  * `Redundancies` (semantic redundancy check combinations)
+  * `Emotion Catcher` (internal-state tell-not-show emotional terms)
+* **Full List Control**: You can add new terms (with duplicate validation) and remove selected items from any list directly in the Settings window. Changes are dynamically persisted to their respective configuration text files or configuration settings.
+* **Reset to Defaults**: Added a confirmation-guarded **Reset to Defaults** button that allows you to easily restore the selected list back to its original factory defaults.
+* **Consolidated Pronoun Configuration**: Moved the POV Pronoun Filter Settings combobox to the **Mode Settings** tab alongside pacing and repetition focus ranges.
+
+---
+
+## Spell Checker & Contraction Improvements
+
+We redesigned spelling tokenization and validation for contractions to eliminate partial highlights and catch negative contractions typos.
+
+* **Whole-Word Highlighting**: Spelling errors on contractions (e.g. `did'nt`) are now highlighted as a single full word, rather than parsing and highlighting only the suffix or stem fragment.
+* **Contraction Typos**: The negative contraction suffix `'t` is now strictly restricted to whitelisted negation stems (e.g., `didn't`, `wasn't`). Typos like `done't` are caught and flagged.
+* **Standard Contractions & Possessives**: Normal contractions (like `I'm`, `didn't`) and valid possessive stems/POV names (like `Kindra's`, `writer's`) are correctly whitelisted and ignore-checked.
+
+---
+
+## Context Menu Refinements for Word Confusions
+
+* Right-clicking word confusion rules with multiple options (such as `lie / lay (past of lie)`) now displays them as **separate, distinct suggestions** in the context menu (e.g., *"Change to 'lie'"* and *"Change to 'lay (past of lie)'"*).
+* Clicking a choice cleanly inserts the selected word with explanation notes and parentheticals stripped automatically from the final inserted text.
+
+---
+
+## Release Notes v1.4.8
+
+## New Feature — Word Confusion Detection
+
+The Spelling Checker now detects common homophones and frequently confused word pairs, flagging them with explanations and suggested corrections.
+
+**Detected pairs:**
+* **their / there / they're** — Flags possessive *their* used where existential *there* is needed, and vice versa. Also catches *they're* used as a possessive.
+* **its / it's** — Flags *its* before a verb or auxiliary (where a contraction is likely intended), and *it's* before possessive nouns.
+* **your / you're** — Flags *your* immediately before a verb, where *you're* is likely the intent.
+* **then / than** — Flags *then* after a comparative adjective or adverb (e.g. *"better then"* → *"better than"*).
+* **loose / lose** — Flags *loose* when used as a verb (e.g. *"don't loose it"*).
+* **passed / past** — Flags *passed* after a motion verb used as a direction preposition (e.g. *"walked passed me"*).
+
+Detection uses two complementary layers: fast regex rules for unambiguous patterns, and spaCy part-of-speech analysis for context-sensitive cases. Right-clicking a flagged confusion offers the suggested correction and an option to ignore it for the session.
+
+---
+
+## Release Notes v1.4.5
+
+## Bug Fixes
+* **Participle Adjective Check Refinement (`its_participle`)**: Refined the regex pattern for catchable `its` typos preceding `-ing` participles. The pattern now checks context so that it does not flag possessive adjectives modifying nouns (such as *"its growling maw"*, *"its glowing eyes"*, or *"its shining armor"*). It selectively flags `its` only when followed by a participle ending a clause/sentence, or when followed by prepositions, pronouns, or common verbal adverbs.
+
+---
+
+## Release Notes v1.4.4
+
+## Key Changes
+* **Multi-Colored Spellcheck Heatmap**: Enhanced the spelling checker mode density band rendering. The sidebar heatmap now paints segmented rows containing both **Red** blocks (for misspelled words) and **Blue** blocks (for word confusions), matching the horizontal proportions of each issue type in that section of the text.
+
+---
+
+## Release Notes v1.4.3
+
+## Key Changes
+* **Added `it's` -> `its` possessive rule**: Added the missing inverse homophone rule so that when `it's` (contraction) is incorrectly used in possessive context (such as *"it's bloody sword"*), it is highlighted and corrected to `its`.
+
+---
+
+## Release Notes v1.4.2
+
+## Bug Fixes
+* **Test Isolation (User Config Protection)**: Fixed an issue in `tests/test_settings_dialog.py` where executing the test suite would inadvertently delete the user's active `settings.json` file. The test suite now mocks and isolates the settings path to a secure temporary directory, ensuring local settings persist safely across builds.
+
+---
+
+## Release Notes v1.4.1
+
+## Overview
+This release integrates **Word Confusion (Homophone / Contextual Typo) checking** directly into the Spelling Checker mode, using a distinct blue underline style and helper context menu actions.
+
+## Key Changes
+* **Contextual Typo Scanning**: Integrated a rule matching engine into `SpellcheckSubsystem` to identify common homophone confusion errors (like *its/it's*, *your/you're*, *their/there/they're*, *then/than*, *lose/loose*, *passed/past*).
+* **Distinct Highlights**: Added a Catppuccin Blue underline (`word_confusion` tag) to visually segregate homophones from standard red spelling typos.
+* **Context Menu Replacement**: Right-clicking a word confusion underline displays a replacement suggestion command, the grammatical rule explanation, and a session-level ignore action.
+* **Settings Toggle**: Added a checkbox in the **Spelling Checker** tab of the settings panel to allow toggling word confusion scanning.
+* **Rule Portability**: Stored homophone patterns in a local `word_confusions.json` database that is fully compiled, packaged, and customizable by the user.
+
+---
+
+## Release Notes v1.4.0
+
+## Overview
+This release elevates the spelling checker to a first-class editor mode with its own dedicated visual density heatmap (density band) in the sidebar. This aligns the proofreading workflow with Editorial's twelve other professional prose analysis passes.
+
+## Key Changes
+* **Dedicated Spelling Mode**: Added "Spelling Checker" as an active editor mode. Underlines representing misspelled words are now focused and displayed only when this mode is selected.
+* **Typo Density Heatmap**: Generated a dedicated red density band in the sidebar when in Spelling Checker mode. Writers can easily identify clusters of typos and click sections of the density band to jump directly to those parts of the document.
+* **UI Streamlining**: Removed the legacy global checkbutton from the Tools menu and the "Spelling Checker Enabled" checkbox from the settings panel, eliminating distraction and visual clutter during active drafting.
+* **Automated Test Validation**: Updated the integration test suite to verify mode-based spelling checker transitions.
+
+---
+
+## Release Notes v1.3.17
+
+## Overview
+This release consolidates the settings menu, redesigns the POV Names configuration interface to match the spelling checker's user words layout, adds the ability to add words to POV Names directly from the spelling right-click menu, ensures that names in the POV list are automatically ignored by the spellchecker, and updates all offline and online user documentation.
+
+## Simple Change Notes
+* **POV Settings Consolidation**: Combined the POV pronoun filter and character names list under a single unified "POV Settings" tab.
+* **POV Names List Redesign**: Changed the character names input from a comma-separated string to an interactive Listbox design with scrollbar and Add/Remove buttons.
+* **Right-Click Integration**: Added an "Add to POV Names" action to the right-click spellchecking context menu.
+* **Spellcheck Ignored Names**: The spelling checker now automatically ignores all character names added to the POV settings list.
+* **Documentation Sync**: Updated both the online GitHub wiki manual and the offline local HTML help documents (`file_menu.html`, `spell_checking.html`) to reflect the settings reorganizations.
+
+---
+
+## Release Notes v1.3.14
+
+## Overview
+This release introduces a major refactoring of the Editorial codebase, splitting the main application monolith into cleaner, specialized modules. It also implements critical performance optimizations to resolve typing lag and spellchecking overhead.
+
+## Simple Change Notes
+* **Modularized Subsystems**: Extracted spelling, find/replace, text formatting, and n-gram counting into clean, dedicated modules (`spellcheck_subsystem.py`, `formatting_subsystem.py`, `ngram_subsystem.py`, `search_subsystem.py`).
+* **Clean Mode Scripts**: Extracted all 11 editing analysis modes (Echo Radar, Pacing, Cliches, etc.) into separate, lightweight scripts.
+* **Typing Lag Fixed**: Optimized cursor movement and arrow-key navigation to skip heavy, layout-blocking word-count scans and indent updates.
+* **Faster Spellcheck**: pySpellChecker scans are now optimized to process unique words only, filtering them through session ignores first.
+* **Performance Boost**: Execution speed of the automated test suite improved by **2.4x** (reduced from 10.43s to 4.41s).
+* **Fully Backwards Compatible**: Facade layers ensure CLI runners and testing frameworks work seamlessly without modifications.
+
+---
+
+Editorial v1.3.0
+================
+
+Simple Change Notes
+-------------------
+- Refactored `editorial.py` by extracting static configurations, theme color schemes, and keyword lists into `editorial_config.py`.
+- Moved document/RTF export compilers into `editorial_export.py`.
+- Decoupled GUI layout controllers from data compilation, reducing raw codebase size of `editorial.py` by ~400 lines and improving architectural modularity.
+
+User-Facing Changes
+-------------------
+- None (pure architectural cleanup and refactoring session).
+
+---
+
+Editorial v1.2.9
+================
+
+Simple Change Notes
+-------------------
+- Refined dialogue ignoring logic inside the Sentence Architecture tool: when "Ignore Dialogue" is active, highlight tag ranges are automatically trimmed to **exclude** any leading or trailing quoted speech.
+- This ensures dialogue-only clauses are completely unhighlighted, and mixed sentences (e.g. Dialogue + Narrative) highlight only the narrative parts.
+
+User-Facing Changes
+-------------------
+- No more dialogue highlights will appear when "Ignore Dialogue" is checked, even if the dialogue is part of a larger tagged sentence. Only narrative blocks are highlighted.
+
+---
+
+Editorial v1.2.8
+================
+
+Simple Change Notes
+-------------------
+- Fixed a bug where dialogue sentences (e.g. `"What?"` or `"Yes."`) were marked as Fragments (`arch_fragment`) even when the "Ignore Dialogue" option was checked.
+- Space and formatting tokens are now correctly ignored by the Sentence Architecture parser.
+
+User-Facing Changes
+-------------------
+- Dialogue-only sentences are now properly excluded from Sentence Architecture scans when "Ignore Dialogue" is active, avoiding incorrect highlighting alerts inside dialogue quotes.
+
+---
+
+Editorial v1.2.7
+================
+
+Simple Change Notes
+-------------------
+- Added interactive clicking to the Sentence Architecture status bar legend. Clicking any category button toggles the highlight off and on instantly.
+- Integrated category hit counts directly inside their corresponding colored buttons (e.g. *Subject-First (2439)*).
+- Simplified the status text on the left side to `"Sentence Architecture"`, reducing screen clutter.
+
+User-Facing Changes
+-------------------
+- Writers can now isolate specific sentence structures in the draft by clicking on the other legend buttons to toggle their highlights off.
+- The status bar is clean and organized, with count labels placed directly inside colored button labels.
+
+---
+
+Editorial v1.2.6
+================
+
+Simple Change Notes
+-------------------
+- Updated highlighting colors to brighter, higher-contrast variants to ensure active tags and stack borders are clearly visible on dark theme backgrounds.
+- Verified and finalized the structural exclusion logic for complex subordinate sentences to prevent false alerts on well-crafted, varied prose.
+
+User-Facing Changes
+-------------------
+- Analysis highlights (steel blue, warm gold, soft amethyst, terracotta, sage green, and slate grey) stand out with greater legibility.
+- Symmetrical borders and stack outlines are clearly visible.
+
+---
+
+Editorial v1.2.5
+================
+
+Simple Change Notes
+-------------------
+- Added the **Fragment** sentence archetype (`arch_fragment`) to target incomplete thoughts, noun phrases, dropped-subject clauses, and elliptical fragments.
+- Refined the **Subject-First Opener** complexity rules to target only simple structures and prevent false alerts on long sentences containing complex subordinate clauses (`advcl`/`ccomp` with their own subject/marker).
+- Updated color mappings: mapped Sage Green to Simultaneous Setup, and Pale Grey to Fragments.
+- Updated status bar legend key to display all 6 active keys.
+- Expanded RTF export configurations to fully support all 6 normal and stacked archetypes.
+
+User-Facing Changes
+-------------------
+- Writers can now analyze sentence structure for **Fragments** (e.g. *"Right."*, *"Or any, really."*, *"Sixes, extra limbs."*).
+- Complex subject-first sentences (e.g. *"I rolled toward the sword, letting myself take in the camp as it flashed by my vision"* ) containing subordinate clauses are no longer flagged as drone-like structures, reducing highlight noise.
+
+Fixes
+-----
+- Resolved the odd partial sentence highlight issues by shifting analysis entirely to the sentence level, ensuring clean, contiguous outlines.
+
+---
+
+Editorial v1.2.4
+================
+
+Simple Change Notes
+-------------------
+- Added **Sentence Architecture** mode to target prose repetition patterns.
+- Implemented **Syntax Stacks** monitoring (3+ consecutive identical patterns in a 100-word moving window).
+- Re-styled stacked variants with intensified highlighting and solid outline borders.
+- Updated density heatmap to display stacked segments in brighter colors.
+- Removed "Ignore Dialogue" from the Tools menu while keeping it as a context-aware toolbar checkbox toggle.
+- Refactored architecture classifier to operate on the sentence level to prevent odd partial highlights.
+- Optimized syntax stack detection to run in $O(N)$ time, avoiding hangs on full-length novels.
+
+User-Facing Changes
+-------------------
+- Writers can now analyze their prose structure and spot repetitive grammatical patterns (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous Setup) instantly.
+- Repeated ruts (Syntax Stacks) are highlighted with a distinct solid border outline and represented as bright bands on the right-hand density sidebar.
+- Added toolbar checkbox to easily ignore/ignore dialogue when checking prose structure.
+
+Fixes
+-----
+- Refactored sentence architecture scanning to analyze at the sentence level instead of syntactic clause subtrees, preventing partial sentence highlights.
+- Optimized syntax stack analysis algorithm to exit early when word window size limits are exceeded, making novel processing lightning-fast.
+
+---
+
+Editorial v1.2.3
+================
+
+Simple Change Notes
+-------------------
+- Fixed cliché variation matching for inserts inside latter parts of a phrase (e.g. matching *I avoided the subject like the proverbial plague* where *proverbial* is inserted between *the* and *plague*).
+- Allows up to 2 optional words between any consecutive pair of lemmas inside a cliché phrase, while restricting them to prevent sentence boundary crossing.
+
+User-Facing Changes
+-------------------
+- Cliches mode highlights are now fully capable of matching insertions in the middle of standard phrase segments (e.g. *like the proverbial plague* or *skating on very thin ice*).
+
+Fixes
+-----
+- Refactored `_get_cliches_matcher_patterns` to insert optional wildcard check blocks between all consecutive tokens in a phrase, rather than only after the first token.
+
+---
+
+Editorial v1.1.1
+================
+
+Simple Change Notes
+-------------------
+- Reduced editor jank during highlight passes, especially in larger documents.
+- Fixed a packaging issue that could cause missing local modules in the built EXE.
+- Export options are now mode-aware: exports are disabled when no analysis mode is active.
+- Rhythm & Pacing keeps rich-color RTF export, while Tagged Text export is intentionally disabled.
+- Improved sentence pacing detection for ellipsis-at-line-end cases.
+- Reduced false positives in dialogue tag detection across paragraph boundaries.
+- Build workflow now generates a portable ZIP artifact for releases.
+
+User-Facing Changes
+-------------------
+- Analysis highlighting applies more smoothly while scrolling.
+- Export menu behavior now matches active mode semantics.
+- Rhythm & Pacing output remains available through highlighted RTF export.
+
+Fixes
+-----
+- Repaired punctuation-mode processing stall observed near 55% in affected runs.
+- Corrected dialogue-tag regex behavior that could match across newlines.
+- Added explicit hidden imports in PyInstaller specs to improve bundled runtime reliability.
+
+Known Limitations
+-----------------
+- Update checker requires internet access and GitHub API availability.
+- Windows SmartScreen publisher verification still depends on Authenticode signing.
+
+---
+
+Editorial v1.1.0
+================
+
+Simple Change Notes
+-------------------
+- Added a Docs menu item that opens the Editorial wiki.
+- Added Check for Updates to fetch latest GitHub release info in-app.
+- Update popup now lists release binaries with quick open links.
+- About dialog now shows app version plus git commit/tag when available.
+- Improved analyzer and n-gram performance for smoother large-file use.
+- Installer now carries richer publisher/contact metadata for a clearer install experience.
+- Wiki now includes SmartScreen and browser download-unblock steps (Chrome/Edge).
+
+User-Facing Changes
+-------------------
+- New Help menu shortcuts:
+  - Docs -> opens the GitHub Wiki
+  - Check for Updates -> checks latest release and binary assets
+- Export actions reuse cached analysis data when possible.
+- Installer/version workflow is now more consistent across app + packaging.
+
+Fixes
+-----
+- Fixed installer version propagation in packaging script so requested version is applied reliably.
+- Packaging script now supports same-version rebuilds without failing when version already matches.
+
+Known Limitations
+-----------------
+- Update checker expects internet access and GitHub API availability.
+- Portable ZIP for v1.1.0 must be uploaded alongside installer for README links to both assets.

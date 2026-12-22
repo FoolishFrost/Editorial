@@ -14,6 +14,7 @@ Editorial is a fiction-focused desktop editor built for drafting and revision. I
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
+- Full changelog: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 Editorial keeps the writing experience focused on fiction work while letting you run 15 targeted analysis passes grouped by editing stage, with **`◀`/`▶` (`F3`/`Shift+F3`) hit navigation**, a **consistent toolbar `Ignore Dialogue` toggle** across all 10 applicable modes, **`F5` refresh**, a **non-blocking progressive left-gutter density map**, and **right-click Quick Fixes**:

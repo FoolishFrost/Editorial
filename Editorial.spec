@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('assets\\editorial.ico', 'assets'), ('assets\\editorial_icon.png', 'assets')]
 binaries = []
-hiddenimports = []
+hiddenimports = ['regex._regex']
 tmp_ret = collect_all('en_core_web_sm')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('pyspellchecker')

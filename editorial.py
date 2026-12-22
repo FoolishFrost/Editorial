@@ -418,7 +418,7 @@ class EditorialApp:
                 pass
         if png_path:
             try:
-                self._app_icon_photo = tk.PhotoImage(file=png_path)
+                self._app_icon_photo = tk.PhotoImage(master=self.root, file=png_path)
                 self.root.iconphoto(True, self._app_icon_photo)
             except tk.TclError:
                 pass
@@ -1152,11 +1152,10 @@ class EditorialApp:
         self._sync_editor_mode_ui()
         self._build_format_bar()
 
-    @staticmethod
-    def _make_icon_photo(rows: list[str], palette: dict[str, str]) -> tk.PhotoImage:
+    def _make_icon_photo(self, rows: list[str], palette: dict[str, str]) -> tk.PhotoImage:
         h = len(rows)
         w = max((len(r) for r in rows), default=16)
-        img = tk.PhotoImage(width=w, height=h)
+        img = tk.PhotoImage(master=self.root, width=w, height=h)
         for y, row in enumerate(rows):
             for x, ch in enumerate(row):
                 col = palette.get(ch)
@@ -1614,6 +1613,9 @@ class EditorialApp:
 
         self._analysis_tables_host = tk.Frame(self._analysis_panel, bg=BG_SURFACE)
         self._analysis_tables_host.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
+        self._analysis_tables_host.columnconfigure(0, weight=1)
+        self._analysis_tables_host.grid_propagate(False)
+        self._ngram_section_row = 0
 
         def make_section(title: str) -> ttk.Treeview:
             frame = tk.LabelFrame(
@@ -1627,14 +1629,16 @@ class EditorialApp:
                 relief="groove",
                 bd=1,
             )
-            frame.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+            frame.grid(row=self._ngram_section_row, column=0, sticky="nsew", pady=(0, 6))
+            self._analysis_tables_host.rowconfigure(self._ngram_section_row, weight=1, uniform="ngram_sec")
+            self._ngram_section_row += 1
             tree = ttk.Treeview(
                 frame,
                 columns=("gram", "count"),
                 show="",
                 style="Ngram.Treeview",
                 selectmode="browse",
-                height=5,
+                height=2,
             )
             tree.column("gram", width=240, anchor="w", stretch=True)
             tree.column("count", width=80, anchor="e", stretch=False)
@@ -1702,7 +1706,10 @@ class EditorialApp:
         )
         self._pacing_lane.bind("<Button-1>", self._on_pacing_lane_click)
         self._pacing_lane.bind("<B1-Motion>", self._on_pacing_lane_click)
-        self._pacing_lane.bind("<Configure>", lambda _e: self._redraw_pacing_lane())
+        self._pacing_lane.bind(
+            "<Configure>",
+            lambda _e: None if self._resize_in_progress else self._redraw_pacing_lane(),
+        )
 
         # Line-number canvas
         self._lineno = tk.Canvas(
@@ -3317,7 +3324,33 @@ class EditorialApp:
 
         self._sizegrip = ttk.Sizegrip(self._grip_slot)
         self._sizegrip.place(relx=1.0, rely=1.0, relwidth=1.0, relheight=1.0, anchor="se")
+        if sys.platform == "win32":
+            self._sizegrip.bind("<ButtonPress-1>", self._start_native_win32_resize)
         self._update_status_legend()
+
+    def _start_native_win32_resize(self, _event=None) -> str | None:
+        """Delegate lower-right grip drag to Windows's native HTBOTTOMRIGHT resize loop."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            user32.GetAncestor.restype = wintypes.HWND
+            user32.ReleaseCapture.argtypes = []
+            user32.ReleaseCapture.restype = wintypes.BOOL
+            user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.PostMessageW.restype = wintypes.BOOL
+
+            # GA_ROOT (2) returns the top-level frame HWND for this Tk window
+            child_hwnd = wintypes.HWND(self.root.winfo_id())
+            hwnd = user32.GetAncestor(child_hwnd, 2) or child_hwnd
+            user32.ReleaseCapture()
+            # WM_NCLBUTTONDOWN (0x00A1), HTBOTTOMRIGHT (17)
+            user32.PostMessageW(hwnd, 0x00A1, 17, 0)
+            return "break"
+        except Exception:
+            return None
 
     # ------------------------------------------------------------ shortcuts
 
@@ -7989,10 +8022,7 @@ class EditorialApp:
         if self._pacing_lane_visible:
             self._redraw_pacing_lane()
 
-    def _on_root_configure(self, event) -> None:
-        if event.widget is not self.root:
-            return
-
+    def _reassert_statusbar_layout(self) -> None:
         try:
             self._statusbar.config(height=self._statusbar_h)
             self._statusbar.pack_configure(side=tk.BOTTOM, fill=tk.X)
@@ -8001,6 +8031,15 @@ class EditorialApp:
             self._sizegrip.place(relx=1.0, rely=1.0, relwidth=1.0, relheight=1.0, anchor="se")
         except Exception:
             pass
+
+    def _on_root_configure(self, event) -> None:
+        if event.widget is not self.root:
+            return
+
+        size = (event.width, event.height)
+        if size == getattr(self, "_last_root_size", None):
+            return
+        self._last_root_size = size
 
         self._resize_in_progress = True
         if self._resize_settle_job is not None:
@@ -8023,6 +8062,7 @@ class EditorialApp:
                 return
             self._resize_settle_job = None
             self._resize_in_progress = False
+            self._reassert_statusbar_layout()
             if self._mode_uses_density_band() or self._punct_active:
                 self._request_density_redraw()
             if self._pacing_lane_visible:

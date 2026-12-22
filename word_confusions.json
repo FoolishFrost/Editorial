@@ -7,6 +7,13 @@
     "explanation": "'it's' is a contraction of 'it is' or 'it has'; 'its' is possessive."
   },
   {
+    "id": "its_over",
+    "trigger": "its",
+    "pattern": "\\b(?P<target>its)\\s+(?:over|okay|ok|nothing|nobody|me|him|her|you)\\b(?!-)",
+    "suggest": "it's",
+    "explanation": "'it's' is a contraction of 'it is' (e.g., 'It's over'); 'its' is possessive."
+  },
+  {
     "id": "its_participle",
     "trigger": "its",
     "pattern": "\\b(?P<target>its)\\s+[a-z]+ing(?:\\s+(?:at|on|in|to|for|with|by|from|of|about|up|down|out|away|here|there|now|then|again|too|very|so|already|outside|inside|me|you|him|her|us|them|it|a|an|the|not)\\b|(?=\\s*[,.!?;:\\-\u2014\\)]|$))",

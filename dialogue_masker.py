@@ -46,8 +46,39 @@ def _looks_like_open_quote(text: str, pos: int) -> bool:
     return prev_raw in {"", " ", "\t", "\r", "\n", "(", "[", "{", "<", "-"} or prev_ch in ":;"
 
 
+def _scan_single_quote_dialogue(text: str) -> list[tuple[int, int]]:
+    """Detect British-style 'single quoted' dialogue, one paragraph at a time.
+
+    Apostrophes inside words (don't) and unclosed openers are ignored.
+    """
+    spans: list[tuple[int, int]] = []
+    base = 0
+    for para in text.split("\n"):
+        open_start: int | None = None
+        n = len(para)
+        for i, ch in enumerate(para):
+            if ch not in "'\u2018\u2019":
+                continue
+            prev = para[i - 1] if i > 0 else ""
+            nxt = para[i + 1] if i + 1 < n else ""
+            if open_start is None:
+                if ch == "\u2019":
+                    continue
+                if (prev == "" or prev in ' \t([\u2014\u2013-') and nxt and (nxt.isalnum() or nxt == "\u2026"):
+                    open_start = i
+            elif prev and not prev.isspace() and not (nxt and nxt.isalnum()):
+                spans.append((base + open_start, base + i + 1))
+                open_start = None
+        base += n + 1
+    return spans
+
+
 def _scan_dialogue(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """Return dialogue spans and quote-error spans from regex-identified quote chars."""
+    if not _DIALOGUE_RE.search(text):
+        single = _scan_single_quote_dialogue(text)
+        if len(single) >= 3:
+            return single, []
     spans: list[tuple[int, int]] = []
     errors: list[tuple[int, int]] = []
     open_start: int | None = None

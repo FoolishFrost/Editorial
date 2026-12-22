@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.0.1"
+    [string]$Version = "2.0.2"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -12,7 +12,7 @@ if (-not (Test-Path $venvActivate)) {
 }
 
 & $venvActivate
-pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx editorial.py
+pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
 
 Write-Host "[2/4] Creating portable ZIP package and extracting dictionary..."
 $distExe = Join-Path $repo "dist\Editorial.exe"
@@ -108,4 +108,17 @@ if (-not $iscc) {
 }
 
 & $iscc $issPath
+
+# Generate SHA256SUMS.txt for all release artifacts (#25)
+$checksumPath = Join-Path $releaseDir "SHA256SUMS.txt"
+$artifactPaths = @(
+    (Join-Path $releaseDir ("Editorial-Setup-{0}.exe" -f $Version)),
+    $portableZip
+) | Where-Object { Test-Path $_ }
+$hashLines = foreach ($art in $artifactPaths) {
+    $h = (Get-FileHash -Path $art -Algorithm SHA256).Hash.ToLowerInvariant()
+    "{0}  {1}" -f $h, (Split-Path -Leaf $art)
+}
+Set-Content -Path $checksumPath -Value $hashLines -Encoding ASCII
+Write-Host "Wrote SHA-256 checksums to $checksumPath"
 Write-Host "Packaging complete. Installer output is in .\\release"

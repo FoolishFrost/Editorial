@@ -138,6 +138,21 @@ def analyze_filter_words(
                         None,
                     )
 
+                # Compound predicates ("He saw the door and felt the cold"): the conjoined verb
+                # shares the subject of the verb it is coordinated with.
+                if subj is None and token.dep_ == "conj":
+                    head = token.head
+                    hops = 0
+                    while head is not None and hops < 5:
+                        subj = next(
+                            (child for child in head.children if child.dep_ == "nsubj" and child.head == head),
+                            None,
+                        )
+                        if subj is not None or head.dep_ != "conj" or head.head is head:
+                            break
+                        head = head.head
+                        hops += 1
+
                 if subj is None or subj.text.lower() not in pov_subjects:
                     continue
 

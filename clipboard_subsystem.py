@@ -672,6 +672,9 @@ def build_cf_html_payload(html_fragment: str) -> bytes:
 _CF_UNICODETEXT = 13
 _GMEM_MOVEABLE = 0x0002
 
+# Defense-in-depth: refuse absurdly large HTML payloads (falls back to plain-text paste).
+MAX_CLIPBOARD_HTML_BYTES = 64 * 1024 * 1024
+
 
 def _setup_win32_clipboard():
     user32 = ctypes.windll.user32
@@ -734,6 +737,8 @@ def read_clipboard_html() -> str | None:
                 return None
             try:
                 size = kernel32.GlobalSize(handle)
+                if size > MAX_CLIPBOARD_HTML_BYTES:
+                    return None
                 raw = ctypes.string_at(ptr, size)
             finally:
                 kernel32.GlobalUnlock(handle)

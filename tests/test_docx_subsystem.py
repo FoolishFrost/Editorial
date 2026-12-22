@@ -719,6 +719,34 @@ def test_docx_preserves_page_break_smallcaps_vertalign_and_no_duplicate_comments
     assert comments_list[0].text == "Nice opening"
 
 
+def test_docx_preserves_tracked_deletions_on_edit(tmp_path):
+    """Regression test for #31: <w:del> tracked deletions must survive editing the paragraph."""
+    src = str(tmp_path / "tracked_del.docx")
+    doc = docx.Document()
+    p = doc.add_paragraph("Keep this ")
+    d = OxmlElement("w:del")
+    d.set(qn("w:id"), "7")
+    d.set(qn("w:author"), "Editor")
+    r = OxmlElement("w:r")
+    dt = OxmlElement("w:delText")
+    dt.text = "removed words"
+    r.append(dt)
+    d.append(r)
+    p._p.append(d)
+    p.add_run(" and the rest.")
+    doc.save(src)
+
+    session, loaded = DocxSession.load(src)
+    assert loaded[0].text == "Keep this  and the rest."
+    loaded[0].text = "Keep this  and the rest, edited."
+    session.save(src, loaded)
+
+    reopened = docx.Document(src)
+    dels = reopened.paragraphs[0]._p.findall(qn("w:del"))
+    assert len(dels) == 1
+    assert "".join(t.text or "" for t in dels[0].findall(f".//{qn('w:delText')}")) == "removed words"
+
+
 def test_cancel_or_failed_save_does_not_close_or_clear_autosave(tmp_path, monkeypatch):
     """Regression test for #19: cancelling Save As or a failed save must NOT close app or delete snapshot."""
     root = tk.Tk()

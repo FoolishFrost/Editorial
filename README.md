@@ -7,9 +7,10 @@
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.1/Editorial-Setup-2.0.1.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.1/Editorial-2.0.1-portable.zip
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.1
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/Editorial-Setup-2.0.2.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/Editorial-2.0.2-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.2
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
@@ -48,5 +49,6 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Silent Auto-Save & Crash Recovery**: Periodically writes local recovery snapshots every 60 seconds and saves files atomically, prompting to restore unsaved work after unexpected shutdowns.
 - **Full Settings & Reset to Defaults**: Configure all mode thresholds, toggles, and customizable word lists from `File → Settings…`, with a one-click **Reset to Defaults** button.
 
-## Source
+## Source & License
 - Repository: https://github.com/FoolishFrost/Editorial
+- License: Proprietary / All Rights Reserved (free for personal and commercial writing/editing use — see [LICENSE](LICENSE))

@@ -1,8 +1,10 @@
 """search_subsystem.py — Encapsulates the Find / Replace dialog UI and search replacement logic."""
 
-import re
+import regex
 import tkinter as tk
 from tkinter import messagebox
+
+REGEX_TIMEOUT_SECONDS = 2.0
 
 
 class SearchSubsystem:
@@ -127,6 +129,13 @@ class SearchSubsystem:
     # Internal helpers: plain-text vs. regex search
     # ------------------------------------------------------------------
 
+    def _warn_regex_timeout(self) -> None:
+        messagebox.showwarning(
+            "Regex Too Slow",
+            "This regular expression took too long and was stopped.\n"
+            "Try a simpler pattern (avoid nested repeats like (a+)+).",
+        )
+
     def _search_next(self, needle: str, start_index: str) -> tuple[str, int] | None:
         """Return (tk_index, match_length) for the next occurrence of *needle*
         starting from *start_index*, respecting the case-sensitive and regex
@@ -138,10 +147,10 @@ class SearchSubsystem:
         if use_regex:
             # Regex search: fetch all text and use Python's re module.
             all_text = self.app.text.get("1.0", tk.END)
-            flags = 0 if case_sensitive else re.IGNORECASE
+            flags = 0 if case_sensitive else regex.IGNORECASE
             try:
-                pattern = re.compile(needle, flags)
-            except re.error:
+                pattern = regex.compile(needle, flags)
+            except regex.error:
                 return None
 
             # Convert start_index to a character offset.
@@ -150,7 +159,11 @@ class SearchSubsystem:
             except Exception:
                 start_offset = 0
 
-            m = pattern.search(all_text, start_offset)
+            try:
+                m = pattern.search(all_text, start_offset, timeout=REGEX_TIMEOUT_SECONDS)
+            except TimeoutError:
+                self._warn_regex_timeout()
+                return None
             if m is None:
                 return None
 
@@ -249,14 +262,18 @@ class SearchSubsystem:
         count = 0
 
         if use_regex:
-            flags = 0 if case_sensitive else re.IGNORECASE
+            flags = 0 if case_sensitive else regex.IGNORECASE
             try:
-                pattern = re.compile(needle, flags)
-            except re.error as exc:
+                pattern = regex.compile(needle, flags)
+            except regex.error as exc:
                 messagebox.showerror("Regex Error", f"Invalid regular expression:\n{exc}")
                 return
             all_text = self.app.text.get("1.0", "end-1c")
-            new_text, count = pattern.subn(replacement, all_text)
+            try:
+                new_text, count = pattern.subn(replacement, all_text, timeout=REGEX_TIMEOUT_SECONDS)
+            except TimeoutError:
+                self._warn_regex_timeout()
+                return
             if count:
                 self.app._begin_atomic_text_undo()
                 self.app.text.delete("1.0", "end-1c")

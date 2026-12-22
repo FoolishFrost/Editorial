@@ -28,6 +28,8 @@ class IndicatorSubsystem:
         self.app._density_viewport_canvas = None
 
     def on_density_configure(self, _event=None) -> None:
+        if getattr(self.app, "_resize_in_progress", False):
+            return
         self.request_density_redraw()
 
     def on_density_click(self, event) -> None:

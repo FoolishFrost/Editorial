@@ -447,6 +447,23 @@ def _run_has_preserved_non_text(r_elem: Any) -> bool:
     return False
 
 
+# Defense-in-depth: refuse .docx archives that would expand to an absurd size (zip bombs).
+MAX_DOCX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
+
+
+def _check_docx_archive_size(path: str) -> None:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            total = sum(zi.file_size for zi in zf.infolist())
+    except zipfile.BadZipFile:
+        return
+    if total > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise ValueError(
+            f"This .docx expands to {total // (1024 * 1024)} MB uncompressed, which exceeds the safety limit "
+            f"of {MAX_DOCX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB, so it was not opened."
+        )
+
+
 def _rebuild_paragraph_xml(
     doc: Any,
     p_elem: Any,
@@ -495,8 +512,11 @@ def _rebuild_paragraph_xml(
                     if cid is not None:
                         removed_comment_ids.add(str(cid))
             p_elem.remove(child)
+        elif child.tag == qn("w:del"):
+            # Tracked deletions hold no visible text; keep them at their offset so they are never lost.
+            preserved_inline.append((scan_pos, copy.deepcopy(child)))
+            p_elem.remove(child)
         elif child.tag in (
-            qn("w:del"),
             qn("w:commentRangeStart"),
             qn("w:commentRangeEnd"),
         ):
@@ -749,6 +769,7 @@ class DocxSession:
 
     @classmethod
     def load(cls, path: str) -> tuple["DocxSession", list[ParagraphLoadData]]:
+        _check_docx_archive_size(path)
         doc = docx.Document(path)
         session = cls(doc, source_path=path)
 

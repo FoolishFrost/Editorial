@@ -1,0 +1,2213 @@
+"""mode_runner.py — Unified 15-mode lifecycle wrapper, mode scanners/clearers, hit navigation, and toolbar mode controls."""
+
+from __future__ import annotations
+
+import bisect
+import json
+import math
+import os
+import re
+import threading
+import time
+import tkinter as tk
+from typing import Any, Callable
+
+from editorial_config import (
+    ACCENT,
+    APP_NAME,
+    ARCH_FRIENDLY_LABELS,
+    ARCH_TAG_STYLES,
+    BG,
+    BG_OVERLAY,
+    BG_SURFACE,
+    BLUE_BG,
+    BLUE_FG,
+    COMPANY_NAME,
+    EDITOR_MODE_ARCH,
+    EDITOR_MODE_CLICHE,
+    EDITOR_MODE_CONSISTENCY,
+    EDITOR_MODE_CRUTCH,
+    EDITOR_MODE_DTAG,
+    EDITOR_MODE_ECHO,
+    EDITOR_MODE_EMOTION,
+    EDITOR_MODE_FILTER,
+    EDITOR_MODE_OFF,
+    EDITOR_MODE_PACING,
+    EDITOR_MODE_PASSIVE,
+    EDITOR_MODE_PUNCT,
+    EDITOR_MODE_REDUNDANCY,
+    EDITOR_MODE_SPELL,
+    EDITOR_MODE_STICKY,
+    EDITOR_MODE_WEAK,
+    GREEN_BG,
+    GREEN_FG,
+    ORANGE_BG,
+    ORANGE_FG,
+    PACING_AVERAGE_WORDS,
+    PACING_LONG_WORDS,
+    PACING_SHORT_WORDS,
+    PACING_TAG_STYLES,
+    POV_PRONOUN_MAP,
+    PURPLE_BG,
+    PURPLE_FG,
+    RED_BG,
+    RED_FG,
+    TEXT,
+    TEXT_SUBTLE,
+    WHITE_BG,
+    WHITE_FG,
+)
+from editorial_ui._compat import messagebox
+from filter_analyzer import (
+    analyze_dialogue_mechanics,
+    analyze_dialogue_tags,
+    analyze_emotion_words,
+    analyze_filter_words,
+    analyze_sentence_pacing,
+    analyze_weak_modifiers,
+)
+from mode_consistency import analyze_consistency
+from mode_crutch_words import analyze_crutch_words
+from mode_echo_radar import analyze_echo_radar
+from mode_sticky_sentences import (
+    DEFAULT_STICKY_THRESHOLD_PCT,
+    MIN_SENTENCE_WORDS,
+    analyze_sticky_sentences,
+)
+from project_settings import load_project_settings, save_project_settings
+
+
+class ModeRunnerMixin:
+    def _toggle_spellcheck(self) -> None:
+        self._spellcheck_active = bool(self._spellcheck_toggle_var.get())
+        self.text.tag_remove("misspelled", "1.0", tk.END)
+        if self._spellcheck_active:
+            self._schedule_spellcheck()
+        else:
+            if self._spellcheck_job is not None:
+                self.root.after_cancel(self._spellcheck_job)
+                self._spellcheck_job = None
+
+    def _schedule_spellcheck(self) -> None:
+        if not self._spellcheck_active:
+            return
+        if self._spellcheck_job is not None:
+            self.root.after_cancel(self._spellcheck_job)
+            self._spellcheck_job = None
+        # On large manuscripts (>15k words / ~90k chars), use stale-on-edit Refresh
+        # to avoid triggering background spaCy scans during typing pauses.
+        try:
+            content_len = int(self.text.count("1.0", "end-1c", "chars")[0])
+        except Exception:
+            content_len = len(self.text.get("1.0", "end-1c"))
+        if content_len > 90000:
+            self._spellcheck_update_needed = True
+            self._show_filter_refresh_button()
+            self._lbl_filter.config(text="Spellcheck - changes pending (click Refresh)")
+            return
+        self._spellcheck_job = self.root.after(1000, self._run_spellchecker)
+
+    def _clear_spellcheck_highlights(self) -> None:
+        self.text.tag_remove("misspelled", "1.0", tk.END)
+        self.text.tag_remove("word_confusion", "1.0", tk.END)
+        self._spellcheck_hit_fracs = []
+        self._spellcheck_confusion_fracs = []
+        self._spellcheck_confusions = []
+        self._spellcheck_line_to_frac = {}
+
+    def _run_spellchecker(self) -> None:
+        self._spellcheck_job = None
+        pov_names = self._get_all_pov_names()
+        highlight_confusions = self._highlight_word_confusions
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return [], []
+            misspelled = self._spellcheck_subsystem.check_spelling(content, pov_names=pov_names)
+            progress_cb(30)
+            if highlight_confusions:
+                confusions = self._spellcheck_subsystem.check_word_confusion(
+                    content,
+                    progress_callback=lambda p: progress_cb(30 + int((p / 100) * 70)),
+                )
+            else:
+                confusions = []
+            progress_cb(100)
+            return misspelled, confusions
+
+        def apply_worker(run_id: int, result, done) -> None:
+            misspelled, confusions = result
+            self._spellcheck_confusions = confusions
+            total_m = len(misspelled)
+            total_c = len(confusions)
+            conf_ranges = [(ws, we) for ws, we, _, _ in confusions]
+
+            def _status_text() -> str:
+                if total_m == 0 and total_c == 0:
+                    return "Spellcheck: clean"
+                if self._highlight_word_confusions:
+                    t_lbl = "typo" if total_m == 1 else "typos"
+                    c_lbl = "confusion" if total_c == 1 else "confusions"
+                    return f"Spellcheck: {total_m} {t_lbl}, {total_c} {c_lbl}"
+                t_lbl = "typo" if total_m == 1 else "typos"
+                return f"Spellcheck: {total_m} {t_lbl}"
+
+            def _start_heatmaps() -> None:
+                self._spellcheck_line_to_frac = {}
+
+                def _on_typo_line_map(lmap: dict[int, float]) -> None:
+                    if run_id == self._mode_wrapper_run_seq and self._spellcheck_active:
+                        self._spellcheck_line_to_frac = lmap
+
+                if misspelled:
+                    self._schedule_mode_heatmap(
+                        run_id,
+                        misspelled,
+                        lambda f: setattr(self, "_spellcheck_hit_fracs", f),
+                        active_check=lambda: self._spellcheck_active,
+                        on_line_map=_on_typo_line_map,
+                    )
+                else:
+                    self._spellcheck_hit_fracs = []
+                if conf_ranges:
+                    self._schedule_mode_heatmap(
+                        run_id,
+                        conf_ranges,
+                        lambda f: setattr(self, "_spellcheck_confusion_fracs", f),
+                        active_check=lambda: self._spellcheck_active,
+                        cancel_previous=not bool(misspelled),
+                    )
+                else:
+                    self._spellcheck_confusion_fracs = []
+                    self._request_density_redraw()
+
+            def _after_confusions() -> None:
+                done(_status_text(), post_unlock=_start_heatmaps)
+
+            def _after_typos() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                if conf_ranges:
+                    self._apply_tag_ranges_progressive(run_id, "Spell", conf_ranges, "word_confusion", _after_confusions)
+                else:
+                    _after_confusions()
+
+            self._apply_tag_ranges_progressive(run_id, "Spell", misspelled, "misspelled", _after_typos)
+
+        self._run_wrapped_mode_scan(
+            mode_label="Spell",
+            active_check=lambda: self._spellcheck_active,
+            clear_before=self._clear_spellcheck_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Spellcheck Error",
+        )
+
+
+    def _clear_emotion_highlights(self) -> None:
+        self.text.tag_remove("emotion_hit", "1.0", tk.END)
+        self._emotion_hits = []
+        self._emotion_hit_fracs = []
+
+    def _clear_cliche_highlights(self) -> None:
+        self.text.tag_remove("cliche_hit", "1.0", tk.END)
+        self._cliche_hits = []
+        self._cliche_hit_fracs = []
+
+    def _clear_redundancy_highlights(self) -> None:
+        self.text.tag_remove("redundancy_hit", "1.0", tk.END)
+        self._redundancy_hits = []
+        self._redundancy_hit_fracs = []
+
+    def _clear_passive_voice_highlights(self) -> None:
+        self.text.tag_remove("passive_voice_hit", "1.0", tk.END)
+        self._passive_voice_hits = []
+        self._passive_voice_hit_fracs = []
+
+    def _clear_consistency_highlights(self) -> None:
+        self.text.tag_remove("consistency_hit", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_majority", "1.0", tk.END)
+        self.text.tag_remove("consistency_focus_minority", "1.0", tk.END)
+        self._consistency_hits = []
+        self._consistency_hit_fracs = []
+        self._consistency_groups = {}
+        self._consistency_focused_group = None
+        self._consistency_focus_maj_fracs = []
+        self._consistency_focus_min_fracs = []
+
+    def _mark_consistency_needs_update(self) -> None:
+        if not self._consistency_active:
+            return
+        self._consistency_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Consistency checker - changes pending (click Refresh)")
+
+    def _run_consistency_mode(self) -> None:
+        ignored = set(self._consistency_ignored_groups)
+        check_cap = bool(self._consistency_check_cap_var.get())
+        check_fuzzy = bool(self._consistency_check_fuzzy_var.get())
+        pov_names = self._get_all_pov_names()
+
+        def analyze_worker(content: str, progress_cb):
+            return analyze_consistency(
+                content,
+                progress_callback=progress_cb,
+                ignored_groups=ignored,
+                check_capitalization=check_cap,
+                check_fuzzy_names=check_fuzzy,
+                pov_names=pov_names,
+            )
+
+        def apply_worker(run_id: int, result: dict[str, object], done) -> None:
+            hits = list(result.get("hits", []))
+            ranges = list(result.get("ranges", []))
+            conflict_count = int(result.get("conflict_count", 0))
+            groups = dict(result.get("groups", {}))
+            self._consistency_hits = hits
+            self._consistency_hit_fracs = []
+            self._consistency_groups = groups
+            self._consistency_focused_group = None
+            self._consistency_focus_maj_fracs = []
+            self._consistency_focus_min_fracs = []
+            self._sync_editor_mode_ui()
+
+            def wrapped_done() -> None:
+                if conflict_count > 0:
+                    c_lbl = "conflict" if conflict_count == 1 else "conflicts"
+                    h_lbl = "hit" if len(ranges) == 1 else "hits"
+                    done(f"Consistency: {conflict_count} {c_lbl} ({len(ranges)} {h_lbl})")
+                else:
+                    done("Consistency: clean (no internal conflicts)")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._consistency_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self.root.after(
+                    1,
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
+                )
+
+            self._apply_tag_ranges_progressive(run_id, "Consistency", ranges, "consistency_hit", wrapped_done)
+
+        self._consistency_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Consistency",
+            active_check=lambda: self._consistency_active,
+            clear_before=self._clear_consistency_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Consistency Checker Error",
+        )
+
+    def _clear_sticky_highlights(self) -> None:
+        self.text.tag_remove("sticky_warn", "1.0", tk.END)
+        self.text.tag_remove("sticky_high", "1.0", tk.END)
+        self._sticky_hits = []
+        self._sticky_hit_fracs = []
+
+    def _mark_sticky_needs_update(self) -> None:
+        if not self._sticky_active:
+            return
+        self._sticky_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Sticky sentences - changes pending (click Refresh)")
+
+    def _on_sticky_threshold_changed(self, value: str | float | int) -> None:
+        try:
+            pct = max(40, min(75, int(round(float(value)))))
+        except Exception:
+            return
+        if pct == self._sticky_threshold_pct:
+            return
+        self._sticky_threshold_pct = pct
+        if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+            self._sticky_slider_label.config(text=f"Glue \u2265 {pct}%")
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _on_sticky_min_words_changed(self) -> None:
+        try:
+            mw = max(6, min(25, int(self._sticky_min_words_var.get())))
+        except Exception:
+            mw = self._sticky_min_words
+            self._sticky_min_words_var.set(mw)
+            return
+        self._sticky_min_words_var.set(mw)
+        if mw == self._sticky_min_words:
+            return
+        self._sticky_min_words = mw
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _on_sticky_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        if self._sticky_active:
+            self._sticky_update_needed = False
+            self._run_sticky_mode()
+
+    def _run_sticky_mode(self) -> None:
+        threshold_pct = int(self._sticky_threshold_pct)
+        min_words = int(self._sticky_min_words)
+        ignore_dialogue = bool(self._sticky_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            return analyze_sticky_sentences(
+                content,
+                threshold_pct=threshold_pct,
+                ignore_dialogue=ignore_dialogue,
+                min_words=min_words,
+                progress_callback=progress_cb,
+            )
+
+        def apply_worker(run_id: int, result: dict[str, object], done) -> None:
+            hits = list(result.get("hits", []))
+            ranges = list(result.get("ranges", []))
+            self._sticky_hits = hits
+            self._sticky_hit_fracs = []
+
+            warn_ranges = [(s, e) for s, e, tier, _gp, _gc, _wc in hits if tier == "sticky_warn"]
+            high_ranges = [(s, e) for s, e, tier, _gp, _gc, _wc in hits if tier == "sticky_high"]
+
+            def finish_all() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                if hits:
+                    lbl = "sentence" if len(hits) == 1 else "sentences"
+                    done(f"Sticky sentences: {len(hits)} {lbl} ({threshold_pct}%+ glue)")
+                else:
+                    done(f"Sticky sentences: clean (<{threshold_pct}% glue)")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._sticky_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self.root.after(
+                    1,
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
+                )
+
+            def apply_high() -> None:
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                self._apply_tag_ranges_progressive(run_id, "Sticky Sentences", high_ranges, "sticky_high", finish_all)
+
+            self._apply_tag_ranges_progressive(run_id, "Sticky Sentences", warn_ranges, "sticky_warn", apply_high)
+
+        self._sticky_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Sticky Sentences",
+            active_check=lambda: self._sticky_active,
+            clear_before=self._clear_sticky_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Sticky Sentences Error",
+        )
+
+    def _clear_crutch_highlights(self) -> None:
+        self.text.tag_remove("crutch_hit", "1.0", tk.END)
+        self._crutch_hits = []
+        self._crutch_hit_fracs = []
+
+    def _mark_crutch_needs_update(self) -> None:
+        if not self._crutch_active:
+            return
+        self._crutch_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Crutch words - changes pending (click Refresh)")
+
+    def _run_crutch_mode(self) -> None:
+        ignore_dialogue = bool(self._crutch_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            hits = analyze_crutch_words(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("crutch_words", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._crutch_hits = ranges
+
+            def wrapped_done() -> None:
+                if ranges:
+                    done(f"Crutch words - {len(ranges)} hit(s)")
+                else:
+                    done("Crutch words - no crutch words found")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._crutch_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Crutch Words", ranges, "crutch_hit", wrapped_done)
+
+        self._crutch_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Crutch Words",
+            active_check=lambda: self._crutch_active,
+            clear_before=self._clear_crutch_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Crutch Words Error",
+        )
+
+    def _schedule_autosave(self) -> None:
+        if self._autosave_job is not None:
+            try:
+                self.root.after_cancel(self._autosave_job)
+            except Exception:
+                pass
+        self._autosave_job = self.root.after(60000, self._perform_autosave)
+
+    def _perform_autosave(self) -> None:
+        self._autosave_job = None
+        try:
+            if hasattr(self, "text") and self.text.edit_modified():
+                content = self.text.get("1.0", "end-1c")
+                if content.strip():
+                    self._autosave.save_snapshot(self.current_file, content)
+        except Exception:
+            pass
+        self._schedule_autosave()
+
+    def _check_startup_recovery(self) -> None:
+        try:
+            if not self.root.winfo_viewable():
+                return
+            if self.current_file is not None:
+                return
+            if self.text.get("1.0", "end-1c").strip():
+                return
+            recovery = self._autosave.has_newer_recovery(None)
+            if recovery is None:
+                return
+            saved_at = recovery.get("saved_at", "earlier")
+            restore = messagebox.askyesno(
+                "Recover Unsaved Draft",
+                f"An auto-saved recovery snapshot ({saved_at}) was found from a previous untitled session.\n\n"
+                "Would you like to restore it?",
+            )
+            if restore:
+                self.text.delete("1.0", tk.END)
+                self.text.insert("1.0", str(recovery["content"]))
+                self._apply_first_line_indent()
+                self.text.edit_reset()
+                self.text.edit_modified(True)
+                self._update_status()
+                self._update_word_char_count()
+                self._redraw_lineno()
+            else:
+                self._autosave.clear_snapshot(None)
+        except Exception:
+            pass
+
+    def _apply_project_settings_for_file(self, path: str) -> None:
+        data = load_project_settings(path)
+        if not data:
+            return
+        names = data.get("pov_names")
+        if isinstance(names, str):
+            self._pov_names_var.set(names)
+
+        pov_choice = data.get("pov_choice")
+        if isinstance(pov_choice, str) and pov_choice in POV_PRONOUN_MAP:
+            self._pov_choice.set(pov_choice)
+
+        echo_range = data.get("echo_range")
+        if isinstance(echo_range, (int, float)):
+            int_echo = int(echo_range)
+            self._echo_focus_window_words = int_echo
+            self._echo_slider_var.set(int_echo)
+            if hasattr(self, "_echo_slider_label") and self._echo_slider_label:
+                self._echo_slider_label.config(text=f"Echo Range: {int_echo}")
+
+        if "echo_ignore_pov" in data:
+            self._echo_ignore_pov_var.set(bool(data["echo_ignore_pov"]))
+
+        if "consistency_check_capitalization" in data:
+            self._consistency_check_cap_var.set(bool(data["consistency_check_capitalization"]))
+
+        if "consistency_check_fuzzy_names" in data:
+            self._consistency_check_fuzzy_var.set(bool(data["consistency_check_fuzzy_names"]))
+
+        if "cliche_ignore_dialogue" in data:
+            self._cliche_ignore_dialogue_var.set(bool(data["cliche_ignore_dialogue"]))
+
+        if "redundancy_ignore_dialogue" in data:
+            self._redundancy_ignore_dialogue_var.set(bool(data["redundancy_ignore_dialogue"]))
+
+        if "crutch_ignore_dialogue" in data:
+            self._crutch_ignore_dialogue_var.set(bool(data["crutch_ignore_dialogue"]))
+        if "filter_ignore_dialogue" in data:
+            self._filter_ignore_dialogue_var.set(bool(data["filter_ignore_dialogue"]))
+        if "emotion_ignore_dialogue" in data:
+            self._emotion_ignore_dialogue_var.set(bool(data["emotion_ignore_dialogue"]))
+        if "passive_ignore_dialogue" in data:
+            self._passive_ignore_dialogue_var.set(bool(data["passive_ignore_dialogue"]))
+        if "weak_ignore_dialogue" in data:
+            self._weak_ignore_dialogue_var.set(bool(data["weak_ignore_dialogue"]))
+        if "echo_ignore_dialogue" in data:
+            self._echo_ignore_dialogue_var.set(bool(data["echo_ignore_dialogue"]))
+
+        ignored = data.get("consistency_ignored_groups")
+        if isinstance(ignored, list):
+            self._consistency_ignored_groups = {str(item) for item in ignored if item}
+
+        sticky_pct = data.get("sticky_threshold_pct")
+        if isinstance(sticky_pct, (int, float)):
+            int_sticky = max(40, min(75, int(sticky_pct)))
+            self._sticky_threshold_pct = int_sticky
+            self._sticky_slider_var.set(int_sticky)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {int_sticky}%")
+
+        sticky_min_w = data.get("sticky_min_words")
+        if isinstance(sticky_min_w, (int, float)):
+            int_min_w = max(6, min(25, int(sticky_min_w)))
+            self._sticky_min_words = int_min_w
+            self._sticky_min_words_var.set(int_min_w)
+
+        if "sticky_ignore_dialogue" in data:
+            self._sticky_ignore_dialogue_var.set(bool(data["sticky_ignore_dialogue"]))
+
+        custom_words = data.get("custom_dict_words")
+        if isinstance(custom_words, list) and hasattr(self, "_spellcheck_subsystem"):
+            words = [str(w).strip().lower() for w in custom_words if str(w).strip()]
+            if words:
+                try:
+                    self._spellcheck_subsystem.spellchecker.word_frequency.load_words(words)
+                except Exception:
+                    pass
+
+    def _save_current_project_settings(self) -> None:
+        if not self.current_file:
+            return
+        data = {
+            "pov_names": self._pov_names_var.get().strip(),
+            "pov_choice": self._pov_choice.get(),
+            "echo_range": int(self._echo_focus_window_words),
+            "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+            "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+            "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
+            "consistency_ignored_groups": sorted(self._consistency_ignored_groups),
+            "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+            "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+            "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+            "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+            "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+            "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+            "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+            "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
+            "sticky_threshold_pct": int(self._sticky_threshold_pct),
+            "sticky_min_words": int(self._sticky_min_words),
+            "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
+        }
+        save_project_settings(self.current_file, data)
+
+    def _clear_dialogue_tag_highlights(self) -> None:
+        self.text.tag_remove("dialogue_tag", "1.0", tk.END)
+        self._dialogue_tag_hits = []
+        self._dialogue_tag_hit_fracs = []
+
+    def _reset_arch_tag_styles(self) -> None:
+        self._arch_visible = {
+            "arch_subject_first": True,
+            "arch_participial_launch": True,
+            "arch_contextual_lead": True,
+            "arch_echoing_hinge": True,
+            "arch_simultaneous_setup": True,
+            "arch_fragment": True,
+        }
+        for tag_tuple in ARCH_TAG_STYLES:
+            tag_name, bg, fg = tag_tuple[:3]
+            self.text.tag_configure(
+                tag_name,
+                background=bg,
+                foreground=fg,
+                relief="flat",
+                borderwidth=0,
+            )
+            if len(tag_tuple) > 3 and tag_tuple[3]:
+                self.text.tag_configure(
+                    tag_name,
+                    relief="solid",
+                    borderwidth=1,
+                )
+
+    def _toggle_arch_tag(self, base_tag: str) -> None:
+        self._arch_visible[base_tag] = not self._arch_visible[base_tag]
+        
+        # Reconfigure tag colors in Tkinter text widget
+        # Find colors from ARCH_TAG_STYLES
+        normal_bg = ""
+        normal_fg = ""
+        stacked_bg = ""
+        stacked_fg = ""
+        
+        for name, bg, fg, stacked in ARCH_TAG_STYLES:
+            if name == base_tag:
+                normal_bg = bg
+                normal_fg = fg
+            elif name == base_tag + "_stacked":
+                stacked_bg = bg
+                stacked_fg = fg
+                
+        is_visible = self._arch_visible[base_tag]
+        if is_visible:
+            self.text.tag_configure(base_tag, background=normal_bg, foreground=normal_fg, relief="flat", borderwidth=0)
+            self.text.tag_configure(base_tag + "_stacked", background=stacked_bg, foreground=stacked_fg, relief="solid", borderwidth=1)
+        else:
+            self.text.tag_configure(base_tag, background="", foreground="", relief="flat", borderwidth=0)
+            self.text.tag_configure(base_tag + "_stacked", background="", foreground="", relief="flat", borderwidth=0)
+            
+        self._update_status_legend()
+
+    def _clear_arch_highlights(self) -> None:
+        for tag_tuple in ARCH_TAG_STYLES:
+            self.text.tag_remove(tag_tuple[0], "1.0", tk.END)
+        self._arch_hits = []
+        self._arch_hit_fracs = []
+
+    def _run_arch_mode(self) -> None:
+        self._reset_arch_tag_styles()
+        self._arch_counts = {}
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            if getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get():
+                content = self._mask_dialogue_text(content)
+            from filter_analyzer import analyze_sentence_architecture
+            return analyze_sentence_architecture(content, progress_callback=progress_cb)
+
+        def apply_worker(run_id: int, hits: list[tuple[int, int, str]], done) -> None:
+            current_text = self.text.get("1.0", "end-1c")
+            processed_hits = []
+            for ws, we, tag in hits:
+                norm = self._normalize_span(current_text, ws, we)
+                if norm is None:
+                    continue
+                ws, we = norm
+                if getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get():
+                    ws, we = self._trim_dialogue_from_span(current_text, ws, we)
+                if we > ws:
+                    processed_hits.append((ws, we, tag))
+
+            self._arch_hits = processed_hits
+            total = len(processed_hits)
+            if total == 0:
+                done("Sentence Architecture - no clauses found")
+                self._arch_counts = {}
+                self._update_status_legend()
+                return
+
+            line_starts = self._build_line_starts(current_text)
+            idx = 0
+            step = 150
+
+            def run_chunk() -> None:
+                nonlocal idx, step
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                t0 = time.perf_counter()
+                end = min(total, idx + step)
+                by_tag: dict[str, list[str]] = {}
+                for ws, we, tag in processed_hits[idx:end]:
+                    if we <= ws:
+                        continue
+                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(ws, line_starts))
+                    by_tag[tag].append(self._offset_to_tk_index(we, line_starts))
+                for tag, flat in by_tag.items():
+                    self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
+                idx = end
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                if elapsed_ms > 0.5:
+                    step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
+                pct = 56 + int((idx / total) * 42)
+                self._set_editor_progress(pct, "Architecture")
+                if idx < total:
+                    self.root.after(5, run_chunk)
+                else:
+                    counts: dict[str, int] = {}
+                    for _, _, tag in processed_hits:
+                        base_tag = tag.replace("_stacked", "")
+                        counts[base_tag] = counts.get(base_tag, 0) + 1
+
+                    self._arch_counts = counts
+                    done("Sentence Architecture")
+                    self._update_status_legend()
+
+                    # Build density fracs asynchronously after releasing UI lock
+                    raw_ranges = [(ws, we) for ws, we, _ in processed_hits]
+
+                    def finish_arch_fracs(disp_fracs: list[float]) -> None:
+                        if run_id != self._mode_wrapper_run_seq or not self._arch_active:
+                            return
+                        self._arch_hit_fracs = [
+                            (frac, tag)
+                            for frac, (_, _, tag) in zip(disp_fracs, processed_hits)
+                        ]
+                        if self._density_visible:
+                            self._request_density_redraw()
+
+                    self._build_displayline_midpoint_fracs_async(
+                        run_id,
+                        raw_ranges,
+                        finish_arch_fracs,
+                        on_progress=finish_arch_fracs,
+                    )
+
+            run_chunk()
+
+        self._arch_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Architecture",
+            active_check=lambda: getattr(self, "_arch_active", False),
+            clear_before=self._clear_arch_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Sentence Architecture Error",
+        )
+
+    def _build_line_starts(self, text: str) -> list[int]:
+        """Return 0-based char offset of the start of each 1-based line in *text*."""
+        starts = [0]
+        pos = text.find("\n")
+        while pos != -1:
+            starts.append(pos + 1)
+            pos = text.find("\n", pos + 1)
+        return starts
+
+    @staticmethod
+    def _offset_to_tk_index(offset: int, line_starts: list[int]) -> str:
+        line_idx = bisect.bisect_right(line_starts, offset) - 1
+        if line_idx < 0:
+            line_idx = 0
+        col = offset - line_starts[line_idx]
+        return f"{line_idx + 1}.{col}"
+
+    def _apply_tag_ranges_progressive(
+        self,
+        run_id: int,
+        mode_label: str,
+        ranges: list[tuple[int, int]],
+        tag_name: str,
+        on_done,
+    ) -> None:
+        total = len(ranges)
+        if total == 0:
+            self._set_editor_progress(100, mode_label)
+            self.root.after(1, on_done)
+            return
+
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        idx = 0
+        step = 150
+
+        def run_chunk() -> None:
+            nonlocal idx, step
+            if run_id != self._mode_wrapper_run_seq:
+                return
+            t0 = time.perf_counter()
+            end = min(total, idx + step)
+            flat_args: list[str] = []
+            for ws, we in ranges[idx:end]:
+                if we <= ws:
+                    continue
+                flat_args.append(self._offset_to_tk_index(ws, line_starts))
+                flat_args.append(self._offset_to_tk_index(we, line_starts))
+            if flat_args:
+                self.text.tk.call(self.text._w, "tag", "add", tag_name, *flat_args)
+            idx = end
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            if elapsed_ms > 0.5:
+                step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
+            pct = 56 + int((idx / total) * 42)
+            self._set_editor_progress(pct, mode_label)
+            if idx < total:
+                self.root.after(5, run_chunk)
+            else:
+                on_done()
+
+        run_chunk()
+
+    def _build_displayline_fracs_from_lines_async(
+        self,
+        range_lines: list[int],
+        on_done,
+        run_check=None,
+        cancel_previous: bool = True,
+        on_progress=None,
+    ) -> None:
+        """Compute displayline-aligned vertical fractions for *range_lines* in ~6ms non-blocking chunks."""
+        if cancel_previous:
+            self._density_fracs_seq += 1
+        fracs_seq = self._density_fracs_seq
+
+        def _is_valid() -> bool:
+            if cancel_previous and fracs_seq != self._density_fracs_seq:
+                return False
+            if run_check is not None:
+                return bool(run_check())
+            return True
+
+        if not range_lines:
+            self.root.after(1, lambda: on_done([], {}) if _is_valid() else None)
+            return
+
+        unique_lines = sorted(set(range_lines))
+        total_unique = len(unique_lines)
+        line_counts: dict[int, int] = {}
+        for ln in range_lines:
+            line_counts[ln] = line_counts.get(ln, 0) + 1
+
+        def _start() -> None:
+            if not _is_valid():
+                return
+            try:
+                count_res = self.text.count("1.0", "end-1c", "displaylines")
+                total_display_lines = int(count_res[0]) if count_res else 0
+            except Exception:
+                total_display_lines = 0
+            if total_display_lines <= 0:
+                try:
+                    total_logical = max(1, int(self.text.index("end-1c").split(".")[0]))
+                except Exception:
+                    total_logical = 1
+                lmap = {ln: max(0.0, min(0.999999, (ln - 1) / total_logical)) for ln in unique_lines}
+                fracs = [lmap[ln] for ln in range_lines if ln in lmap]
+                if _is_valid():
+                    on_done(fracs, lmap)
+                return
+
+            line_to_frac: dict[int, float] = {}
+            progressive_fracs: list[float] = []
+            idx = 0
+            prev_line_idx = "1.0"
+            prev_disp = 0
+            last_paint = time.perf_counter()
+
+            def step_lines() -> None:
+                nonlocal idx, prev_line_idx, prev_disp, last_paint
+                if not _is_valid():
+                    return
+                t0 = time.perf_counter()
+                while idx < total_unique:
+                    line_no = unique_lines[idx]
+                    cur_idx = f"{line_no}.0"
+                    if cur_idx == prev_line_idx:
+                        disp = prev_disp
+                    else:
+                        try:
+                            delta_res = self.text.count(prev_line_idx, cur_idx, "displaylines")
+                            delta = int(delta_res[0]) if delta_res else 0
+                            disp = prev_disp + max(0, delta)
+                        except Exception:
+                            disp = prev_disp
+                    prev_line_idx = cur_idx
+                    prev_disp = disp
+                    frac = max(0.0, min(0.999999, disp / total_display_lines))
+                    line_to_frac[line_no] = frac
+                    if on_progress is not None:
+                        cnt = line_counts.get(line_no, 1)
+                        if cnt == 1:
+                            progressive_fracs.append(frac)
+                        else:
+                            progressive_fracs.extend([frac] * cnt)
+                    idx += 1
+                    # Yield after ~5ms so UI stays 100% responsive and interactable
+                    if (idx & 15) == 0 and (time.perf_counter() - t0) >= 0.005:
+                        break
+                if idx < total_unique:
+                    now = time.perf_counter()
+                    if on_progress is not None and (now - last_paint) >= 0.08:
+                        last_paint = now
+                        on_progress(list(progressive_fracs), line_to_frac)
+                    self.root.after(5, step_lines)
+                else:
+                    if _is_valid():
+                        fracs = [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
+                        on_done(fracs, line_to_frac)
+
+            self.root.after(1, step_lines)
+
+        self.root.after(1, _start)
+
+    def _build_displayline_midpoint_fracs_async(
+        self,
+        run_id: int,
+        ranges: list[tuple[int, int]],
+        on_done,
+        run_check=None,
+        on_line_map=None,
+        cancel_previous: bool = True,
+        on_progress=None,
+    ) -> None:
+        effective_check = run_check if run_check is not None else (lambda: run_id == self._mode_wrapper_run_seq)
+        if not ranges:
+            self.root.after(1, lambda: on_done([]) if effective_check() else None)
+            return
+
+        if cancel_previous:
+            self._density_fracs_seq += 1
+        fracs_seq = self._density_fracs_seq
+
+        def _is_valid() -> bool:
+            if cancel_previous and fracs_seq != self._density_fracs_seq:
+                return False
+            return bool(effective_check())
+
+        def _prepare() -> None:
+            if not _is_valid():
+                return
+            line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+            range_lines: list[int] = []
+            for ws, we in ranges:
+                if we <= ws:
+                    continue
+                mid = (ws + we) // 2
+                line_no = max(1, bisect.bisect_right(line_starts, mid))
+                range_lines.append(line_no)
+
+            def _wrapped_done(fracs: list[float], lmap: dict[int, float]) -> None:
+                if on_line_map is not None:
+                    on_line_map(lmap)
+                on_done(fracs)
+
+            wrapped_progress = (
+                (lambda fracs, _lmap: on_progress(fracs))
+                if on_progress is not None
+                else None
+            )
+
+            self._build_displayline_fracs_from_lines_async(
+                range_lines,
+                _wrapped_done,
+                run_check=_is_valid,
+                cancel_previous=False,
+                on_progress=wrapped_progress,
+            )
+
+        self.root.after(1, _prepare)
+
+    def _normalize_span(self, text: str, start: int, end: int) -> tuple[int, int] | None:
+        s = max(0, start)
+        e = min(len(text), end)
+        while s < e and text[s].isspace():
+            s += 1
+        while e > s and text[e - 1].isspace():
+            e -= 1
+        if e <= s:
+            return None
+        return s, e
+
+    def _normalize_ranges(self, text: str, ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        out: list[tuple[int, int]] = []
+        for start, end in ranges:
+            norm = self._normalize_span(text, start, end)
+            if norm is not None:
+                out.append(norm)
+        return out
+
+    def _start_mode_bootstrap_progress(self, run_id: int, mode_label: str) -> None:
+        def tick() -> None:
+            if run_id != self._mode_wrapper_run_seq or not self._mode_wrapper_processing:
+                return
+            cur = self._editor_progress_pct or 2
+            if cur < 35:
+                self._set_editor_progress(cur + 1, mode_label)
+            self.root.after(90, tick)
+
+        self.root.after(120, tick)
+
+    def _compute_char_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
+        total_chars = max(1, self._text_char_length())
+        fracs: list[float] = []
+        for ws, we in ranges:
+            if we <= ws:
+                continue
+            mid = (ws + we) // 2
+            fracs.append(max(0.0, min(0.999999, mid / total_chars)))
+        return fracs
+
+    def _compute_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
+        """Compute vertical density fractions aligned to wrapped display lines (matching yview)."""
+        return self._compute_displayline_midpoint_fracs(ranges)
+
+    def _compute_tag_midpoint_fracs(self, tag_name: str) -> list[float]:
+        return self._compute_tag_displayline_midpoint_fracs(tag_name)
+
+    def _compute_displayline_midpoint_fracs(self, ranges: list[tuple[int, int]]) -> list[float]:
+        if not ranges:
+            return []
+        try:
+            count_res = self.text.count("1.0", "end-1c", "displaylines")
+            total_display_lines = int(count_res[0]) if count_res else 0
+        except Exception:
+            total_display_lines = 0
+        if total_display_lines <= 0:
+            return self._compute_char_midpoint_fracs(ranges)
+
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        range_lines: list[int] = []
+        unique_lines_set: set[int] = set()
+        for ws, we in ranges:
+            if we > ws:
+                mid = (ws + we) // 2
+                line_no = max(1, bisect.bisect_right(line_starts, mid))
+                range_lines.append(line_no)
+                unique_lines_set.add(line_no)
+        if not range_lines:
+            return []
+
+        line_to_frac: dict[int, float] = {}
+        prev_idx_str = "1.0"
+        prev_disp = 0
+
+        for line_no in sorted(unique_lines_set):
+            idx_str = f"{line_no}.0"
+            if idx_str == prev_idx_str:
+                disp = prev_disp
+            else:
+                try:
+                    delta_res = self.text.count(prev_idx_str, idx_str, "displaylines")
+                    delta = int(delta_res[0]) if delta_res else 0
+                    disp = prev_disp + max(0, delta)
+                except Exception:
+                    disp = prev_disp
+
+            prev_idx_str = idx_str
+            prev_disp = disp
+            line_to_frac[line_no] = max(0.0, min(0.999999, disp / total_display_lines))
+
+        return [line_to_frac[ln] for ln in range_lines if ln in line_to_frac]
+
+    def _compute_tag_displayline_midpoint_fracs(self, tag_name: str) -> list[float]:
+        ranges = self.text.tag_ranges(tag_name)
+        if not ranges:
+            return []
+        packed: list[tuple[int, int]] = []
+        for i in range(0, len(ranges), 2):
+            try:
+                ws = int(self.text.count("1.0", ranges[i], "chars")[0])
+                we = int(self.text.count("1.0", ranges[i + 1], "chars")[0])
+            except Exception:
+                continue
+            if we > ws:
+                packed.append((ws, we))
+        return self._compute_displayline_midpoint_fracs(packed)
+
+    def _schedule_mode_heatmap(
+        self,
+        run_id: int,
+        ranges: list[tuple[int, int]],
+        setter,
+        active_check=None,
+        on_line_map=None,
+        cancel_previous: bool = True,
+    ) -> None:
+        """Build a non-blocking, progressive top-to-bottom heatmap after the UI lock is released."""
+        def _is_active() -> bool:
+            if run_id != self._mode_wrapper_run_seq:
+                return False
+            return bool(active_check()) if active_check is not None else True
+
+        def _apply(fracs: list[float]) -> None:
+            if not _is_active():
+                return
+            setter(fracs)
+            if self._density_visible or self._quote_band_visible:
+                self._request_density_redraw()
+
+        self._build_displayline_midpoint_fracs_async(
+            run_id,
+            ranges,
+            _apply,
+            run_check=_is_active,
+            on_line_map=on_line_map,
+            cancel_previous=cancel_previous,
+            on_progress=_apply,
+        )
+
+    def _run_wrapped_mode_scan(
+        self,
+        mode_label: str,
+        active_check,
+        clear_before,
+        analyze_worker,
+        apply_worker,
+        error_title: str,
+    ) -> None:
+        if not active_check() or self._mode_wrapper_processing:
+            return
+
+        self._mode_wrapper_processing = True
+        self._mode_wrapper_run_seq += 1
+        run_id = self._mode_wrapper_run_seq
+        self._acquire_ui_lock()
+        self._set_editor_progress(2, mode_label)
+        self._start_mode_bootstrap_progress(run_id, mode_label)
+        self._lbl_filter.config(text=f"{mode_label} - analyzing...")
+        clear_before()
+        content = self.text.get("1.0", "end-1c")
+
+        def finish(summary: str, post_unlock=None) -> None:
+            if run_id != self._mode_wrapper_run_seq:
+                return
+            self._mode_wrapper_processing = False
+            self._set_editor_progress(100, mode_label)
+            self._lbl_filter.config(text=summary)
+            if self._mode_uses_density_band() or self._mode_uses_quote_band():
+                self._request_density_redraw()
+            self._update_density_viewport()
+            self._update_pacing_viewport()
+            self.root.after(120, lambda: self._set_editor_progress(None, ""))
+            self._release_ui_lock()
+            if post_unlock is not None:
+                post_unlock()
+
+        def complete(result, error: Exception | None) -> None:
+            if run_id != self._mode_wrapper_run_seq:
+                return
+            if error is not None:
+                self._mode_wrapper_processing = False
+                self._set_editor_progress(None, "")
+                self._release_ui_lock()
+                self._lbl_filter.config(text="")
+                self.set_editor_mode(EDITOR_MODE_OFF)
+                messagebox.showerror(error_title, str(error))
+                return
+            self._set_editor_progress(56, mode_label)
+            apply_worker(run_id, result, finish)
+
+        def worker() -> None:
+            try:
+                last_progress = -1
+
+                def on_scan_progress(raw_pct: int) -> None:
+                    nonlocal last_progress
+                    pct = 2 + int((max(0, min(100, raw_pct)) / 100) * 52)
+                    if pct == last_progress:
+                        return
+                    last_progress = pct
+                    self._safe_after(0, lambda p=pct: self._set_editor_progress(p, mode_label))
+
+                result = analyze_worker(content, on_scan_progress)
+                self._safe_after(0, lambda r=result: complete(r, None))
+            except Exception as exc:
+                self._safe_after(0, lambda e=exc: complete(None, e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _mark_emotion_needs_update(self) -> None:
+        if not self._emotion_active:
+            return
+        self._emotion_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Emotion catcher - changes pending (click Refresh)")
+
+    def _mark_dialogue_tags_needs_update(self) -> None:
+        if not self._dialogue_tag_active:
+            return
+        self._dialogue_tag_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Dialogue tags - changes pending (click Refresh)")
+
+    def _mark_echo_needs_update(self) -> None:
+        if not self._echo_active:
+            return
+        self._echo_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Echo radar - changes pending (click Refresh)")
+
+    def _mark_pacing_needs_update(self) -> None:
+        if not self._pacing_active:
+            return
+        self._pacing_update_needed = True
+        self._show_filter_refresh_button()
+        self._lbl_filter.config(text="Rhythm/pacing - changes pending (click Refresh)")
+
+    def _mark_typography_needs_update(self) -> None:
+        return
+
+    def _run_cliche_mode(self) -> None:
+        ignore_dialogue = bool(self._cliche_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            from filter_analyzer import analyze_cliches
+            hits = analyze_cliches(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("cliches", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._cliche_hits = ranges
+
+            def wrapped_done() -> None:
+                if ranges and not self.text.tag_ranges("cliche_hit"):
+                    for ws, we in ranges:
+                        if we > ws:
+                            self.text.tag_add("cliche_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Cliches - {len(ranges)} hit(s)")
+                else:
+                    done("Cliches - no cliches found")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._cliche_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Cliches", ranges, "cliche_hit", wrapped_done)
+
+        self._cliche_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Cliches",
+            active_check=lambda: getattr(self, "_cliche_active", False),
+            clear_before=self._clear_cliche_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Cliches Error",
+        )
+
+    def _run_redundancy_mode(self) -> None:
+        ignore_dialogue = bool(self._redundancy_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            from filter_analyzer import analyze_redundancies
+            hits = analyze_redundancies(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("redundancies", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._redundancy_hits = ranges
+
+            def wrapped_done() -> None:
+                if ranges and not self.text.tag_ranges("redundancy_hit"):
+                    for ws, we in ranges:
+                        if we > ws:
+                            self.text.tag_add("redundancy_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Redundancies - {len(ranges)} hit(s)")
+                else:
+                    done("Redundancies - no redundancies found")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._redundancy_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Redundancies", ranges, "redundancy_hit", wrapped_done)
+
+        self._redundancy_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Redundancies",
+            active_check=lambda: getattr(self, "_redundancy_active", False),
+            clear_before=self._clear_redundancy_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Redundancies Error",
+        )
+
+    def _run_passive_voice_mode(self) -> None:
+        ignore_dialogue = bool(self._passive_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            from filter_analyzer import analyze_passive_voice
+            hits = analyze_passive_voice(content, progress_callback=progress_cb, ignore_dialogue=ignore_dialogue)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("passive_voice", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._passive_voice_hits = ranges
+
+            def wrapped_done() -> None:
+                if ranges and not self.text.tag_ranges("passive_voice_hit"):
+                    for ws, we in ranges:
+                        if we > ws:
+                            self.text.tag_add("passive_voice_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Passive Voice - {len(ranges)} hit(s)")
+                else:
+                    done("Passive Voice - no passive voice found")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._passive_voice_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Passive Voice", ranges, "passive_voice_hit", wrapped_done)
+
+        self._passive_voice_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Passive Voice",
+            active_check=lambda: getattr(self, "_passive_voice_active", False),
+            clear_before=self._clear_passive_voice_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Passive Voice Error",
+        )
+
+    def _run_emotion_catcher_mode(self) -> None:
+        pov_names = self._get_all_pov_names()
+        ignore_dialogue = bool(self._emotion_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            hits = analyze_emotion_words(
+                content,
+                progress_callback=progress_cb,
+                pov_names=pov_names,
+                ignore_dialogue=ignore_dialogue,
+            )
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("emotion_catcher", content, hits)
+            raw_ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, raw_ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._emotion_hits = ranges
+
+            def wrapped_done() -> None:
+                # Keep emotion density markers synced to what is actually tagged
+                # in the editor text widget.
+                if ranges and not self.text.tag_ranges("emotion_hit"):
+                    for ws, we in ranges:
+                        if we > ws:
+                            self.text.tag_add("emotion_hit", f"1.0 + {ws}c", f"1.0 + {we}c")
+                if ranges:
+                    done(f"Emotion catcher - {len(ranges)} hit(s)")
+                else:
+                    done("Emotion catcher - no explicit emotion words")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._emotion_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "Emotion", ranges, "emotion_hit", wrapped_done)
+
+        self._emotion_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Emotion",
+            active_check=lambda: self._emotion_active,
+            clear_before=self._clear_emotion_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Emotion Catcher Error",
+        )
+
+    def _run_dialogue_tags_mode(self) -> None:
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            hits = analyze_dialogue_tags(content)
+            if hasattr(self, "_mode_ignore_subsystem"):
+                hits = self._mode_ignore_subsystem.filter_hits("dialogue_tags", content, hits)
+            progress_cb(100)
+            ranges = [(ws, we) for ws, we, _cls in hits]
+            return self._normalize_ranges(content, ranges)
+
+        def apply_worker(run_id: int, ranges: list[tuple[int, int]], done) -> None:
+            self._dialogue_tag_hits = ranges
+
+            def wrapped_done() -> None:
+                if ranges:
+                    done(f"Dialogue tags - {len(ranges)} lint hit(s)")
+                else:
+                    done("Dialogue tags - no lint hits")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._dialogue_tag_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs)
+
+            self._apply_tag_ranges_progressive(run_id, "DialogueTags", ranges, "dialogue_tag", wrapped_done)
+
+        self._dialogue_tag_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="DialogueTags",
+            active_check=lambda: self._dialogue_tag_active,
+            clear_before=self._clear_dialogue_tag_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Dialogue Tags Error",
+        )
+
+    def _run_typography_scan_mode(self) -> None:
+        self._lbl_filter.config(text="Typography mode is disabled")
+
+    def _clear_echo_highlights(self) -> None:
+        self.text.tag_remove("echo_hit", "1.0", tk.END)
+        self.text.tag_remove("echo_focus", "1.0", tk.END)
+        self.text.tag_remove("echo_focus_cursor", "1.0", tk.END)
+        self._echo_hits = []
+        self._echo_hit_fracs = []
+        self._echo_groups = {}
+        self._echo_token_hits = []
+        self._echo_token_starts = []
+        self._echo_focus_word = ""
+        if self._echo_focus_refresh_job is not None:
+            try:
+                self.root.after_cancel(self._echo_focus_refresh_job)
+            except Exception:
+                pass
+            self._echo_focus_refresh_job = None
+
+    def _clear_pacing_highlights(self) -> None:
+        for tag_name, _fg, _bg in PACING_TAG_STYLES:
+            self.text.tag_remove(tag_name, "1.0", tk.END)
+        self._pacing_heat_spans = []
+        self._hide_pacing_lane()
+
+    def run_pacing_scan(self) -> None:
+        if self._active_editor_mode != EDITOR_MODE_PACING:
+            self.set_editor_mode(EDITOR_MODE_PACING)
+            return
+        self._run_pacing_scan_mode()
+
+    def _run_pacing_scan_mode(self) -> None:
+        def analyze_worker(content: str, progress_cb):
+            if not content.strip():
+                progress_cb(100)
+                return []
+            bands = analyze_sentence_pacing(
+                content,
+                short_max_words=self._pacing_short_words,
+                average_words=self._pacing_average_words,
+                long_min_words=self._pacing_long_words,
+                progress_callback=progress_cb,
+            )
+            return bands
+
+        def apply_worker(run_id: int, bands: list[tuple[int, int, float, int]], done) -> None:
+            total = len(bands)
+            if total == 0:
+                done("Rhythm & pacing - no sentences mapped")
+                return
+
+            idx = 0
+            step = 150
+            very_short_count = 0
+            long_count = 0
+            total_chars = max(1, self._text_char_length())
+            current_text = self.text.get("1.0", "end-1c")
+            line_starts = self._build_line_starts(current_text)
+
+            def run_chunk() -> None:
+                nonlocal idx, step, very_short_count, long_count
+                if run_id != self._mode_wrapper_run_seq:
+                    return
+                t0 = time.perf_counter()
+                end = min(total, idx + step)
+                by_tag: dict[str, list[str]] = {}
+                for start, stop, heat, wc in bands[idx:end]:
+                    norm = self._normalize_span(current_text, start, stop)
+                    if norm is None:
+                        continue
+                    start, stop = norm
+                    tag = self._pacing_tag_from_heat(heat)
+                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(start, line_starts))
+                    by_tag[tag].append(self._offset_to_tk_index(stop, line_starts))
+                    if wc <= self._pacing_short_words:
+                        very_short_count += 1
+                    elif wc >= self._pacing_long_words:
+                        long_count += 1
+                    start_frac = max(0.0, min(0.999999, start / total_chars))
+                    stop_frac = max(start_frac, min(0.999999, stop / total_chars))
+                    self._pacing_heat_spans.append((start_frac, stop_frac, heat))
+                for tag, flat in by_tag.items():
+                    self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
+                idx = end
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                if elapsed_ms > 0.5:
+                    step = max(40, min(1000, int(step * 5.0 / elapsed_ms)))
+                pct = 56 + int((idx / total) * 42)
+                self._set_editor_progress(pct, "Pacing")
+                if idx < total:
+                    self.root.after(5, run_chunk)
+                    return
+                if self._pacing_heat_spans:
+                    self._show_pacing_lane()
+                self._redraw_pacing_lane()
+                done(
+                    f"Rhythm & Pacing: {very_short_count:,} short (<= {self._pacing_short_words} words) | "
+                    f"{long_count:,} long (>= {self._pacing_long_words} words)"
+                )
+
+            run_chunk()
+
+        self._pacing_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Pacing",
+            active_check=lambda: self._pacing_active,
+            clear_before=self._clear_pacing_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Rhythm & Pacing Error",
+        )
+
+    def _show_pacing_lane(self) -> None:
+        if self._pacing_lane_visible:
+            return
+        self._pacing_lane.pack(side=tk.LEFT, fill=tk.Y, before=self._lineno)
+        self._pacing_lane_visible = True
+
+    def _hide_pacing_lane(self) -> None:
+        if not self._pacing_lane_visible:
+            return
+        self._pacing_lane.pack_forget()
+        self._pacing_lane_visible = False
+        self._pacing_viewport_id = None
+        self._pacing_lane.delete("all")
+
+    def _on_pacing_lane_click(self, event) -> None:
+        if not self._pacing_lane_visible:
+            return
+        h = max(2, self._pacing_lane.winfo_height())
+        frac = max(0.0, min(1.0, event.y / (h - 1)))
+        self.text.yview_moveto(frac)
+        self._redraw_lineno()
+        self._update_density_viewport()
+        self._update_pacing_viewport()
+
+    def _redraw_pacing_lane(self) -> None:
+        if not self._pacing_lane_visible:
+            return
+        self._pacing_lane.delete("all")
+        self._pacing_viewport_id = None
+        w = max(8, self._pacing_lane.winfo_width())
+        h = max(20, self._pacing_lane.winfo_height())
+        row_scores = [0.0] * h
+        row_weights = [0] * h
+        row_min = [0.0] * h
+        row_max = [0.0] * h
+        for start_frac, stop_frac, heat in self._pacing_heat_spans:
+            y1 = max(0, min(h - 1, int(start_frac * (h - 1))))
+            y2 = max(y1, min(h - 1, int(math.ceil(stop_frac * (h - 1)))))
+            for y in range(y1, y2 + 1):
+                row_scores[y] += heat
+                row_weights[y] += 1
+                row_min[y] = min(row_min[y], heat)
+                row_max[y] = max(row_max[y], heat)
+        weights = (1, 2, 3, 2, 1)
+        row_heat = [0.0] * h
+        for y in range(h):
+            score_total = 0.0
+            weight_total = 0
+            extreme_total = 0.0
+            extreme_weight_total = 0
+            for offset, weight in zip(range(-2, 3), weights):
+                yy = y + offset
+                if yy < 0 or yy >= h or row_weights[yy] == 0:
+                    continue
+                avg_heat = row_scores[yy] / row_weights[yy]
+                strongest = row_max[yy] if abs(row_max[yy]) >= abs(row_min[yy]) else row_min[yy]
+                score_total += avg_heat * weight
+                weight_total += weight
+                extreme_total += strongest * weight
+                extreme_weight_total += weight
+            if weight_total == 0 or extreme_weight_total == 0:
+                row_heat[y] = 0.0
+                continue
+            smoothed_avg = score_total / weight_total
+            smoothed_extreme = extreme_total / extreme_weight_total
+            row_heat[y] = (smoothed_avg * 0.58) + (smoothed_extreme * 0.42)
+
+        peak_positive = max((value for value in row_heat if value > 0.0), default=0.0)
+        peak_negative = max((-value for value in row_heat if value < 0.0), default=0.0)
+
+        for y in range(h):
+            heat = row_heat[y]
+            if heat > 0.0 and peak_positive > 0.0:
+                normalized = heat / peak_positive
+            elif heat < 0.0 and peak_negative > 0.0:
+                normalized = heat / peak_negative
+            else:
+                normalized = 0.0
+            normalized = math.copysign(abs(normalized) ** 0.82, normalized)
+            self._pacing_lane.create_line(
+                1,
+                y,
+                w - 2,
+                y,
+                fill=self._pacing_heat_color(normalized),
+            )
+        self._update_pacing_viewport()
+
+    def _pacing_tag_from_heat(self, heat: float) -> str:
+        if heat <= -0.7:
+            return "pacing_cool_3"
+        if heat <= -0.35:
+            return "pacing_cool_2"
+        if heat < -0.1:
+            return "pacing_cool_1"
+        if heat < 0.15:
+            return "pacing_neutral"
+        if heat < 0.5:
+            return "pacing_warm_1"
+        if heat < 0.85:
+            return "pacing_warm_2"
+        return "pacing_hot"
+
+    def _blend_hex_color(self, left: str, right: str, amount: float) -> str:
+        amount = max(0.0, min(1.0, amount))
+        left_rgb = tuple(int(left[i:i + 2], 16) for i in (1, 3, 5))
+        right_rgb = tuple(int(right[i:i + 2], 16) for i in (1, 3, 5))
+        blended = tuple(
+            round(lv + ((rv - lv) * amount)) for lv, rv in zip(left_rgb, right_rgb)
+        )
+        return f"#{blended[0]:02x}{blended[1]:02x}{blended[2]:02x}"
+
+    def _pacing_heat_color(self, heat: float) -> str:
+        if heat <= 0.0:
+            return self._blend_hex_color("#4ea4ff", "#58d68d", heat + 1.0)
+        return self._blend_hex_color("#58d68d", "#ff6b6b", heat)
+
+    def _update_pacing_viewport(self) -> None:
+        if not self._pacing_lane_visible:
+            return
+        w = max(8, self._pacing_lane.winfo_width())
+        h = max(20, self._pacing_lane.winfo_height())
+        first, last = self.text.yview()
+        y1 = int(first * h)
+        y2 = max(y1 + 6, int(last * h))
+        if self._pacing_viewport_id is None:
+            self._pacing_viewport_id = self._pacing_lane.create_rectangle(
+                0, y1, w - 1, y2, outline=ACCENT, width=1
+            )
+        else:
+            self._pacing_lane.coords(self._pacing_viewport_id, 0, y1, w - 1, y2)
+            self._pacing_lane.tag_raise(self._pacing_viewport_id)
+
+    def run_echo_radar(self) -> None:
+        if self._active_editor_mode != EDITOR_MODE_ECHO:
+            self.set_editor_mode(EDITOR_MODE_ECHO)
+            return
+        self._run_echo_radar_mode()
+
+    def _on_echo_ignore_pov_changed(self) -> None:
+        self._save_user_settings()
+        if self._echo_active:
+            self._mark_echo_needs_update()
+
+    def _run_echo_radar_mode(self) -> None:
+        ignore_pov = self._get_all_pov_names() if self._echo_ignore_pov_var.get() else None
+        ignore_dialogue = bool(self._echo_ignore_dialogue_var.get())
+
+        def analyze_worker(content: str, progress_cb):
+            result = analyze_echo_radar(
+                content,
+                self._echo_focus_window_words,
+                progress_cb,
+                ignore_words=ignore_pov,
+                ignore_dialogue=ignore_dialogue,
+            )
+            result["ranges"] = self._normalize_ranges(content, result["ranges"])
+            return result
+
+        def apply_worker(run_id: int, result: dict[str, object], done) -> None:
+            ranges = list(result.get("ranges", []))
+            word_counts = dict(result.get("word_counts", {}))
+            token_hits = list(result.get("token_hits", []))
+            groups = dict(result.get("groups", {}))
+            self._echo_hits = ranges
+            self._echo_hit_fracs = []
+            self._echo_token_hits = token_hits
+            self._echo_groups = groups
+            self._echo_token_starts = [start for _word, start, _end, _token_idx in token_hits]
+
+            def wrapped_done() -> None:
+                self._refresh_echo_focus_highlights(force=True)
+                if word_counts:
+                    done(
+                        f"Echo radar - tracking {len(ranges)} local echo hit(s) "
+                        f"across {len(word_counts)} word(s)"
+                    )
+                else:
+                    done("Echo radar - no nearby repeats with current sensitivity")
+
+                def finish_fracs(fracs: list[float]) -> None:
+                    if run_id != self._mode_wrapper_run_seq:
+                        return
+                    self._echo_hit_fracs = fracs
+                    if self._density_visible:
+                        self._request_density_redraw()
+
+                self.root.after(
+                    1,
+                    lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
+                )
+
+            self._apply_tag_ranges_progressive(run_id, "Echo", ranges, "echo_hit", wrapped_done)
+
+        self._echo_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_wrapped_mode_scan(
+            mode_label="Echo",
+            active_check=lambda: self._echo_active,
+            clear_before=self._clear_echo_highlights,
+            analyze_worker=analyze_worker,
+            apply_worker=apply_worker,
+            error_title="Echo Radar Error",
+        )
+
+    def _schedule_echo_focus_refresh(self) -> None:
+        if not self._echo_active or self._mode_wrapper_processing:
+            return
+        if self._echo_focus_refresh_job is not None:
+            try:
+                self.root.after_cancel(self._echo_focus_refresh_job)
+            except Exception:
+                pass
+        self._echo_focus_refresh_job = self.root.after(24, self._refresh_echo_focus_highlights)
+
+    def _refresh_echo_focus_highlights(self, force: bool = False) -> None:
+        self._echo_focus_refresh_job = None
+        if not self._echo_active:
+            return
+
+        self.text.tag_remove("echo_focus", "1.0", tk.END)
+        self.text.tag_remove("echo_focus_cursor", "1.0", tk.END)
+
+        if not self._echo_token_hits:
+            return
+
+        try:
+            caret = int(self.text.count("1.0", "insert", "chars")[0])
+        except Exception:
+            caret = 0
+
+        idx = bisect.bisect_right(self._echo_token_starts, caret) - 1
+        candidate_indexes = [idx, idx + 1]
+        active_token: tuple[str, int, int, int] | None = None
+        for cand in candidate_indexes:
+            if cand < 0 or cand >= len(self._echo_token_hits):
+                continue
+            word, start, end, token_idx = self._echo_token_hits[cand]
+            if start - 1 <= caret <= end + 1:
+                active_token = (word, start, end, token_idx)
+                break
+
+        if active_token is None:
+            if force:
+                self._lbl_filter.config(
+                    text=f"Echo radar - tracking {len(self._echo_hits)} local hit(s); place cursor on a highlighted word"
+                )
+            return
+
+        word, start, end, token_idx = active_token
+        self._echo_focus_word = word
+
+        candidates = self._echo_groups.get(word, [])
+        window = self._echo_focus_window_words
+        nearby: list[tuple[int, int]] = []
+        for ws, we, widx in candidates:
+            if abs(widx - token_idx) <= window:
+                nearby.append((ws, we))
+
+        for ws, we in nearby:
+            self.text.tag_add("echo_focus", f"1.0 + {ws}c", f"1.0 + {we}c")
+        self.text.tag_remove("echo_focus", f"1.0 + {start}c", f"1.0 + {end}c")
+        self.text.tag_add("echo_focus_cursor", f"1.0 + {start}c", f"1.0 + {end}c")
+
+        self._lbl_filter.config(
+            text=(
+                f"Echo radar - \"{word}\" nearby echoes: {len(nearby)} "
+                f"(window {window} words)"
+            )
+        )
+
+    def select_all(self) -> None:
+        self.text.tag_add(tk.SEL, "1.0", tk.END)
+        self.text.mark_set(tk.INSERT, "end-1c")
+
+    def show_find_dialog(self, show_replace: bool = False) -> None:
+        self._search_subsystem.show_find_dialog(show_replace)
+
+    def _get_active_pov_pronouns(self) -> list[str]:
+        return POV_PRONOUN_MAP.get(self._pov_choice.get(), POV_PRONOUN_MAP["All Pronouns (Broad Scan)"])
+
+    def _get_settings_path(self) -> str:
+        base = os.getenv("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, COMPANY_NAME, APP_NAME, "settings.json")
+
+    def _get_legacy_settings_path(self) -> str:
+        base = os.getenv("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "Editorial", "settings.json")
+
+    def _load_user_settings(self) -> None:
+        data: dict[str, object] | None = None
+        try:
+            with open(self._settings_path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    data = loaded
+        except Exception:
+            pass
+
+        if data is None:
+            legacy = self._get_legacy_settings_path()
+            try:
+                with open(legacy, "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                    if isinstance(loaded, dict):
+                        data = loaded
+            except Exception:
+                return
+
+        names = data.get("pov_names", "")
+        if isinstance(names, str):
+            self._pov_names_var.set(names)
+
+        highlight_confusions = data.get("highlight_word_confusions", True)
+        self._highlight_word_confusions = bool(highlight_confusions)
+
+        pov_choice = data.get("pov_choice", "All Pronouns (Broad Scan)")
+        if isinstance(pov_choice, str) and pov_choice in POV_PRONOUN_MAP:
+            self._pov_choice.set(pov_choice)
+
+        echo_range = data.get("echo_range", 20)
+        if isinstance(echo_range, (int, float)):
+            int_echo = int(echo_range)
+            self._echo_focus_window_words = int_echo
+            self._echo_slider_var.set(int_echo)
+            if hasattr(self, "_echo_slider_label") and self._echo_slider_label:
+                self._echo_slider_label.config(text=f"Echo Range: {int_echo}")
+
+        echo_ignore_pov = data.get("echo_ignore_pov", True)
+        self._echo_ignore_pov_var.set(bool(echo_ignore_pov))
+
+        consistency_check_cap = data.get("consistency_check_capitalization", True)
+        self._consistency_check_cap_var.set(bool(consistency_check_cap))
+
+        consistency_check_fuzzy = data.get("consistency_check_fuzzy_names", True)
+        self._consistency_check_fuzzy_var.set(bool(consistency_check_fuzzy))
+
+        cliche_ignore_dlg = data.get("cliche_ignore_dialogue", True)
+        self._cliche_ignore_dialogue_var.set(bool(cliche_ignore_dlg))
+
+        redundancy_ignore_dlg = data.get("redundancy_ignore_dialogue", True)
+        self._redundancy_ignore_dialogue_var.set(bool(redundancy_ignore_dlg))
+
+        crutch_ignore_dlg = data.get("crutch_ignore_dialogue", True)
+        self._crutch_ignore_dialogue_var.set(bool(crutch_ignore_dlg))
+        self._filter_ignore_dialogue_var.set(bool(data.get("filter_ignore_dialogue", True)))
+        self._emotion_ignore_dialogue_var.set(bool(data.get("emotion_ignore_dialogue", True)))
+        self._passive_ignore_dialogue_var.set(bool(data.get("passive_ignore_dialogue", True)))
+        self._weak_ignore_dialogue_var.set(bool(data.get("weak_ignore_dialogue", True)))
+        self._echo_ignore_dialogue_var.set(bool(data.get("echo_ignore_dialogue", False)))
+
+        pacing_limit = data.get("pacing_limit", 19)
+        if isinstance(pacing_limit, (int, float)):
+            int_pacing = int(pacing_limit)
+            self._pacing_long_words = int_pacing
+            self._pacing_short_words = math.ceil(int_pacing * 0.2)
+            self._pacing_average_words = math.ceil(int_pacing * 0.6)
+            self._pacing_slider_var.set(int_pacing)
+            if hasattr(self, "_pacing_slider_label") and self._pacing_slider_label:
+                self._pacing_slider_label.config(text=f"Pacing Limit: {int_pacing}")
+
+        arch_ignore = data.get("arch_ignore_dialogue", True)
+        self._arch_ignore_dialogue_var.set(bool(arch_ignore))
+
+        sticky_pct = data.get("sticky_threshold_pct", DEFAULT_STICKY_THRESHOLD_PCT)
+        if isinstance(sticky_pct, (int, float)):
+            int_sticky = max(40, min(75, int(sticky_pct)))
+            self._sticky_threshold_pct = int_sticky
+            self._sticky_slider_var.set(int_sticky)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {int_sticky}%")
+
+        sticky_min_w = data.get("sticky_min_words", MIN_SENTENCE_WORDS)
+        if isinstance(sticky_min_w, (int, float)):
+            int_min_w = max(6, min(25, int(sticky_min_w)))
+            self._sticky_min_words = int_min_w
+            self._sticky_min_words_var.set(int_min_w)
+
+        sticky_ignore_dialogue = data.get("sticky_ignore_dialogue", True)
+        self._sticky_ignore_dialogue_var.set(bool(sticky_ignore_dialogue))
+
+        recent_raw = data.get("recent_files", [])
+        if isinstance(recent_raw, list):
+            seen_norm: set[str] = set()
+            cleaned_recent: list[str] = []
+            for item in recent_raw:
+                if isinstance(item, str) and item.strip():
+                    ap = os.path.abspath(item.strip())
+                    nk = os.path.normcase(ap)
+                    if nk not in seen_norm:
+                        seen_norm.add(nk)
+                        cleaned_recent.append(ap)
+            self._recent_files = cleaned_recent[:10]
+            self._rebuild_recent_files_menu()
+
+    def _save_user_settings(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self._settings_path), exist_ok=True)
+            data = {
+                "pov_names": self._pov_names_var.get().strip(),
+                "pov_choice": self._pov_choice.get(),
+                "echo_range": int(self._echo_focus_window_words),
+                "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+                "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+                "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
+                "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+                "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+                "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+                "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+                "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+                "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+                "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+                "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
+                "pacing_limit": int(self._pacing_long_words),
+                "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
+                "sticky_threshold_pct": int(self._sticky_threshold_pct),
+                "sticky_min_words": int(self._sticky_min_words),
+                "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
+                "highlight_word_confusions": bool(self._highlight_word_confusions),
+                "recent_files": list(self._recent_files[:10]),
+            }
+            with open(self._settings_path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+        except Exception:
+            pass
+        if self.current_file:
+            self._save_current_project_settings()
+
+    def _get_active_pov_names(self) -> set[str]:
+        if self._pov_choice.get() == "First Person (I/We)":
+            return set()
+        raw = self._pov_names_var.get().strip()
+        if not raw:
+            return set()
+        return {name.strip() for name in raw.split(",") if name.strip()}
+
+    def _get_all_pov_names(self) -> set[str]:
+        raw = self._pov_names_var.get().strip()
+        if not raw:
+            return set()
+        return {name.strip() for name in raw.split(",") if name.strip()}
+
+    def _add_to_pov_names(self, word: str) -> None:
+        raw = self._pov_names_var.get().strip()
+        names = [name.strip() for name in raw.split(",") if name.strip()]
+        if word not in names:
+            names.append(word)
+            self._pov_names_var.set(", ".join(names))
+            self._save_user_settings()
+            self._rerun_filter_for_pov_change()
+            self._strip_misspelled_word_highlights({word})
+
+
+    def _rerun_filter_for_pov_change(self) -> None:
+        if not self.filter_active:
+            return
+        if self._is_editor_processing():
+            self._mark_filter_needs_update()
+            return
+        self._filter_update_needed = False
+        self._hide_filter_refresh_button()
+        self._run_filter()
+
+    def _on_pov_changed(self, _event=None) -> None:
+        self._rerun_filter_for_pov_change()
+
+    def _on_unified_ignore_dialogue_changed(self) -> None:
+        self._save_user_settings()
+        self._run_active_mode_immediately()
+
+    def _on_echo_slider_press(self, event) -> str:
+        self._echo_drag_start_x = int(event.x)
+        self._echo_drag_start_val = int(self._echo_focus_window_words)
+        return "break"
+
+    def _on_echo_slider_drag(self, event) -> str:
+        if self._echo_drag_start_x is None:
+            return "break"
+        # 4 pixels per 1 word for smooth, fine-grained control without jumpy leaps
+        delta_words = int(round((int(event.x) - self._echo_drag_start_x) / 4.0))
+        new_val = max(1, min(100, self._echo_drag_start_val + delta_words))
+        if new_val != self._echo_focus_window_words:
+            self._echo_slider_var.set(new_val)
+            self._echo_slider_label.config(text=f"Echo Range: {new_val}")
+            self._echo_focus_window_words = new_val
+        return "break"
+
+    def _on_echo_slider_release(self, _event) -> str:
+        if self._echo_drag_start_x is not None:
+            changed = self._echo_focus_window_words != self._echo_drag_start_val
+            self._echo_drag_start_x = None
+            if changed:
+                self._save_user_settings()
+                self._mark_echo_needs_update()
+        return "break"
+
+    def _on_echo_spin_changed(self) -> None:
+        try:
+            new_val = max(1, min(100, int(self._echo_slider_var.get())))
+        except Exception:
+            self._echo_slider_var.set(self._echo_focus_window_words)
+            return
+        self._echo_slider_var.set(new_val)
+        self._echo_slider_label.config(text=f"Echo Range: {new_val}")
+        if new_val != self._echo_focus_window_words:
+            self._echo_focus_window_words = new_val
+            self._save_user_settings()
+            self._mark_echo_needs_update()
+
+    def _on_echo_range_changed(self, val) -> None:
+        int_val = max(1, min(100, int(round(float(val)))))
+        self._echo_slider_label.config(text=f"Echo Range: {int_val}")
+        if int_val != self._echo_focus_window_words:
+            self._echo_focus_window_words = int_val
+            self._mark_echo_needs_update()
+
+    def _on_pacing_limit_changed(self, val) -> None:
+        int_val = int(float(val))
+        self._pacing_slider_label.config(text=f"Pacing Limit: {int_val}")
+        if int_val != self._pacing_long_words:
+            self._pacing_long_words = int_val
+            self._pacing_short_words = math.ceil(int_val * 0.2)
+            self._pacing_average_words = math.ceil(int_val * 0.6)
+            self._update_status_legend()
+            self._mark_pacing_needs_update()
+
+    def _on_arch_ignore_dialogue_changed(self) -> None:
+        if getattr(self, "_arch_active", False):
+            self._arch_update_needed = True
+            self._run_arch_mode()
+
+    def _mask_dialogue_text(self, text: str) -> str:
+        chars = list(text)
+        in_quote = False
+        quote_start = -1
+        for i, c in enumerate(chars):
+            if c in ('\r', '\n'):
+                if in_quote and quote_start != -1:
+                    for j in range(quote_start + 1, i):
+                        chars[j] = ' '
+                in_quote = False
+                quote_start = -1
+                continue
+            if c in ('"', '“', '”'):
+                if not in_quote:
+                    in_quote = True
+                    quote_start = i
+                else:
+                    for j in range(quote_start + 1, i):
+                        chars[j] = ' '
+                    in_quote = False
+                    quote_start = -1
+        if in_quote and quote_start != -1:
+            for j in range(quote_start + 1, len(chars)):
+                chars[j] = ' '
+        return "".join(chars)
+
+    def _trim_dialogue_from_span(self, text: str, start: int, end: int) -> tuple[int, int]:
+        end = min(end, len(text))
+        # Trim leading dialogue
+        while True:
+            while start < end and text[start].isspace():
+                start += 1
+            if start >= end:
+                break
+            if text[start] in ('"', '“'):
+                close_idx = -1
+                for idx in range(start + 1, end):
+                    if text[idx] in ('"', '”'):
+                        close_idx = idx
+                        break
+                if close_idx != -1:
+                    start = close_idx + 1
+                    continue
+            break
+
+        # Trim trailing dialogue
+        while True:
+            while end > start and text[end - 1].isspace():
+                end -= 1
+            if end <= start:
+                break
+            if text[end - 1] in ('"', '”'):
+                open_idx = -1
+                for idx in range(end - 2, start - 1, -1):
+                    if text[idx] in ('"', '“'):
+                        open_idx = idx
+                        break
+                if open_idx != -1:
+                    end = open_idx
+                    continue
+            break
+            
+        return start, end
+
+
+

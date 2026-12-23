@@ -12,7 +12,7 @@ from tkinter import ttk
 from typing import Any
 
 from docx_subsystem import DocxSession, ParagraphLoadData
-from rtf_subsystem import RtfSession, is_inside_scrivener_package
+from rtf_subsystem import RtfSession, is_inside_scrivener_package, is_scrivener_project_locked
 from editorial_config import (
     APP_NAME,
     BG_SURFACE,
@@ -159,6 +159,15 @@ class FileIOMixin:
                 messagebox.showerror("Open Error", f"Could not open Word document:\n{exc}")
                 return
         elif is_rtf:
+            if is_scrivener_project_locked(path):
+                messagebox.showerror(
+                    "Scrivener Project Locked",
+                    "Cannot open this file because its Scrivener project is currently open "
+                    "(user.lock detected).\n\n"
+                    "Close the project in Scrivener first — or use Scrivener's\n"
+                    "File → Sync → with External Folder… — to avoid corrupting the project.",
+                )
+                return
             try:
                 rtf_session, rich_paragraphs = RtfSession.load(path)
                 content = "\n".join(p.text for p in rich_paragraphs)
@@ -1058,6 +1067,11 @@ class FileIOMixin:
                 self._docx_session = session
                 self._rtf_session = None
             elif path.lower().endswith(".rtf"):
+                if is_scrivener_project_locked(path):
+                    raise PermissionError(
+                        "Cannot save: this file's Scrivener project is currently open (user.lock detected). "
+                        "Close the project in Scrivener first."
+                    )
                 paragraphs = self._collect_paragraphs_from_editor()
                 session = getattr(self, "_rtf_session", None) or RtfSession.create_new()
                 backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")

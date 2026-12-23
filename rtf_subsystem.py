@@ -858,12 +858,34 @@ def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData
         )
 
 
+def get_scrivener_package_dir(path: str) -> str | None:
+    """Return the enclosing *.scriv directory if *path* is inside a Scrivener project, else None."""
+    if not path:
+        return None
+    cur = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.basename(cur).lower().endswith(".scriv"):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None
+        cur = parent
+
+
 def is_inside_scrivener_package(path: str) -> bool:
     """Return True if *path* points inside a live .scriv project folder."""
-    if not path:
+    return get_scrivener_package_dir(path) is not None
+
+
+def is_scrivener_project_locked(path: str) -> bool:
+    """Return True if *path* is inside a .scriv project that currently has an active Scrivener user.lock."""
+    scriv_dir = get_scrivener_package_dir(path)
+    if not scriv_dir:
         return False
-    parts = os.path.normpath(path).split(os.sep)
-    return any(part.lower().endswith(".scriv") for part in parts[:-1])
+    for rel in (os.path.join("Files", "user.lock"), "user.lock"):
+        if os.path.exists(os.path.join(scriv_dir, rel)):
+            return True
+    return False
 
 
 class RtfSession:

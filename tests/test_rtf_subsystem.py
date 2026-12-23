@@ -200,3 +200,45 @@ def test_rtf_editable_notes_round_trip_in_gui(tmp_path):
         assert (reloaded[0].notes[0].start, reloaded[0].notes[0].end) == (16, 29)
     finally:
         root.destroy()
+
+
+def test_scrivener_lock_governor_refuses_open_and_save(tmp_path, monkeypatch):
+    """If a .scriv project has Files/user.lock, Editorial must refuse to open or overwrite its .rtf."""
+    import editorial
+    from rtf_subsystem import is_scrivener_project_locked
+
+    scriv_dir = tmp_path / "MyNovel.scriv"
+    data_dir = scriv_dir / "Files" / "Data" / "1234-ABCD"
+    data_dir.mkdir(parents=True)
+    rtf_file = data_dir / "content.rtf"
+    rtf_file.write_text(r"{\rtf1\ansi\deff0\pard Original locked prose.}", encoding="ascii")
+    lock_file = scriv_dir / "Files" / "user.lock"
+    lock_file.write_text("locked", encoding="utf-8")
+
+    assert is_scrivener_project_locked(str(rtf_file)) is True
+
+    errors: list[tuple[str, str]] = []
+    monkeypatch.setattr(editorial.messagebox, "showerror", lambda title, msg, **kw: errors.append((title, msg)))
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._open_file_path(str(rtf_file))
+        # Must refuse to open: editor stays empty and current_file stays None
+        assert app.current_file is None
+        assert app.text.get("1.0", "end-1c") == ""
+        assert any("Locked" in title for title, _ in errors)
+
+        # Must also refuse to save if lock appears later
+        assert app._write(str(rtf_file)) is False
+        assert "Original locked prose." in rtf_file.read_text(encoding="ascii")
+
+        # Removing user.lock allows normal opening
+        lock_file.unlink()
+        assert is_scrivener_project_locked(str(rtf_file)) is False
+        app._open_file_path(str(rtf_file))
+        assert app.current_file == str(rtf_file)
+        assert app.text.get("1.0", "end-1c") == "Original locked prose."
+    finally:
+        root.destroy()

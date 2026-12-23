@@ -16,7 +16,9 @@ from docx_subsystem import (
     HYPERLINK_TAG_PREFIX,
     INLINE_FORMAT_TAGS,
     SIZE_TAG_PREFIX,
+    BlockObjectMarker,
     DocxNote,
+    InlineObjectMarker,
     ParagraphLoadData,
     decode_color_tag,
     decode_font_tag,
@@ -423,6 +425,13 @@ class FormattingViewMixin:
         self.text.tag_configure("fmt_bold_italic", font="")
         self.text.tag_configure("fmt_underline", underline=True)
         self.text.tag_configure("fmt_strike", overstrike=True)
+        self.text.tag_configure("fmt_ins", underline=False, background="")
+        self._doc_inline_objects: dict[int, list[InlineObjectMarker]] = {}
+        self._doc_block_objects: list[BlockObjectMarker] = []
+        self._doc_para_layout: dict[int, tuple[int, int, int, int, int, str, int]] = {}
+        self._para_layout_tags: set[str] = set()
+        self._embedded_pills: list[tk.Widget] = []
+        self._pill_tk_cols: dict[int, list[int]] = {}
         self.text.tag_configure("align_left", justify="left")
         self.text.tag_configure("align_center", justify="center", lmargin1=0)
         self.text.tag_configure("align_right", justify="right", lmargin1=0)
@@ -454,6 +463,7 @@ class FormattingViewMixin:
             self._fmt_font_h3.config(family=fam, size=sz + 2, weight="bold")
             self.text.tag_configure("fmt_underline", underline=True)
             self.text.tag_configure("fmt_strike", overstrike=True)
+            self.text.tag_configure("fmt_ins", underline=True, underlinefg="#27ae60", background="#e8f8f0")
             self.text.tag_configure("align_left", justify="left")
             self.text.tag_configure("align_center", justify="center", lmargin1=0)
             self.text.tag_configure("align_right", justify="right", lmargin1=0)
@@ -471,6 +481,7 @@ class FormattingViewMixin:
             self._fmt_font_h3.config(family=fam, size=sz, weight="normal")
             self.text.tag_configure("fmt_underline", underline=False)
             self.text.tag_configure("fmt_strike", overstrike=False)
+            self.text.tag_configure("fmt_ins", underline=False, background="")
             self.text.tag_configure("align_left", justify="left")
             self.text.tag_configure("align_center", justify="left")
             self.text.tag_configure("align_right", justify="left")
@@ -480,6 +491,7 @@ class FormattingViewMixin:
             self.text.tag_configure("doc_h3", font=self._fmt_font_h3, spacing1=3, spacing3=3)
         self._refresh_dynamic_format_tags()
         self._refresh_visual_font_tags()
+        self._refresh_level2_formatted_elements()
 
     def _get_dynamic_font(self, family: str, size: int, weight: str = "normal", slant: str = "roman") -> tkfont.Font:
         key = (family, int(size), weight, slant)
@@ -891,6 +903,256 @@ class FormattingViewMixin:
         self._vis_font_tags.clear()
         self._doc_notes.clear()
         self._doc_note_seq = 0
+        self._clear_embedded_pills()
+        self._clear_para_layout_tags()
+        if hasattr(self, "_doc_inline_objects"):
+            self._doc_inline_objects.clear()
+        if hasattr(self, "_doc_block_objects"):
+            self._doc_block_objects.clear()
+        if hasattr(self, "_doc_para_layout"):
+            self._doc_para_layout.clear()
+
+    def _clear_embedded_pills(self) -> None:
+        """Remove all window_create() pill widgets without altering text or dirty state."""
+        was_mod = False
+        try:
+            was_mod = bool(self.text.edit_modified())
+        except Exception:
+            pass
+        for w in list(getattr(self, "_embedded_pills", [])):
+            try:
+                # Delete the single embedded window slot from self.text before destroying widget
+                idx = self.text.index(w)
+                self.text.delete(idx)
+            except Exception:
+                pass
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        if hasattr(self, "_embedded_pills"):
+            self._embedded_pills.clear()
+        if hasattr(self, "_pill_tk_cols"):
+            self._pill_tk_cols.clear()
+        try:
+            self.text.edit_modified(was_mod)
+        except Exception:
+            pass
+
+    def _clear_para_layout_tags(self) -> None:
+        for ptag in list(getattr(self, "_para_layout_tags", set())):
+            try:
+                self.text.tag_delete(ptag)
+            except tk.TclError:
+                pass
+        if hasattr(self, "_para_layout_tags"):
+            self._para_layout_tags.clear()
+
+    def _tk_col_to_text_col(self, line_no: int, tk_col: int) -> int:
+        """Convert a Tk column index to a plain-text character offset (zero overhead if no pills)."""
+        cols = getattr(self, "_pill_tk_cols", {}).get(line_no)
+        if not cols:
+            return tk_col
+        shift = sum(1 for c in cols if c < tk_col)
+        return max(0, tk_col - shift)
+
+    def _text_col_to_tk_col(self, line_no: int, text_col: int) -> int:
+        """Convert a plain-text character offset to a Tk column index on lines with pills."""
+        cols = getattr(self, "_pill_tk_cols", {}).get(line_no)
+        if not cols:
+            return text_col
+        tk_col = text_col
+        for c in cols:
+            if c <= tk_col:
+                tk_col += 1
+            else:
+                break
+        return tk_col
+
+    def _show_footnote_popover(self, marker: InlineObjectMarker) -> None:
+        """Display a read-only popover for a clicked [FN n] or [EN n] pill."""
+        kind_title = "Footnote" if marker.kind == "footnote" else "Endnote"
+        body = marker.detail.strip() if marker.detail else "(No note text found in document.)"
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title(f"{kind_title} {marker.ref_id}".strip())
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_s = p.get("bg_surface", BG_SURFACE)
+        bg_o = p.get("bg_overlay", BG_OVERLAY)
+        fg_t = p.get("text", TEXT)
+        acc = p.get("accent", ACCENT)
+        bg_m = p.get("bg", BG)
+        dlg.configure(bg=bg_s)
+
+        frame = tk.Frame(dlg, bg=bg_s, padx=14, pady=12)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(
+            frame,
+            text=f"{kind_title} {marker.ref_id}".strip(),
+            bg=bg_s,
+            fg=acc,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            frame,
+            text=body,
+            bg=bg_s,
+            fg=fg_t,
+            font=("Segoe UI", 9),
+            wraplength=420,
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 10))
+        tk.Button(
+            frame,
+            text="Close",
+            command=dlg.destroy,
+            bg=bg_o,
+            fg=fg_t,
+            activebackground=acc,
+            activeforeground=bg_m,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        ).pack(anchor="e")
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._center_popup(dlg)
+
+    def _create_pill_widget(self, text_label: str, kind: str, marker: InlineObjectMarker | None = None) -> tk.Label:
+        """Create an immutable inline pill widget for Formatted View."""
+        if kind == "deletion":
+            fnt = ("Georgia", max(9, int(self._editor_font.cget("size")) - 1), "overstrike")
+            lbl = tk.Label(
+                self.text,
+                text=text_label,
+                bg="#fdecea",
+                fg="#b03a2e",
+                font=fnt,
+                padx=3,
+                pady=0,
+                bd=1,
+                relief="solid",
+            )
+            return lbl
+        if kind == "list_marker":
+            lbl = tk.Label(
+                self.text,
+                text=text_label,
+                bg="#f5f3ee",
+                fg="#333333",
+                font=("Georgia", int(self._editor_font.cget("size"))),
+                padx=2,
+                pady=0,
+                bd=0,
+            )
+            return lbl
+        clickable = kind in ("footnote", "endnote") and marker is not None
+        bg_col = "#e3effb" if clickable else "#e8e4dc"
+        fg_col = "#1a5276" if clickable else "#4a4a4a"
+        lbl = tk.Label(
+            self.text,
+            text=f"[{text_label}]",
+            bg=bg_col,
+            fg=fg_col,
+            font=("Segoe UI", 8, "bold"),
+            padx=4,
+            pady=0,
+            bd=1,
+            relief="solid",
+            cursor="hand2" if clickable else "arrow",
+        )
+        if clickable and marker is not None:
+            lbl.bind("<Button-1>", lambda _e, m=marker: self._show_footnote_popover(m))
+        return lbl
+
+    def _refresh_level2_formatted_elements(self) -> None:
+        """Sync Level 2 .docx pills, indents, spacing, and list markers for the current view mode."""
+        if not hasattr(self, "text") or not hasattr(self, "_embedded_pills"):
+            return
+        was_mod = False
+        try:
+            was_mod = bool(self.text.edit_modified())
+        except Exception:
+            pass
+        self._clear_embedded_pills()
+        self._clear_para_layout_tags()
+
+        if not bool(self._formatted_view_var.get()):
+            try:
+                self.text.edit_modified(was_mod)
+            except Exception:
+                pass
+            return
+
+        # 1. Apply per-paragraph indents & spacing in Formatted View only
+        for ln, (l_px, r_px, f_px, b_px, a_px, l_marker, l_lvl) in self._doc_para_layout.items():
+            base_left = l_px + (24 * (l_lvl + 1) if l_marker else 0)
+            lm1 = max(0, base_left + f_px) if not l_marker else max(0, base_left - 16)
+            lm2 = max(0, base_left)
+            if lm1 or lm2 or r_px or b_px or a_px:
+                ptag = f"para_layout_{ln}"
+                self.text.tag_configure(
+                    ptag,
+                    lmargin1=lm1,
+                    lmargin2=lm2,
+                    rmargin=max(0, r_px),
+                    spacing1=max(3, b_px),
+                    spacing3=max(3, a_px),
+                )
+                self.text.tag_add(ptag, f"{ln}.0", f"{ln}.end+1c")
+                self._para_layout_tags.add(ptag)
+
+        # 2. Insert atomic window_create() pills per line (sorted right-to-left so offsets stay exact!)
+        pills_by_line: dict[int, list[tuple[int, str, str, InlineObjectMarker | None]]] = {}
+        for ln, (_l, _r, _f, _b, _a, l_marker, _lvl) in self._doc_para_layout.items():
+            if l_marker:
+                pills_by_line.setdefault(ln, []).append((0, f"{l_marker} ", "list_marker", None))
+        for ln, markers in self._doc_inline_objects.items():
+            for m in markers:
+                pills_by_line.setdefault(ln, []).append((m.offset, m.label, m.kind, m))
+        for blk in self._doc_block_objects:
+            target_ln = max(1, blk.after_para_index + 1)
+            try:
+                line_len = len(self.text.get(f"{target_ln}.0", f"{target_ln}.end"))
+            except tk.TclError:
+                line_len = 0
+            pos = 0 if blk.after_para_index < 0 else line_len
+            pills_by_line.setdefault(target_ln, []).append((pos, blk.label, "block", None))
+
+        for ln, items in pills_by_line.items():
+            # Insert from highest offset to lowest so earlier offsets don't shift during insertion
+            items_sorted = sorted(items, key=lambda x: x[0], reverse=True)
+            for offset, label, kind, marker in items_sorted:
+                try:
+                    idx = f"{ln}.{offset}"
+                    lbl = self._create_pill_widget(label, kind, marker)
+                    self.text.window_create(idx, window=lbl)
+                    self._embedded_pills.append(lbl)
+                except tk.TclError:
+                    continue
+            # Record final sorted Tk column indices of all pills on this line
+            tk_cols: list[int] = []
+            for w in self._embedded_pills:
+                try:
+                    w_idx = str(self.text.index(w))
+                    w_ln, w_col = (int(x) for x in w_idx.split("."))
+                    if w_ln == ln:
+                        tk_cols.append(w_col)
+                except Exception:
+                    continue
+            if tk_cols:
+                self._pill_tk_cols[ln] = sorted(tk_cols)
+
+        try:
+            self.text.edit_modified(was_mod)
+        except Exception:
+            pass
 
     def _sync_bold_italic_combo(self, start: str, end: str) -> None:
         """Keep fmt_bold_italic synced wherever both fmt_bold and fmt_italic overlap in [start, end)."""
@@ -1356,6 +1618,27 @@ class FormattingViewMixin:
                 by_tag.setdefault(f"doc_h{p.heading_level}", []).extend([f"{idx}.0", f"{idx}.end"])
             for note in p.notes:
                 self._attach_note_to_range(f"{idx}.{note.start}", f"{idx}.{note.end}", note.text, author=note.author)
+            if p.inline_objects:
+                self._doc_inline_objects[idx] = list(p.inline_objects)
+            if (
+                p.indent_left_px
+                or p.indent_right_px
+                or p.indent_first_px
+                or p.spacing_before_px
+                or p.spacing_after_px
+                or p.list_marker
+            ):
+                self._doc_para_layout[idx] = (
+                    p.indent_left_px,
+                    p.indent_right_px,
+                    p.indent_first_px,
+                    p.spacing_before_px,
+                    p.spacing_after_px,
+                    p.list_marker,
+                    p.list_level,
+                )
+        if getattr(self, "_docx_session", None) is not None:
+            self._doc_block_objects = list(getattr(self._docx_session, "block_objects", []))
         for tag, flat in by_tag.items():
             if flat:
                 if (
@@ -1371,6 +1654,7 @@ class FormattingViewMixin:
                 self.text.tk.call(self.text._w, "tag", "add", vtag, *flat)
         if "fmt_bold" in by_tag and "fmt_italic" in by_tag:
             self._sync_bold_italic_combo("1.0", "end")
+        self._refresh_level2_formatted_elements()
 
     def _collect_paragraphs_from_editor(self) -> list[ParagraphLoadData]:
         """Collect all paragraphs and their live inline/alignment/note tags from self.text."""
@@ -1391,8 +1675,10 @@ class FormattingViewMixin:
                 s_ln, s_col = (int(x) for x in str(raw[i]).split("."))
                 e_ln, e_col = (int(x) for x in str(raw[i + 1]).split("."))
                 for ln in range(max(1, s_ln), min(num_lines, e_ln) + 1):
-                    c0 = s_col if ln == s_ln else 0
-                    c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    raw_c0 = s_col if ln == s_ln else 0
+                    raw_c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    c0 = self._tk_col_to_text_col(ln, raw_c0)
+                    c1 = self._tk_col_to_text_col(ln, raw_c1) if ln == e_ln else len(lines[ln - 1])
                     if c1 > c0:
                         per_line_spans[ln - 1].append((c0, c1, tag))
 

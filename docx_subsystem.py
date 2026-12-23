@@ -50,6 +50,7 @@ INLINE_FORMAT_TAGS: tuple[str, ...] = (
     "fmt_caps",
     "fmt_super",
     "fmt_sub",
+    "fmt_ins",
 ) + tuple(DOC_HIGHLIGHT_TO_WD.keys())
 
 # Prefix conventions for dynamic per-run font family, font size (pt), text color (#RRGGBB), and hyperlink tags.
@@ -141,12 +142,41 @@ class DocxNote:
 
 
 @dataclass
+class InlineObjectMarker:
+    """Metadata for a non-prose XML object preserved inside a paragraph."""
+
+    offset: int
+    kind: str  # "footnote" | "endnote" | "image" | "page_break" | "deletion" | "equation" | "object"
+    label: str
+    ref_id: str = ""
+    detail: str = ""
+
+
+@dataclass
+class BlockObjectMarker:
+    """Metadata for a non-paragraph body-level XML element (table, TOC sdt, unknown block)."""
+
+    after_para_index: int  # 0-based paragraph index preceding this block (-1 if before first paragraph)
+    kind: str  # "table" | "sdt" | "block"
+    label: str
+    xml_tag: str = ""
+
+
+@dataclass
 class ParagraphLoadData:
     text: str
     spans: list[tuple[int, int, str]] = field(default_factory=list)
     align: str | None = None
     heading_level: int = 0
     notes: list[DocxNote] = field(default_factory=list)
+    inline_objects: list[InlineObjectMarker] = field(default_factory=list)
+    indent_left_px: int = 0
+    indent_right_px: int = 0
+    indent_first_px: int = 0
+    spacing_before_px: int = 0
+    spacing_after_px: int = 0
+    list_marker: str = ""
+    list_level: int = 0
 
 
 @dataclass
@@ -432,19 +462,186 @@ def _prune_orphaned_comments(doc: Any, candidate_ids: set[str]) -> None:
         pass
 
 
+_PLAIN_RUN_CHILDREN: frozenset[str] = frozenset(
+    {
+        qn("w:rPr"),
+        qn("w:t"),
+        qn("w:tab"),
+        qn("w:cr"),
+        qn("w:noBreakHyphen"),
+        qn("w:softHyphen"),
+        qn("w:commentReference"),
+    }
+)
+
+
 def _run_has_preserved_non_text(r_elem: Any) -> bool:
-    """Return True if a <w:r> holds a footnote/endnote reference, drawing, image, or field."""
+    """Catch-all: return True if <w:r> contains any non-plain-text child (drawings, footnotes, fields, unknown XML)."""
     for child in r_elem:
-        if child.tag in (
-            qn("w:footnoteReference"),
-            qn("w:endnoteReference"),
-            qn("w:drawing"),
-            qn("w:pict"),
-            qn("w:object"),
-            qn("w:fldChar"),
-        ):
-            return True
+        if child.tag in _PLAIN_RUN_CHILDREN:
+            continue
+        if child.tag == qn("w:br") and (child.get(qn("w:type")) or "").lower() not in ("page", "column"):
+            continue
+        return True
     return False
+
+
+def _twips_to_px(val: str | None) -> int:
+    if not val:
+        return 0
+    try:
+        return int(round(int(val) / 15.0))
+    except (ValueError, TypeError):
+        return 0
+
+
+def _extract_paragraph_indents_and_spacing(para: Any) -> tuple[int, int, int, int, int]:
+    """Return (left_px, right_px, first_px, before_px, after_px) from w:pPr with style fallback."""
+    left_px = right_px = first_px = before_px = after_px = 0
+    try:
+        ppr = para._p.find(qn("w:pPr"))
+        ind = ppr.find(qn("w:ind")) if ppr is not None else None
+        spc = ppr.find(qn("w:spacing")) if ppr is not None else None
+        # Fallback to paragraph style pPr if direct attributes are absent
+        style_ppr = None
+        try:
+            if para.style is not None and getattr(para.style, "_element", None) is not None:
+                style_ppr = para.style._element.find(qn("w:pPr"))
+        except Exception:
+            style_ppr = None
+        if ind is None and style_ppr is not None:
+            ind = style_ppr.find(qn("w:ind"))
+        if spc is None and style_ppr is not None:
+            spc = style_ppr.find(qn("w:spacing"))
+
+        if ind is not None:
+            left_px = max(0, _twips_to_px(ind.get(qn("w:left")) or ind.get(qn("w:start"))))
+            right_px = max(0, _twips_to_px(ind.get(qn("w:right")) or ind.get(qn("w:end"))))
+            if ind.get(qn("w:firstLine")):
+                first_px = _twips_to_px(ind.get(qn("w:firstLine")))
+            elif ind.get(qn("w:hanging")):
+                first_px = -_twips_to_px(ind.get(qn("w:hanging")))
+        if spc is not None:
+            before_px = max(0, _twips_to_px(spc.get(qn("w:before"))))
+            after_px = max(0, _twips_to_px(spc.get(qn("w:after"))))
+    except Exception:
+        pass
+    return left_px, right_px, first_px, before_px, after_px
+
+
+def _load_xml_notes_map(path: str, member: str, item_tag: str) -> dict[str, str]:
+    """Parse word/footnotes.xml or word/endnotes.xml into {id: plain_text}."""
+    notes_map: dict[str, str] = {}
+    try:
+        from lxml import etree
+
+        with zipfile.ZipFile(path, "r") as zf:
+            if member not in zf.namelist():
+                return notes_map
+            root = etree.fromstring(zf.read(member))
+        w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        for el in root.findall(f"{{{w_ns}}}{item_tag}"):
+            nid = el.get(f"{{{w_ns}}}id")
+            ntype = (el.get(f"{{{w_ns}}}type") or "").lower()
+            if nid is None or ntype in ("separator", "continuationseparator", "continuationnotice"):
+                continue
+            if str(nid) in ("-1", "0"):
+                continue
+            texts = [t.text for t in el.findall(f".//{{{w_ns}}}t") if t.text]
+            body = "".join(texts).strip()
+            if body:
+                notes_map[str(nid)] = body
+    except Exception:
+        pass
+    return notes_map
+
+
+def _load_numbering_formats(path: str) -> dict[tuple[str, int], str]:
+    """Parse word/numbering.xml into {(numId, ilvl): numFmt} (e.g. 'bullet', 'decimal')."""
+    out: dict[tuple[str, int], str] = {}
+    try:
+        from lxml import etree
+
+        with zipfile.ZipFile(path, "r") as zf:
+            if "word/numbering.xml" not in zf.namelist():
+                return out
+            root = etree.fromstring(zf.read("word/numbering.xml"))
+        w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        abstract_fmts: dict[tuple[str, int], str] = {}
+        for ab in root.findall(f"{{{w_ns}}}abstractNum"):
+            ab_id = ab.get(f"{{{w_ns}}}abstractNumId")
+            if ab_id is None:
+                continue
+            for lvl in ab.findall(f"{{{w_ns}}}lvl"):
+                ilvl = int(lvl.get(f"{{{w_ns}}}ilvl") or "0")
+                nfmt = lvl.find(f"{{{w_ns}}}numFmt")
+                if nfmt is not None and nfmt.get(f"{{{w_ns}}}val"):
+                    abstract_fmts[(str(ab_id), ilvl)] = str(nfmt.get(f"{{{w_ns}}}val"))
+        for num in root.findall(f"{{{w_ns}}}num"):
+            num_id = num.get(f"{{{w_ns}}}numId")
+            ab_ref = num.find(f"{{{w_ns}}}abstractNumId")
+            if num_id is None or ab_ref is None:
+                continue
+            ab_id = ab_ref.get(f"{{{w_ns}}}val")
+            if ab_id is None:
+                continue
+            for (aid, ilvl), fmt in abstract_fmts.items():
+                if aid == str(ab_id):
+                    out[(str(num_id), ilvl)] = fmt
+    except Exception:
+        pass
+    return out
+
+
+def _describe_opaque_inline_element(
+    elem: Any,
+    offset: int,
+    footnotes: dict[str, str],
+    endnotes: dict[str, str],
+) -> InlineObjectMarker | None:
+    """Create a friendly InlineObjectMarker for a preserved non-prose element inside <w:p>."""
+    tag = elem.tag
+    if tag == qn("w:del"):
+        del_text = "".join(t.text for t in elem.findall(f".//{qn('w:delText')}") if t.text).strip()
+        if not del_text:
+            return None
+        return InlineObjectMarker(offset=offset, kind="deletion", label=del_text, detail=del_text)
+    if tag == qn("w:r"):
+        fn = elem.find(qn("w:footnoteReference"))
+        if fn is not None:
+            fid = str(fn.get(qn("w:id")) or "")
+            return InlineObjectMarker(
+                offset=offset, kind="footnote", label=f"FN {fid}", ref_id=fid, detail=footnotes.get(fid, "")
+            )
+        en = elem.find(qn("w:endnoteReference"))
+        if en is not None:
+            eid = str(en.get(qn("w:id")) or "")
+            return InlineObjectMarker(
+                offset=offset, kind="endnote", label=f"EN {eid}", ref_id=eid, detail=endnotes.get(eid, "")
+            )
+        if (
+            elem.find(qn("w:drawing")) is not None
+            or elem.find(qn("w:pict")) is not None
+            or elem.find(qn("w:object")) is not None
+        ):
+            return InlineObjectMarker(offset=offset, kind="image", label="Image")
+        for br in elem.findall(qn("w:br")):
+            btype = (br.get(qn("w:type")) or "").lower()
+            if btype in ("page", "column"):
+                return InlineObjectMarker(
+                    offset=offset,
+                    kind="page_break",
+                    label="Page Break" if btype == "page" else "Column Break",
+                )
+        if elem.find(qn("w:fldChar")) is not None or elem.find(qn("w:instrText")) is not None:
+            return None  # Word field delimiters are preserved in XML silently without noisy pills
+        return InlineObjectMarker(offset=offset, kind="object", label="Word Object")
+    local = tag.split("}", 1)[-1] if "}" in tag else tag
+    if local in ("oMath", "oMathPara"):
+        return InlineObjectMarker(offset=offset, kind="equation", label="Equation")
+    if local in ("bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd", "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"):
+        return None  # Invisible metadata markers: preserved silently in XML without cluttering pills
+    return InlineObjectMarker(offset=offset, kind="object", label="Word Object")
 
 
 # Defense-in-depth: refuse .docx archives that would expand to an absurd size (zip bombs).
@@ -500,7 +697,9 @@ def _rebuild_paragraph_xml(
                 scan_pos += len(sub.text)
 
     for child in list(p_elem):
-        if child.tag == qn("w:r"):
+        if child.tag == qn("w:pPr"):
+            continue
+        elif child.tag == qn("w:r"):
             _scan_run_for_preserved(child)
             p_elem.remove(child)
         elif child.tag in (qn("w:hyperlink"), qn("w:ins")):
@@ -512,18 +711,15 @@ def _rebuild_paragraph_xml(
                     if cid is not None:
                         removed_comment_ids.add(str(cid))
             p_elem.remove(child)
-        elif child.tag == qn("w:del"):
-            # Tracked deletions hold no visible text; keep them at their offset so they are never lost.
-            preserved_inline.append((scan_pos, copy.deepcopy(child)))
+        elif child.tag in (qn("w:commentRangeStart"), qn("w:commentRangeEnd")):
+            cid = child.get(qn("w:id"))
+            if cid is not None:
+                removed_comment_ids.add(str(cid))
             p_elem.remove(child)
-        elif child.tag in (
-            qn("w:commentRangeStart"),
-            qn("w:commentRangeEnd"),
-        ):
-            if child.tag in (qn("w:commentRangeStart"), qn("w:commentRangeEnd")):
-                cid = child.get(qn("w:id"))
-                if cid is not None:
-                    removed_comment_ids.add(str(cid))
+        else:
+            # Catch-all: preserve <w:del>, <m:oMath>, inline <w:sdt>, bookmarks, fields,
+            # and any unknown/future Word XML child verbatim at its exact character offset.
+            preserved_inline.append((scan_pos, copy.deepcopy(child)))
             p_elem.remove(child)
 
     _prune_orphaned_comments(doc, removed_comment_ids)
@@ -766,6 +962,9 @@ class DocxSession:
         self._orig_sigs: list[tuple] = []
         self._orig_rprs: list[Any | None] = []
         self.warnings = DocxWarnings()
+        self.footnotes: dict[str, str] = {}
+        self.endnotes: dict[str, str] = {}
+        self.block_objects: list[BlockObjectMarker] = []
 
     @classmethod
     def load(cls, path: str) -> tuple["DocxSession", list[ParagraphLoadData]]:
@@ -791,17 +990,51 @@ class DocxSession:
         except Exception:
             pass
 
+        # Load footnotes, endnotes, and numbering formats from the .docx archive
+        session.footnotes = _load_xml_notes_map(path, "word/footnotes.xml", "footnote")
+        session.endnotes = _load_xml_notes_map(path, "word/endnotes.xml", "endnote")
+        numbering_fmts = _load_numbering_formats(path)
+
+        # Record body-level opaque blocks (tables, TOC <w:sdt>, unknown blocks) at exact paragraph offsets
+        para_idx_seen = -1
+        for child in body:
+            if child.tag == qn("w:p"):
+                para_idx_seen += 1
+            elif child.tag == qn("w:sectPr"):
+                continue
+            elif child.tag == qn("w:tbl"):
+                rows = child.findall(qn("w:tr"))
+                n_rows = len(rows)
+                n_cols = max((len(r.findall(qn("w:tc"))) for r in rows), default=0)
+                lbl = f"Table: {n_rows}\u00d7{n_cols}" if n_rows and n_cols else "Table"
+                session.block_objects.append(
+                    BlockObjectMarker(after_para_index=para_idx_seen, kind="table", label=lbl, xml_tag="w:tbl")
+                )
+            elif child.tag == qn("w:sdt"):
+                session.block_objects.append(
+                    BlockObjectMarker(after_para_index=para_idx_seen, kind="sdt", label="Word Block", xml_tag="w:sdt")
+                )
+            else:
+                local = child.tag.split("}", 1)[-1] if "}" in child.tag else str(child.tag)
+                session.block_objects.append(
+                    BlockObjectMarker(after_para_index=para_idx_seen, kind="block", label="Word Block", xml_tag=local)
+                )
+
+        list_counters: dict[tuple[str, int], int] = {}
         loaded: list[ParagraphLoadData] = []
         for para in doc.paragraphs:
             parts: list[str] = []
             spans: list[tuple[int, int, str]] = []
             notes: list[DocxNote] = []
+            inline_objs: list[InlineObjectMarker] = []
             open_comments: dict[str, int] = {}
             cursor = 0
             def _walk_para_nodes(container: Any, extra_tags: tuple[str, ...] = ()) -> None:
                 nonlocal cursor
                 for child in container:
-                    if child.tag == qn("w:commentRangeStart"):
+                    if child.tag == qn("w:pPr"):
+                        continue
+                    elif child.tag == qn("w:commentRangeStart"):
                         cid = child.get(qn("w:id"))
                         if cid is not None:
                             open_comments[str(cid)] = cursor
@@ -819,8 +1052,14 @@ class DocxSession:
                         hl_tag = encode_hyperlink_tag(rid, anchor)
                         _walk_para_nodes(child, extra_tags + (hl_tag,))
                     elif child.tag == qn("w:ins"):
-                        _walk_para_nodes(child, extra_tags)
+                        _walk_para_nodes(child, extra_tags + ("fmt_ins",))
                     elif child.tag == qn("w:r"):
+                        if _run_has_preserved_non_text(child):
+                            marker = _describe_opaque_inline_element(
+                                child, cursor, session.footnotes, session.endnotes
+                            )
+                            if marker is not None:
+                                inline_objs.append(marker)
                         run = Run(child, para)
                         rtext = _sanitize_paragraph_text(run.text or "")
                         if not rtext:
@@ -833,6 +1072,12 @@ class DocxSession:
                         for et in extra_tags:
                             spans.append((r_start, r_end, et))
                         cursor = r_end
+                    else:
+                        marker = _describe_opaque_inline_element(
+                            child, cursor, session.footnotes, session.endnotes
+                        )
+                        if marker is not None:
+                            inline_objs.append(marker)
 
             _walk_para_nodes(para._p)
             full_text = "".join(parts)
@@ -841,6 +1086,30 @@ class DocxSession:
                 full_text = _sanitize_paragraph_text(para.text)
             align = _extract_paragraph_align(para)
             heading = _extract_heading_level(para)
+            left_px, right_px, first_px, before_px, after_px = _extract_paragraph_indents_and_spacing(para)
+
+            # List numbering metadata (w:pPr/w:numPr + numbering.xml)
+            list_marker = ""
+            list_level = 0
+            try:
+                ppr = para._p.find(qn("w:pPr"))
+                num_pr = ppr.find(qn("w:numPr")) if ppr is not None else None
+                if num_pr is not None:
+                    num_id_el = num_pr.find(qn("w:numId"))
+                    ilvl_el = num_pr.find(qn("w:ilvl"))
+                    num_id = str(num_id_el.get(qn("w:val")) or "") if num_id_el is not None else ""
+                    list_level = int(ilvl_el.get(qn("w:val")) or "0") if ilvl_el is not None else 0
+                    if num_id and num_id != "0":
+                        nfmt = numbering_fmts.get((num_id, list_level), "bullet")
+                        if nfmt == "bullet":
+                            list_marker = "•"
+                        else:
+                            ckey = (num_id, list_level)
+                            list_counters[ckey] = list_counters.get(ckey, 0) + 1
+                            list_marker = f"{list_counters[ckey]}."
+            except Exception:
+                pass
+
             norm_spans = _normalize_spans(spans, len(full_text))
             loaded.append(
                 ParagraphLoadData(
@@ -849,6 +1118,14 @@ class DocxSession:
                     align=align,
                     heading_level=heading,
                     notes=notes,
+                    inline_objects=inline_objs,
+                    indent_left_px=left_px,
+                    indent_right_px=right_px,
+                    indent_first_px=first_px,
+                    spacing_before_px=before_px,
+                    spacing_after_px=after_px,
+                    list_marker=list_marker,
+                    list_level=list_level,
                 )
             )
             session._orig_elements.append(para._p)

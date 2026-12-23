@@ -3,7 +3,12 @@
 import tkinter as tk
 
 from editorial import EditorialApp
-from outline_subsystem import attach_hit_counts, detect_scene_break_token, parse_manuscript_outline
+from outline_subsystem import (
+    attach_hit_counts,
+    detect_scene_break_token,
+    infer_chapter_pattern,
+    parse_manuscript_outline,
+)
 
 
 def test_parse_manuscript_outline_cascade_and_word_counts():
@@ -130,5 +135,60 @@ def test_auto_detect_custom_scene_break_and_single_token_override(tmp_path):
         app._outline_scene_break_token = None
         app._apply_project_settings_for_file(app.current_file)
         assert app._outline_scene_break_token == "- - -"
+    finally:
+        root.destroy()
+
+
+def test_infer_chapter_pattern_families_and_gui_set_chapter(tmp_path):
+    # 1. Prefix + number: "Ch. 4 — The Storm" matches all Ch. N lines across manuscript
+    pat, lbl = infer_chapter_pattern("Ch. 4 — The Storm")
+    assert pat is not None and "Ch" in lbl
+    text = "Ch. 1: Dawn\nProse A.\nCh. 2: Noon\nProse B.\nCh. 10 — Dusk\nProse C.\n"
+    nodes = parse_manuscript_outline(text, chapter_pattern=pat)
+    assert [n.title for n in nodes] == ["Ch. 1: Dawn", "Ch. 2: Noon", "Ch. 10 — Dusk"]
+
+    # 2. Leading number + separator + title: "01 - Awakening"
+    pat2, _ = infer_chapter_pattern("01 - Awakening")
+    assert pat2 is not None
+    nodes2 = parse_manuscript_outline("01 - Awakening\nText.\n02 - Journey\nMore.\n", chapter_pattern=pat2)
+    assert [n.title for n in nodes2] == ["01 - Awakening", "02 - Journey"]
+
+    # 3. Standalone numbers & Roman numerals
+    pat_num, _ = infer_chapter_pattern("1")
+    assert [n.title for n in parse_manuscript_outline("1\nA.\n2\nB.\n12\nC.\n", chapter_pattern=pat_num)] == ["1", "2", "12"]
+    pat_rom, _ = infer_chapter_pattern("IV")
+    assert [n.title for n in parse_manuscript_outline("I\nA.\nII\nB.\nIV\nC.\n", chapter_pattern=pat_rom)] == ["I", "II", "IV"]
+
+    # 4. ALL-CAPS short headings
+    pat_caps, _ = infer_chapter_pattern("THE HARBOR")
+    assert pat_caps is not None
+    nodes_caps = parse_manuscript_outline("THE HARBOR\nNormal sentence.\nTHE RECKONING\nMore prose.\n", chapter_pattern=pat_caps)
+    assert [n.title for n in nodes_caps] == ["THE HARBOR", "THE RECKONING"]
+
+    # 5. Unique non-numbered title falls back to manual one-by-one chapter list
+    pat_uniq, _ = infer_chapter_pattern("A Rainy Morning")
+    assert pat_uniq is None
+    nodes_uniq = parse_manuscript_outline("A Rainy Morning\nText.\n", manual_chapters=["A Rainy Morning"])
+    assert [n.title for n in nodes_uniq] == ["A Rainy Morning"]
+
+    # 6. GUI Set Ch. button learns pattern from cursor line, updates full outline, and saves to .editorial.json
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app.current_file = str(tmp_path / "sci_fi.txt")
+        app.text.insert("1.0", "Day 1: Landing\nText A.\nDay 2: Contact\nText B.\nDay 14: Orbit\nText C.\n")
+        app._show_outline_panel()
+        assert app._outline_nodes == []  # Not recognized before setting pattern
+
+        app.text.mark_set(tk.INSERT, "3.0")  # cursor on "Day 2: Contact"
+        learned_pat, _ = app._set_chapter_pattern_from_cursor()
+        assert learned_pat is not None
+        assert [n.title for n in app._outline_nodes] == ["Day 1: Landing", "Day 2: Contact", "Day 14: Orbit"]
+
+        # Persists through .editorial.json reload
+        app._outline_chapter_pattern = None
+        app._apply_project_settings_for_file(app.current_file)
+        assert app._outline_chapter_pattern == learned_pat
     finally:
         root.destroy()

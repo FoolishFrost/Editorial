@@ -27,7 +27,79 @@ _CHAPTER_RE = re.compile(
     r"|prologue|epilogue|interlude|preface|foreword|afterword)$",
     re.IGNORECASE,
 )
+_NUMBER_WORDS_PATTERN = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?"
+)
+_ROMAN_PATTERN = r"[IVXLCDM]{1,7}"
+_ID_GROUP = rf"(?:\d+|{_ROMAN_PATTERN}|{_NUMBER_WORDS_PATTERN})"
+
+_PREFIX_ID_RE = re.compile(
+    rf"^(?P<prefix>[^\d\s]{{1,24}}?)(?P<sep>[\s#\-:\.]+)(?P<id>{_ID_GROUP})(?P<tail>(?:\b.*)?)$",
+    re.IGNORECASE,
+)
+_LEADING_ID_TITLE_RE = re.compile(
+    rf"^(?P<id>\d+|{_ROMAN_PATTERN})\s*(?P<sep>[-–—:\.\)])\s*(?P<title>\S.*)$"
+)
+_STANDALONE_NUM_RE = re.compile(r"^\d{1,3}$")
+_STANDALONE_ROMAN_RE = re.compile(r"^[IVXLCDM]{1,7}$")
+_STANDALONE_WORDNUM_RE = re.compile(rf"^{_NUMBER_WORDS_PATTERN}$", re.IGNORECASE)
 _WORD_RE = re.compile(r"\b\w+(?:['’]\w+)*\b")
+
+
+def infer_chapter_pattern(example_line: str) -> tuple[str | None, str]:
+    """Infer a reusable chapter-heading regex from a single example line.
+
+    Returns ``(regex_pattern, friendly_label)``. If the line has no generalizable
+    pattern (e.g. a unique title-case phrase), returns ``(None, example_line)``
+    so callers can record it as a manual one-by-one chapter marker.
+    """
+    line = (example_line or "").strip()
+    if not line or len(line) > 100:
+        return None, ""
+
+    # 1. Standalone numeric chapter: "1", "2", "14"
+    if _STANDALONE_NUM_RE.match(line):
+        return r"^\d{1,3}$", "Number (1, 2, 3)"
+
+    # 2. Standalone Roman numeral chapter: "I", "II", "IV"
+    if _STANDALONE_ROMAN_RE.match(line):
+        return r"^[IVXLCDM]{1,7}$", "Roman (I, II, IV)"
+
+    # 3. Standalone spelled-out number: "One", "Two", "Twenty-One"
+    if _STANDALONE_WORDNUM_RE.match(line):
+        return rf"^(?i:{_NUMBER_WORDS_PATTERN})$", "Number Word (One, Two)"
+
+    # 4. Leading identifier + separator + title: "01 - The Beginning", "3. Ashes", "IV: Dawn"
+    m_lead = _LEADING_ID_TITLE_RE.match(line)
+    if m_lead:
+        sep = m_lead.group("sep")
+        id_tok = m_lead.group("id")
+        if id_tok.isdigit():
+            id_pat = r"\d{1,3}"
+            lbl = f"# {sep} Title"
+        else:
+            id_pat = _ROMAN_PATTERN
+            lbl = f"Roman {sep} Title"
+        return rf"^{id_pat}\s*{re.escape(sep)}\s*\S.*$", lbl
+
+    # 5. Prefix + identifier + optional title: "Ch. 4 — Storm", "Day 1: Rain", "Episode IV"
+    m_pref = _PREFIX_ID_RE.match(line)
+    if m_pref:
+        prefix = m_pref.group("prefix").strip()
+        # Avoid matching ordinary prose sentences that happen to contain a number early on
+        if len(prefix.split()) <= 2:
+            esc_pref = re.escape(prefix)
+            return rf"^(?i:{esc_pref})(?:[\s#\-:\.]+)(?:(?i:{_ID_GROUP}))(?:\b.*)?$", f"{prefix} #"
+
+    # 6. ALL-CAPS short standalone heading: "THE HARBOR", "ASHES OF EDEN"
+    letters = [ch for ch in line if ch.isalpha()]
+    if len(letters) >= 2 and len(line) <= 60 and line == line.upper() and line[-1] not in ".?!":
+        return r"^(?=.*[A-Z].*[A-Z])[^a-z]{2,60}(?<![.?!])$", "ALL CAPS"
+
+    # 7. Unique title — fallback to one-by-one manual chapter marker
+    return None, line
 
 
 @dataclass
@@ -100,20 +172,31 @@ def parse_manuscript_outline(
     heading_lines: dict[int, int] | None = None,
     scene_break_token: str | None = None,
     scene_break_tokens: Iterable[str] | None = None,
+    chapter_pattern: str | None = None,
+    manual_chapters: Iterable[str] | None = None,
 ) -> list[OutlineNode]:
     """Parse a manuscript into a best-effort outline without enforcing any format.
 
     Cascade per line:
       1. Explicit .docx Heading 1-3 lines (passed via *heading_lines*: {1-based line -> level 1..3})
       2. Markdown headings (# / ## / ###)
-      3. Explicit Part / Chapter / Prologue / Epilogue standalone lines
-      4. Single scene break token: explicit *scene_break_token* override if provided,
+      3. User-inferred *chapter_pattern* regex and/or *manual_chapters* exact lines (if set)
+      4. Explicit Part / Chapter / Prologue / Epilogue standalone lines
+      5. Single scene break token: explicit *scene_break_token* override if provided,
          otherwise auto-detected via detect_scene_break_token(text).
     """
     if not text:
         return []
 
     heading_map = heading_lines or {}
+    custom_ch_re = None
+    if chapter_pattern and chapter_pattern.strip():
+        try:
+            custom_ch_re = re.compile(chapter_pattern.strip())
+        except re.error:
+            custom_ch_re = None
+    manual_ch_set = {m.strip() for m in (manual_chapters or ()) if m and m.strip()}
+
     if scene_break_token is not None and scene_break_token.strip():
         break_set = {scene_break_token.strip()}
     elif scene_break_tokens is not None:
@@ -189,7 +272,29 @@ def parse_manuscript_outline(
             )
             continue
 
-        # 3. Explicit Part / Chapter standalone lines (keep short so prose sentences aren't matched)
+        # 3. User-designated chapter pattern or one-by-one manual chapter lines
+        if len(stripped) <= 100 and (
+            (custom_ch_re is not None and custom_ch_re.match(stripped))
+            or (stripped in manual_ch_set)
+        ):
+            scene_num = 0
+            raw_nodes.append(
+                (
+                    idx,
+                    OutlineNode(
+                        kind="chapter",
+                        level=2,
+                        title=stripped,
+                        line_index=line_no,
+                        char_start=char_start,
+                        char_end=total_len,
+                        source="chapter_pattern",
+                    ),
+                )
+            )
+            continue
+
+        # 4. Explicit Part / Chapter standalone lines (keep short so prose sentences aren't matched)
         if len(stripped) <= 100:
             if _PART_RE.match(stripped):
                 scene_num = 0

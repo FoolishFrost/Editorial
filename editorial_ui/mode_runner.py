@@ -781,6 +781,13 @@ class ModeRunnerMixin:
         else:
             self._outline_scene_break_token = None
 
+        ch_pat = data.get("chapter_pattern")
+        self._outline_chapter_pattern = ch_pat.strip() if isinstance(ch_pat, str) and ch_pat.strip() else None
+        ch_lbl = data.get("chapter_pattern_label")
+        self._outline_chapter_label = ch_lbl.strip() if isinstance(ch_lbl, str) else ""
+        man_ch = data.get("manual_chapters")
+        self._outline_manual_chapters = [str(m).strip() for m in man_ch if str(m).strip()] if isinstance(man_ch, list) else []
+
         custom_words = data.get("custom_dict_words")
         if isinstance(custom_words, list) and hasattr(self, "_spellcheck_subsystem"):
             words = [str(w).strip().lower() for w in custom_words if str(w).strip()]
@@ -819,6 +826,13 @@ class ModeRunnerMixin:
         sb_tok = getattr(self, "_outline_scene_break_token", None)
         if isinstance(sb_tok, str) and sb_tok.strip():
             data["scene_break_token"] = sb_tok.strip()
+        ch_pat = getattr(self, "_outline_chapter_pattern", None)
+        if isinstance(ch_pat, str) and ch_pat.strip():
+            data["chapter_pattern"] = ch_pat.strip()
+            data["chapter_pattern_label"] = getattr(self, "_outline_chapter_label", "")
+        man_ch = getattr(self, "_outline_manual_chapters", [])
+        if man_ch:
+            data["manual_chapters"] = list(man_ch)
         save_project_settings(self.current_file, data)
 
     def _clear_dialogue_tag_highlights(self) -> None:

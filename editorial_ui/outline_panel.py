@@ -13,6 +13,7 @@ from outline_subsystem import (
     OutlineNode,
     attach_hit_counts,
     detect_scene_break_token,
+    infer_chapter_pattern,
     parse_manuscript_outline,
 )
 
@@ -33,6 +34,9 @@ class OutlinePanelMixin:
         self._outline_nodes: list[OutlineNode] = []
         self._outline_item_to_node: dict[str, OutlineNode] = {}
         self._outline_scene_break_token: str | None = None
+        self._outline_chapter_pattern: str | None = None
+        self._outline_chapter_label: str = ""
+        self._outline_manual_chapters: list[str] = []
 
         self._outline_panel = tk.Frame(container, bg=bg_surface, width=250)
         self._outline_panel.pack_propagate(False)
@@ -103,6 +107,27 @@ class OutlinePanelMixin:
         ToolTip(
             self._outline_set_break_btn,
             "Use the selected text (or current line) as this manuscript's scene break everywhere",
+        )
+
+        self._outline_set_chapter_btn = tk.Button(
+            header,
+            text="Set Ch.",
+            command=self._set_chapter_pattern_from_cursor,
+            bg=bg_overlay,
+            fg=fg_text,
+            activebackground=accent,
+            activeforeground=bg_main,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        )
+        self._outline_set_chapter_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        ToolTip(
+            self._outline_set_chapter_btn,
+            "Learn chapter header format from current line (e.g. 'Ch. 1', 'Day 3:', '01 - Title', 'IV', ALL CAPS, or mark line)",
         )
 
         style = ttk.Style()
@@ -280,6 +305,34 @@ class OutlinePanelMixin:
         self._refresh_outline_panel()
         return token
 
+    def _set_chapter_pattern_from_cursor(self) -> tuple[str | None, str]:
+        """Infer a reusable chapter-break pattern from the current line (or add it manually) and rebuild Outline."""
+        if not hasattr(self, "text"):
+            return None, ""
+        try:
+            ln = int(self.text.index(tk.INSERT).split(".")[0])
+            line_text = self.text.get(f"{ln}.0", f"{ln}.end").strip()
+        except Exception:
+            line_text = ""
+        if not line_text or len(line_text) > 100:
+            messagebox.showinfo(
+                "Set Chapter Format",
+                "Put the cursor on a chapter heading line (e.g. 'Ch. 1: Dawn', '01 - Intro', 'Day 2', 'IV', or a title) first.",
+            )
+            return None, ""
+
+        pattern, label = infer_chapter_pattern(line_text)
+        if pattern is not None:
+            self._outline_chapter_pattern = pattern
+            self._outline_chapter_label = label
+        else:
+            if line_text not in self._outline_manual_chapters:
+                self._outline_manual_chapters.append(line_text)
+        if self.current_file and hasattr(self, "_save_current_project_settings"):
+            self._save_current_project_settings()
+        self._refresh_outline_panel()
+        return pattern, label
+
     def _refresh_outline_panel(self) -> list[OutlineNode]:
         """Re-parse the manuscript outline and populate the sidebar tree."""
         if not hasattr(self, "text"):
@@ -292,6 +345,8 @@ class OutlinePanelMixin:
             content,
             heading_lines=heading_lines,
             scene_break_token=override_tok,
+            chapter_pattern=getattr(self, "_outline_chapter_pattern", None),
+            manual_chapters=getattr(self, "_outline_manual_chapters", ()),
         )
         mode_active = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != EDITOR_MODE_OFF
         if mode_active:
@@ -327,8 +382,10 @@ class OutlinePanelMixin:
 
         ch_count = sum(1 for n in nodes if n.kind in ("part", "chapter", "heading"))
         sc_count = sum(1 for n in nodes if n.kind == "scene")
+        ch_lbl = getattr(self, "_outline_chapter_label", "")
+        ch_note = f" [{ch_lbl}]" if ch_lbl else ""
         tok_note = f" ({active_tok})" if active_tok else ""
-        self._outline_status_label.config(text=f"{ch_count} headings · {sc_count} breaks{tok_note}")
+        self._outline_status_label.config(text=f"{ch_count} headings{ch_note} · {sc_count} breaks{tok_note}")
         return nodes
 
     def _on_outline_select(self, _event: Any = None) -> None:

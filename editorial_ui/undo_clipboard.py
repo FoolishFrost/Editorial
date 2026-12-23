@@ -527,6 +527,9 @@ class UndoClipboardMixin:
         self._mark_active_mode_needs_update()
 
     def cut(self) -> None:
+        if getattr(self, "_scriv_divider_marks", None) and self._selection_or_cursor_touches_scrivener_divider():
+            self.root.bell()
+            return
         try:
             s_idx = self.text.index(tk.SEL_FIRST)
             e_idx = self.text.index(tk.SEL_LAST)
@@ -579,6 +582,9 @@ class UndoClipboardMixin:
         self.paste(plain_only=True)
 
     def paste(self, *, plain_only: bool = False) -> None:
+        if getattr(self, "_scriv_divider_marks", None) and self._selection_or_cursor_touches_scrivener_divider():
+            self.root.bell()
+            return
         if not plain_only and self._formatted_view_var.get():
             raw_html = read_clipboard_html()
             if raw_html:

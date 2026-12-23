@@ -39,7 +39,7 @@ class ContextMenuMixin:
             if not re.match(r"^[A-Za-z]+(?:'[A-Za-z]+)?$", word):
                 return
 
-            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            menu = tk.Menu(self.root, **self._menu_theme_kwargs())
 
             # Get suggestions
             suggestions = self._spellcheck_subsystem.get_candidates(word)
@@ -114,7 +114,7 @@ class ContextMenuMixin:
 
             ws, we, suggest, explanation = found_confusion
 
-            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            menu = tk.Menu(self.root, **self._menu_theme_kwargs())
             if " / " in suggest:
                 options = [opt.strip() for opt in suggest.split(" / ") if opt.strip()]
                 for opt in options:
@@ -177,7 +177,7 @@ class ContextMenuMixin:
                 if matching_form:
                     found_cons = min(matching_form, key=lambda item: abs(item[0] - live_ws))
 
-            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            menu = tk.Menu(self.root, **self._menu_theme_kwargs())
             if found_cons:
                 ws, we, group_key, category, cur_form, pref_form, pref_cnt, cur_cnt, explanation = found_cons
                 replacement = pref_form if category == "capitalization" else preserve_case(original_text, pref_form)
@@ -279,7 +279,7 @@ class ContextMenuMixin:
                 return
             _ws, _we, tier, glue_pct, glue_cnt, wc = found_sticky
             severity = "Very sticky sentence" if tier == "sticky_high" else "Sticky sentence"
-            menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+            menu = tk.Menu(self.root, **self._menu_theme_kwargs())
             menu.add_command(
                 label=f"{severity}: {glue_pct}% glue ({glue_cnt} of {wc} words)",
                 state="disabled",
@@ -354,7 +354,7 @@ class ContextMenuMixin:
                                     quick_fixes.append(("Replace with '?'", "?"))
                                 quick_fixes.append(("Replace with '!'", "!"))
                             if quick_fixes:
-                                menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                                menu = tk.Menu(self.root, **self._menu_theme_kwargs())
                                 for label, repl in quick_fixes:
                                     menu.add_command(
                                         label=label,
@@ -379,7 +379,7 @@ class ContextMenuMixin:
                             text_val = self.text.get(tag_start, tag_end).strip()
                             if text_val:
                                 mode_key, mode_label = TAG_TO_MODE[matched_tag]
-                                menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                                menu = tk.Menu(self.root, **self._menu_theme_kwargs())
                                 has_quick_fix = False
 
                                 if matched_tag == "redundancy_hit":
@@ -446,7 +446,7 @@ class ContextMenuMixin:
                     if len(preview) > 60:
                         preview = preview[:57] + "..."
                     author = note_info.get("author", "Editorial")
-                    menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                    menu = tk.Menu(self.root, **self._menu_theme_kwargs())
                     menu.add_command(label=f"Note ({author}): {preview}", state="disabled")
                     menu.add_separator()
                     menu.add_command(label="Edit Note\u2026", command=lambda nt=note_tag: self._open_note_dialog(note_tag=nt))
@@ -462,7 +462,7 @@ class ContextMenuMixin:
                     in_formatted = bool(self._formatted_view_var.get())
                     can_add_list = bool(sel_text and "\n" not in sel_text and 1 <= len(words_in_sel) <= 5 and len(sel_text) <= 45)
                     if sel_text and (in_formatted or can_add_list):
-                        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                        menu = tk.Menu(self.root, **self._menu_theme_kwargs())
                         if in_formatted:
                             menu.add_command(label="Add Note\u2026", command=self._add_or_edit_note)
                             if can_add_list:
@@ -484,7 +484,7 @@ class ContextMenuMixin:
                                 command=lambda w=sel_text: self._add_to_crutch_words(w),
                             )
 
-                            more = tk.Menu(menu, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+                            more = tk.Menu(menu, **self._menu_theme_kwargs())
                             if is_single:
                                 more.add_command(
                                     label="Filter Words",

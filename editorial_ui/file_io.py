@@ -54,6 +54,7 @@ class FileIOMixin:
         if not self._confirm_discard():
             return
         self._autosave.clear_snapshot(self.current_file)
+        self._close_scrivener_project_state()
         self._docx_session = None
         self._rtf_session = None
         self.text.delete("1.0", tk.END)
@@ -146,6 +147,10 @@ class FileIOMixin:
 
     def _open_file_path(self, path: str) -> None:
         lower = path.lower()
+        if lower.endswith(".scrivx") or (os.path.isdir(path) and lower.endswith(".scriv")):
+            self._open_scrivener_project_path(path)
+            return
+        self._close_scrivener_project_state()
         is_docx = lower.endswith(".docx")
         is_rtf = lower.endswith(".rtf")
         docx_session: DocxSession | None = None
@@ -788,11 +793,15 @@ class FileIOMixin:
         self.root.after(20, _launch_mode)
 
     def save_file(self) -> bool:
+        if getattr(self, "_scrivener_project", None) is not None:
+            return self._save_scrivener_project_scenes()
         if self.current_file:
             return self._write(self.current_file)
         return self.save_file_as()
 
     def save_file_as(self) -> bool:
+        if getattr(self, "_scrivener_project", None) is not None:
+            return self.save_scrivener_project_as()
         is_docx = self._docx_session is not None or (
             bool(self.current_file) and self.current_file.lower().endswith(".docx")
         )
@@ -1104,13 +1113,29 @@ class FileIOMixin:
             messagebox.showerror("Save Error", str(exc))
             return False
 
-    def _confirm_discard(self) -> bool:
-        """Return True if it is safe to discard the current document."""
-        if not self.text.edit_modified():
+    def _has_unsaved_changes(self) -> bool:
+        """Return True if the active editor buffer OR any buffered Scrivener scene has unsaved edits."""
+        try:
+            if hasattr(self, "text") and self.text.edit_modified():
+                return True
+        except tk.TclError:
+            pass
+        proj = getattr(self, "_scrivener_project", None)
+        if proj is not None and proj.has_unsaved_changes():
             return True
-        choice = messagebox.askyesnocancel(
-            "Unsaved Changes",
-            "Save changes before continuing?")
+        return False
+
+    def _confirm_discard(self) -> bool:
+        """Return True if it is safe to discard the current document or Scrivener project."""
+        if not self._has_unsaved_changes():
+            return True
+        is_scriv = getattr(self, "_scrivener_project", None) is not None
+        prompt = (
+            "Save changes to this Scrivener project before continuing?"
+            if is_scriv
+            else "Save changes before continuing?"
+        )
+        choice = messagebox.askyesnocancel("Unsaved Changes", prompt)
         if choice is None:
             return False
         if choice:

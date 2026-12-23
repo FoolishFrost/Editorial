@@ -73,7 +73,7 @@ from editorial_config import (
 from editorial_ui._compat import messagebox
 from editorial_ui.tooltip import ToolTip
 from spellcheck_subsystem import SpellcheckSubsystem, _write_spellchecker_dictionary_file
-from theme_manager import THEME_CHOICES, THEMES
+from theme_manager import THEME_CHOICES, THEMES, get_menu_colors
 
 _SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -118,11 +118,30 @@ class ChromeMixin:
 
     # ------------------------------------------------------------------ menu
 
+    def _menu_theme_kwargs(self) -> dict[str, Any]:
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else THEMES["dark"]
+        cfg = get_menu_colors(pal)
+        cfg["tearoff"] = False
+        return cfg
+
+    def _sync_scrivener_menu_state(self) -> None:
+        """Enable/disable dedicated Scrivener save commands in the File menu."""
+        fm = getattr(self, "_file_menu", None)
+        if fm is None:
+            return
+        state = tk.NORMAL if getattr(self, "_scrivener_project", None) is not None else tk.DISABLED
+        for idx in (
+            getattr(self, "_file_scriv_save_index", None),
+            getattr(self, "_file_scriv_save_as_index", None),
+        ):
+            if idx is not None:
+                try:
+                    fm.entryconfig(idx, state=state)
+                except tk.TclError:
+                    pass
+
     def _build_menu(self) -> None:
-        cfg = dict(bg=BG_SURFACE, fg=TEXT,
-                   activebackground=ACCENT, activeforeground=BG,
-                   selectcolor=TEXT,
-                   tearoff=False)
+        cfg = self._menu_theme_kwargs()
         bar = tk.Menu(self.root, **cfg)
 
         # File ---------------------------------------------------------------
@@ -135,10 +154,17 @@ class ChromeMixin:
         fm.add_command(label="Save",      command=self.save_file,    accelerator="Ctrl+S")
         fm.add_command(label="Save As…",  command=self.save_file_as, accelerator="Ctrl+Shift+S")
         fm.add_separator()
+        fm.add_command(label="Open Scrivener Project (.scriv)…", command=self.open_scrivener_project)
+        fm.add_command(label="Save Scrivener Project",           command=self.save_scrivener_project, state=tk.DISABLED)
+        self._file_scriv_save_index = int(fm.index("end"))
+        fm.add_command(label="Save Scrivener Project As…",       command=self.save_scrivener_project_as, state=tk.DISABLED)
+        self._file_scriv_save_as_index = int(fm.index("end"))
+        fm.add_separator()
         fm.add_command(label="Settings…", command=self.show_settings_dialog)
         fm.add_separator()
         fm.add_command(label="Exit",      command=self.quit_app)
         bar.add_cascade(label="File", menu=fm)
+        self._file_menu = fm
 
         # Edit ---------------------------------------------------------------
         em = tk.Menu(bar, **cfg)
@@ -406,7 +432,9 @@ class ChromeMixin:
         hm.add_command(label="About Editorial", command=self.show_about_dialog)
         bar.add_cascade(label="Help", menu=hm)
 
-        self._menus: list[tk.Menu] = [fm, em, fmtm, vm, thm, pm, tm, hm]
+        self._menus: list[tk.Menu] = [
+            fm, self._recent_menu, em, fmtm, hlm, tcm, vm, thm, pm, tm, hm, ref_menu,
+        ]
         self._tools_menu = tm
 
         self.root.config(menu=bar)
@@ -1397,7 +1425,7 @@ class ChromeMixin:
         self.text.bind("<Control-v>", lambda _e: (self.paste(), "break")[1])
         self.text.bind("<Control-Shift-V>", lambda _e: (self.paste_plain(), "break")[1])
         self.text.bind("<Control-Shift-v>", lambda _e: (self.paste_plain(), "break")[1])
-        self.text.bind("<KeyPress>", self._on_text_edit_key, add="+")
+        self.text.bind("<KeyPress>", lambda e: "break" if self._is_scrivener_divider_key_blocked(e) else self._on_text_edit_key(e))
         self.text.bind("<Button-1>", self._break_text_undo_group, add="+")
         root.bind("<Control-equal>",   lambda _e: self._zoom_in())
         root.bind("<Control-minus>",   lambda _e: self._zoom_out())
@@ -1430,6 +1458,13 @@ class ChromeMixin:
         self._applied_theme_name = new_resolved
 
         color_map = {
+            BG.lower(): pal["bg"],
+            BG_SURFACE.lower(): pal["bg_surface"],
+            BG_OVERLAY.lower(): pal["bg_overlay"],
+            "#11111b": pal["status_bg"],
+            TEXT.lower(): pal["text"],
+            TEXT_SUBTLE.lower(): pal["text_subtle"],
+            ACCENT.lower(): pal["accent"],
             old_pal["bg"].lower(): pal["bg"],
             old_pal["bg_surface"].lower(): pal["bg_surface"],
             old_pal["bg_overlay"].lower(): pal["bg_overlay"],
@@ -1458,6 +1493,11 @@ class ChromeMixin:
                         widget.configure(**{opt: mapped})
                     except Exception:
                         pass
+            if isinstance(widget, tk.Checkbutton):
+                try:
+                    widget.configure(selectcolor=pal["bg_overlay"])
+                except Exception:
+                    pass
             for child in widget.winfo_children():
                 _walk(child)
 
@@ -1467,27 +1507,71 @@ class ChromeMixin:
         except Exception:
             pass
 
-        # Menus
+        # Menus (including all nested submenus)
+        menu_cfg = get_menu_colors(pal)
         for m in getattr(self, "_menus", ()):
             try:
-                m.configure(
-                    bg=pal["bg_surface"],
-                    fg=pal["text"],
-                    activebackground=pal["accent"],
-                    activeforeground=pal["bg"],
-                    selectcolor=pal["text"],
-                )
+                m.configure(**menu_cfg)
             except Exception:
                 pass
 
-        # ttk Styles (N-gram Treeview & Comboboxes)
+        # ttk Styles (Comboboxes, Treeviews, Scales, Scrollbars, Notebooks, Progressbars)
         try:
             st = getattr(self, "_ngram_style", None) or ttk.Style(self.root)
+            st.configure(
+                "Horizontal.TScale",
+                troughcolor=pal["bg_overlay"],
+                background=pal["accent"],
+                bordercolor=pal["bg_overlay"],
+                lightcolor=pal["accent"],
+                darkcolor=pal["bg_overlay"],
+                sliderthickness=12,
+                borderwidth=0,
+            )
+            st.map(
+                "Horizontal.TScale",
+                background=[("active", pal["text"]), ("!disabled", pal["accent"])],
+            )
+            st.configure(
+                "TScrollbar",
+                background=pal["bg_overlay"],
+                troughcolor=pal["bg_surface"],
+                bordercolor=pal["bg_surface"],
+                arrowcolor=pal["text"],
+            )
+            st.map(
+                "TScrollbar",
+                background=[("active", pal["accent"]), ("pressed", pal["accent"])],
+                arrowcolor=[("active", pal["bg"]), ("pressed", pal["bg"])],
+            )
+            st.configure(
+                "TSizegrip",
+                background=pal["status_bg"],
+            )
+            st.configure(
+                "TProgressbar",
+                troughcolor=pal["bg_overlay"],
+                background=pal["accent"],
+                bordercolor=pal["bg_surface"],
+                lightcolor=pal["accent"],
+                darkcolor=pal["accent"],
+            )
             st.configure(
                 "Ngram.Treeview",
                 background=pal["bg"],
                 fieldbackground=pal["bg"],
                 foreground=pal["text"],
+            )
+            st.configure(
+                "Ngram.Treeview.Heading",
+                background=pal["bg_overlay"],
+                foreground=pal["text"],
+                relief="flat",
+            )
+            st.map(
+                "Ngram.Treeview.Heading",
+                background=[("active", pal["bg_overlay"])],
+                foreground=[("active", pal["text"])],
             )
             st.map(
                 "Ngram.Treeview",
@@ -1504,20 +1588,121 @@ class ChromeMixin:
                 "Outline.Treeview.Heading",
                 background=pal["bg_overlay"],
                 foreground=pal["text"],
+                relief="flat",
+            )
+            st.map(
+                "Outline.Treeview.Heading",
+                background=[("active", pal["bg_overlay"])],
+                foreground=[("active", pal["text"])],
             )
             st.map(
                 "Outline.Treeview",
                 background=[("selected", pal["accent"])],
                 foreground=[("selected", pal["bg"])],
             )
+            # Explicit TCombobox configure + map overrides clam's light #dcdad5 readonly fieldbackground
             st.configure(
                 "TCombobox",
                 fieldbackground=pal["bg_overlay"],
                 background=pal["bg_overlay"],
                 foreground=pal["text"],
+                arrowcolor=pal["text"],
+                bordercolor=pal["bg_overlay"],
+                lightcolor=pal["bg_overlay"],
+                darkcolor=pal["bg_overlay"],
+                selectbackground=pal["bg_overlay"],
+                selectforeground=pal["text"],
+                insertcolor=pal["accent"],
             )
+            st.map(
+                "TCombobox",
+                fieldbackground=[
+                    ("disabled", pal["bg_surface"]),
+                    ("readonly", "focus", pal["bg_overlay"]),
+                    ("readonly", pal["bg_overlay"]),
+                    ("focus", pal["bg_overlay"]),
+                    ("", pal["bg_overlay"]),
+                ],
+                foreground=[
+                    ("disabled", pal["text_subtle"]),
+                    ("readonly", "focus", pal["text"]),
+                    ("readonly", pal["text"]),
+                    ("focus", pal["text"]),
+                    ("", pal["text"]),
+                ],
+                background=[
+                    ("disabled", pal["bg_surface"]),
+                    ("pressed", pal["accent"]),
+                    ("active", pal["accent"]),
+                    ("readonly", pal["bg_overlay"]),
+                    ("", pal["bg_overlay"]),
+                ],
+                arrowcolor=[
+                    ("disabled", pal["text_subtle"]),
+                    ("pressed", pal["bg"]),
+                    ("active", pal["bg"]),
+                    ("", pal["text"]),
+                ],
+                bordercolor=[
+                    ("focus", pal["accent"]),
+                    ("", pal["bg_overlay"]),
+                ],
+                selectbackground=[
+                    ("readonly", pal["bg_overlay"]),
+                    ("focus", pal["sel_bg"]),
+                ],
+                selectforeground=[
+                    ("readonly", pal["text"]),
+                    ("focus", pal["sel_fg"]),
+                ],
+            )
+            st.configure("Settings.TNotebook", background=pal["bg_surface"], borderwidth=0)
+            st.configure(
+                "Settings.TNotebook.Tab",
+                background=pal["bg_overlay"],
+                foreground=pal["text"],
+                padding=[12, 6],
+                borderwidth=0,
+            )
+            st.map(
+                "Settings.TNotebook.Tab",
+                background=[("selected", pal["bg"]), ("active", pal["accent"])],
+                foreground=[("selected", pal["accent"]), ("active", pal["bg"])],
+            )
+            # Style ttk.Combobox dropdown popdown Listboxes globally and on existing widgets
+            self.root.option_add("*TCombobox*Listbox.background", pal["bg_surface"])
+            self.root.option_add("*TCombobox*Listbox.foreground", pal["text"])
+            self.root.option_add("*TCombobox*Listbox.selectBackground", pal["accent"])
+            self.root.option_add("*TCombobox*Listbox.selectForeground", pal["bg"])
+            for combo_attr in ("_mode_combo", "_pov_combo", "_fmt_font_combo", "_fmt_size_combo"):
+                combo = getattr(self, combo_attr, None)
+                if combo is None:
+                    continue
+                try:
+                    popdown = combo.tk.eval(f"ttk::combobox::PopdownWindow {combo}")
+                    combo.tk.call(
+                        f"{popdown}.f.l", "configure",
+                        "-background", pal["bg_surface"],
+                        "-foreground", pal["text"],
+                        "-selectbackground", pal["accent"],
+                        "-selectforeground", pal["bg"],
+                    )
+                except Exception:
+                    pass
         except Exception:
             pass
+
+        # Update Scrivener scene divider banners & left sidebar sash
+        for div_w in getattr(self, "_scriv_divider_widgets", ()):
+            try:
+                div_w.configure(bg=pal["bg_overlay"], fg=pal["text"])
+            except Exception:
+                pass
+        if getattr(self, "_outline_sash", None) is not None:
+            try:
+                self._outline_sash.configure(bg=pal["bg_overlay"])
+            except Exception:
+                pass
 
         # Editor text widget (preserve Formatted View paper page when active)
         if hasattr(self, "text"):
@@ -1620,6 +1805,7 @@ class ChromeMixin:
                         child.configure(bg=pal["status_bg"])
                     except Exception:
                         pass
+                self._update_status_legend()
             except Exception:
                 pass
 
@@ -1726,7 +1912,9 @@ class ChromeMixin:
 
     def _update_title_dirty(self) -> None:
         try:
-            dirty = bool(hasattr(self, "text") and self.text.edit_modified())
+            dirty = bool(self._has_unsaved_changes()) if hasattr(self, "_has_unsaved_changes") else bool(
+                hasattr(self, "text") and self.text.edit_modified()
+            )
         except tk.TclError:
             dirty = False
         suffix = " *" if dirty else ""
@@ -1742,20 +1930,18 @@ class ChromeMixin:
         for child in self._legend_frame.winfo_children():
             child.destroy()
 
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else THEMES["dark"]
+        status_bg = pal["status_bg"]
+        subtle_fg = pal["text_subtle"]
+        overlay_bg = pal["bg_overlay"]
+
         if self._active_editor_mode == EDITOR_MODE_ARCH:
-            items = [
-                ("arch_subject_first",          "#253a52", "#c6e0ff"),
-                ("arch_participial_launch",     "#4f3e1a", "#ffebaf"),
-                ("arch_contextual_lead",        "#3c2a57", "#e3d1ff"),
-                ("arch_echoing_hinge",          "#542817", "#ffd4c0"),
-                ("arch_simultaneous_setup",     "#23422a", "#d3ffd9"),
-                ("arch_fragment",               "#303040", "#c0c0d8"),
-            ]
+            items = pal["arch"]
             tk.Label(
                 self._legend_frame,
                 text="Key:",
-                bg="#11111b",
-                fg=TEXT_SUBTLE,
+                bg=status_bg,
+                fg=subtle_fg,
                 font=("Segoe UI", 9),
                 padx=4,
             ).pack(side=tk.LEFT)
@@ -1769,8 +1955,8 @@ class ChromeMixin:
                     bg_color = default_bg
                     fg_color = default_fg
                 else:
-                    bg_color = "#313244"
-                    fg_color = "#7f849c"
+                    bg_color = overlay_bg
+                    fg_color = subtle_fg
                 
                 lbl = tk.Label(
                     self._legend_frame,
@@ -1789,28 +1975,31 @@ class ChromeMixin:
             return
 
         legend_map = {
-            EDITOR_MODE_FILTER: [(RED_FG, "Filter Words")],
-            EDITOR_MODE_WEAK: [(ORANGE_FG, "Weak / -ly")],
+            EDITOR_MODE_FILTER: [(pal["red_bg"], pal["red_fg"], "Filter Words")],
+            EDITOR_MODE_WEAK: [(pal["orange_bg"], pal["orange_fg"], "Weak / -ly")],
             EDITOR_MODE_PUNCT: [
-                (PURPLE_BG, "Quote"),
-                (BLUE_FG, "Dash"),
-                (WHITE_FG, "Ellipsis"),
-                (RED_FG, "Loud"),
+                (pal["purple_bg"], pal["purple_fg"], "Quote"),
+                (pal["blue_bg"], pal["blue_fg"], "Dash"),
+                (pal["white_bg"], pal["white_fg"], "Ellipsis"),
+                (pal["red_bg"], pal["red_fg"], "Loud"),
             ],
-            EDITOR_MODE_DTAG: [(ORANGE_FG, "Tag Lint")],
-            EDITOR_MODE_EMOTION: [(RED_FG, "Emotion Word")],
-            EDITOR_MODE_ECHO: [(ACCENT, "Echo Repeat")],
-            EDITOR_MODE_CONSISTENCY: [("#74c7ec", "Inconsistent Variant")],
-            EDITOR_MODE_STICKY: [(ORANGE_FG, "Sticky"), (RED_FG, "Very Sticky")],
-            EDITOR_MODE_CRUTCH: [("#cba6f7", "Crutch Word")],
+            EDITOR_MODE_DTAG: [(pal["orange_bg"], pal["orange_fg"], "Tag Lint")],
+            EDITOR_MODE_EMOTION: [(pal["red_bg"], pal["red_fg"], "Emotion Word")],
+            EDITOR_MODE_ECHO: [(pal["blue_bg"], pal["blue_fg"], "Echo Repeat")],
+            EDITOR_MODE_CONSISTENCY: [(pal["cons_min_bg"], pal["cons_min_fg"], "Inconsistent Variant")],
+            EDITOR_MODE_STICKY: [
+                (pal["sticky_mild_bg"], pal["sticky_mild_fg"], "Sticky"),
+                (pal["sticky_heavy_bg"], pal["sticky_heavy_fg"], "Very Sticky"),
+            ],
+            EDITOR_MODE_CRUTCH: [(pal["crutch_bg"], pal["crutch_fg"], "Crutch Word")],
             EDITOR_MODE_PACING: [
-                ("#4ea4ff", f"Short (<= {self._pacing_short_words})"),
-                (GREEN_FG, f"Balanced (~{self._pacing_average_words})"),
-                (RED_FG, f"Long (>= {self._pacing_long_words})"),
+                (pal["pacing"][0][2], pal["pacing"][0][1], f"Short (<= {self._pacing_short_words})"),
+                (pal["pacing"][3][2], pal["pacing"][3][1], f"Balanced (~{self._pacing_average_words})"),
+                (pal["pacing"][6][2], pal["pacing"][6][1], f"Long (>= {self._pacing_long_words})"),
             ],
-            EDITOR_MODE_CLICHE: [("#80cbc4", "Cliche")],
-            EDITOR_MODE_REDUNDANCY: [("#ffee58", "Redundancy")],
-            EDITOR_MODE_PASSIVE: [("#f06292", "Passive Voice")],
+            EDITOR_MODE_CLICHE: [(pal["cliche_bg"], pal["cliche_fg"], "Cliche")],
+            EDITOR_MODE_REDUNDANCY: [(pal["redundancy_bg"], pal["redundancy_fg"], "Redundancy")],
+            EDITOR_MODE_PASSIVE: [(pal["passive_bg"], pal["passive_fg"], "Passive Voice")],
         }
 
         items = legend_map.get(self._active_editor_mode, [])
@@ -1820,18 +2009,18 @@ class ChromeMixin:
         tk.Label(
             self._legend_frame,
             text="Key:",
-            bg="#11111b",
-            fg=TEXT_SUBTLE,
+            bg=status_bg,
+            fg=subtle_fg,
             font=("Segoe UI", 9),
             padx=4,
         ).pack(side=tk.LEFT)
 
-        for color, label in items:
+        for chip_bg, chip_fg, label in items:
             tk.Label(
                 self._legend_frame,
                 text=f"  {label}  ",
-                bg=color,
-                fg=BG if color != WHITE_FG else BG,
+                bg=chip_bg,
+                fg=chip_fg,
                 font=("Segoe UI", 8, "bold"),
                 padx=4,
                 pady=1,

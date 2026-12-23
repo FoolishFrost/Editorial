@@ -170,6 +170,7 @@ from editorial_ui.undo_clipboard import UndoClipboardMixin
 from editorial_ui.file_io import FileIOMixin
 from editorial_ui.ngram_panel import NgramPanelMixin
 from editorial_ui.outline_panel import OutlinePanelMixin
+from editorial_ui.scrivener_binder import ScrivenerBinderMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
 from editorial_ui.chrome import ChromeMixin
@@ -185,6 +186,7 @@ class EditorialApp(
     FileIOMixin,
     NgramPanelMixin,
     OutlinePanelMixin,
+    ScrivenerBinderMixin,
     ContextMenuMixin,
     ModeRunnerMixin,
 ):
@@ -206,6 +208,7 @@ class EditorialApp(
         self._doc_title_name: str = "Untitled"
         self._docx_session: DocxSession | None = None
         self._rtf_session: Any | None = None
+        self._init_scrivener_state()
         self._formatted_view_var = tk.BooleanVar(value=False)
         self._show_doc_highlights_var = tk.BooleanVar(value=True)
         self._active_highlight_tag: str = "doc_hl_yellow"

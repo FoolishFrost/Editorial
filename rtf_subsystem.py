@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any
+from xml.etree import ElementTree as ET
 
 from docx_subsystem import (
     COLOR_TAG_PREFIX,
@@ -76,6 +78,120 @@ _PRESERVE_RAW_GROUPS: dict[str, tuple[str, str]] = {
     "object": ("object", "RTF Object"),
     "Scrv_annot": ("scriv_note", "Scrivener Note"),
 }
+
+
+# Default Scrivener 3 Inspector Comment highlight color (soft yellow, R G B floats)
+DEFAULT_SCRIV_COMMENT_COLOR = "0.996078 0.964706 0.737255"
+
+
+@dataclass
+class ScrivenerCommentEntry:
+    """One <Comment> entry from a Scrivener 3 Files/Data/<UUID>/content.comments XML file."""
+
+    comment_id: str
+    text: str
+    is_footnote: bool = False
+    collapsed: str = "No"
+    color: str = DEFAULT_SCRIV_COMMENT_COLOR
+    raw_rtf: str | None = None
+
+
+def load_scrivener_comments(comments_path: str) -> dict[str, ScrivenerCommentEntry]:
+    """Parse a Scrivener 3 content.comments XML file into {comment_id: ScrivenerCommentEntry}."""
+    if not comments_path or not os.path.isfile(comments_path):
+        return {}
+    entries: dict[str, ScrivenerCommentEntry] = {}
+    try:
+        tree = ET.parse(comments_path)
+        root = tree.getroot()
+        for elem in root.findall(".//Comment"):
+            cid = (elem.attrib.get("ID") or "").strip()
+            if not cid:
+                continue
+            is_fn = (elem.attrib.get("Footnote") or "").strip().lower() == "yes"
+            collapsed = (elem.attrib.get("Collapsed") or "No").strip() or "No"
+            color = (elem.attrib.get("Color") or "").strip()
+            if not color and not is_fn:
+                color = DEFAULT_SCRIV_COMMENT_COLOR
+            raw_rtf = elem.text or ""
+            plain = ""
+            if raw_rtf.lstrip().startswith("{\\rtf"):
+                try:
+                    paras = parse_rtf_to_paragraphs(raw_rtf)
+                    plain = "\n".join(p.text for p in paras).strip()
+                except Exception:
+                    plain = re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", raw_rtf).strip()
+            else:
+                plain = raw_rtf.strip()
+            entries[cid] = ScrivenerCommentEntry(
+                comment_id=cid,
+                text=plain,
+                is_footnote=is_fn,
+                collapsed=collapsed,
+                color=color,
+                raw_rtf=raw_rtf if raw_rtf else None,
+            )
+    except Exception:
+        return {}
+    return entries
+
+
+def build_scrivener_comment_rtf(text: str) -> str:
+    """Build Scrivener 3 compatible RTF payload for a <Comment> CDATA block."""
+    clean_lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    body = "\\par ".join(_escape_rtf_text(ln) for ln in clean_lines)
+    return (
+        "{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0\n"
+        "{\\fonttbl{\\f0\\fnil\\fcharset0\\fprq2 SegoeUI;}}\n"
+        "{\\colortbl;\\red0\\green0\\blue0;\\red255\\green255\\blue255;\\red128\\green128\\blue128;}\n"
+        f"\\pard\\plain \\ltrch\\loch {{\\f0\\fs20\\b0\\i0 {body}}}}}"
+    )
+
+
+def serialize_scrivener_comments_xml(entries: list[ScrivenerCommentEntry]) -> str:
+    """Serialize ScrivenerCommentEntry items into canonical Scrivener 3 content.comments XML."""
+    def _esc_attr(val: str) -> str:
+        return val.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+    out_lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<Comments Version="1.0">']
+    for entry in entries:
+        attrs = [f'ID="{_esc_attr(entry.comment_id)}"']
+        if entry.is_footnote:
+            attrs.append('Footnote="Yes"')
+        attrs.append(f'Collapsed="{_esc_attr(entry.collapsed or "No")}"')
+        if entry.color and not entry.is_footnote:
+            attrs.append(f'Color="{_esc_attr(entry.color)}"')
+        rtf_body = entry.raw_rtf if entry.raw_rtf else build_scrivener_comment_rtf(entry.text)
+        safe_cdata = rtf_body.replace("]]>", "]]]]><![CDATA[>")
+        out_lines.append(f"    <Comment {' '.join(attrs)}><![CDATA[{safe_cdata}]]></Comment>")
+    out_lines.append("</Comments>\n")
+    return "\n".join(out_lines)
+
+
+def write_scrivener_comments(comments_path: str, entries: list[ScrivenerCommentEntry]) -> None:
+    """Atomically write (or remove if empty) a Scrivener 3 content.comments XML file."""
+    if not entries:
+        if os.path.isfile(comments_path):
+            try:
+                os.remove(comments_path)
+            except OSError:
+                pass
+        return
+    xml_payload = serialize_scrivener_comments_xml(entries)
+    tmp_path = f"{comments_path}.editorial_tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(xml_payload)
+        # Verify XML parses cleanly before replacing
+        ET.parse(tmp_path)
+        os.replace(tmp_path, comments_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def extract_scriv_annot_text(raw_group: str) -> str:
@@ -207,7 +323,86 @@ def _extract_balanced_group(src: str, start_brace: int) -> tuple[str, int]:
     return src[start_brace + 1 :], n
 
 
-def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
+# Scrivener 3 inline style/heading markers embedded inside content.rtf text:
+# e.g. <$Scr_Ps::0>, <!$Scr_Ps::0>, <$Scr_H::2>, <!$Scr_H::2>, <$Scr_Cs::0>, <!$Scr_Cs::0>
+_SCRIV_INLINE_TAG_RE = re.compile(r"<!?\$Scr_[A-Za-z0-9_]+(?:::[^>]*)?>")
+
+
+def _strip_scriv_inline_tags(
+    txt: str,
+    spans: list[tuple[int, int, str]],
+    notes: list[DocxNote],
+    inline_objs: list[InlineObjectMarker],
+) -> tuple[str, list[tuple[int, int, str]], list[DocxNote], list[InlineObjectMarker], int]:
+    """Strip Scrivener 3 <$Scr_*> tags from visible prose into invisible scriv_tag markers and shift offsets."""
+    if "<$Scr_" not in txt and "<!$Scr_" not in txt:
+        return txt, spans, notes, inline_objs, 0
+    matches = list(_SCRIV_INLINE_TAG_RE.finditer(txt))
+    if not matches:
+        return txt, spans, notes, inline_objs, 0
+
+    # Build raw_index -> clean_index map (length len(txt) + 1)
+    idx_map: list[int] = [0] * (len(txt) + 1)
+    clean_parts: list[str] = []
+    extra_markers: list[InlineObjectMarker] = []
+    heading_level = 0
+    cur_raw = 0
+    cur_clean = 0
+
+    for m in matches:
+        ms, me = m.start(), m.end()
+        # Copy visible text before this tag
+        if ms > cur_raw:
+            seg = txt[cur_raw:ms]
+            clean_parts.append(seg)
+            for k in range(ms - cur_raw):
+                idx_map[cur_raw + k] = cur_clean + k
+            cur_clean += ms - cur_raw
+        # Map all positions inside the stripped tag to cur_clean
+        for k in range(ms, me):
+            idx_map[k] = cur_clean
+        tag_str = m.group(0)
+        extra_markers.append(InlineObjectMarker(offset=cur_clean, kind="scriv_tag", label="", detail=tag_str))
+        hm = re.match(r"<\$Scr_H::(\d+)>", tag_str)
+        if hm:
+            lvl = int(hm.group(1))
+            if 1 <= lvl <= 3:
+                heading_level = lvl
+        cur_raw = me
+
+    if cur_raw < len(txt):
+        seg = txt[cur_raw:]
+        clean_parts.append(seg)
+        for k in range(len(txt) - cur_raw):
+            idx_map[cur_raw + k] = cur_clean + k
+        cur_clean += len(txt) - cur_raw
+    idx_map[len(txt)] = cur_clean
+
+    clean_txt = "".join(clean_parts)
+    new_spans = [(idx_map[s], idx_map[e], t) for s, e, t in spans if idx_map[e] > idx_map[s]]
+    new_notes = [
+        DocxNote(start=idx_map[n.start], end=idx_map[n.end], text=n.text, author=n.author)
+        for n in notes
+        if idx_map[n.end] > idx_map[n.start]
+    ]
+    new_inlines = [
+        InlineObjectMarker(
+            offset=idx_map[min(len(txt), max(0, obj.offset))],
+            kind=obj.kind,
+            label=obj.label,
+            ref_id=obj.ref_id,
+            detail=obj.detail,
+        )
+        for obj in inline_objs
+    ] + extra_markers
+    return clean_txt, new_spans, new_notes, new_inlines, heading_level
+
+
+def parse_rtf_to_paragraphs(
+    raw_rtf: str,
+    *,
+    scrivener_comments: dict[str, ScrivenerCommentEntry] | None = None,
+) -> list[ParagraphLoadData]:
     """Parse an RTF 1.x string into Editorial ParagraphLoadData objects."""
     if not raw_rtf or not raw_rtf.lstrip().startswith("{\\rtf"):
         raise ValueError("Invalid RTF file: missing {\\rtf header.")
@@ -231,6 +426,8 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
     open_atn_starts: dict[str, int] = {}
     last_atn_range: tuple[int, int] | None = None
     last_atn_author: str = "Editorial"
+    # Active Scrivener Inspector Comment/Footnote field spans: [(field_stack_depth, comment_id, start_char)]
+    active_scriv_cmt_stack: list[tuple[int, str, int]] = []
     cur_align: str | None = None
     cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
     fn_counter = 0
@@ -240,14 +437,18 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
         nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
         nonlocal open_atn_starts, last_atn_range
         txt = "".join(cur_chars)
-        norm = _normalize_spans(cur_spans, len(txt))
+        txt, adj_spans, adj_notes, adj_inlines, h_lvl = _strip_scriv_inline_tags(
+            txt, cur_spans, cur_notes, list(cur_inline_objs)
+        )
+        norm = _normalize_spans(adj_spans, len(txt))
         paragraphs.append(
             ParagraphLoadData(
                 text=txt,
                 spans=norm,
                 align=cur_align,
-                notes=list(cur_notes),
-                inline_objects=list(cur_inline_objs),
+                heading_level=h_lvl,
+                notes=adj_notes,
+                inline_objects=adj_inlines,
                 indent_left_px=cur_li_px,
                 indent_right_px=cur_ri_px,
                 indent_first_px=cur_fi_px,
@@ -261,6 +462,7 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
         cur_inline_objs = []
         open_atn_starts = {}
         last_atn_range = None
+        active_scriv_cmt_stack.clear()
 
     def _reset_para_props() -> None:
         nonlocal cur_align, cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
@@ -322,6 +524,13 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                 if j + 1 < n and raw_rtf[j + 1] == "*":
                     m_star = re.match(r"\\\*\\([a-zA-Z_]+)", raw_rtf[j:])
                     star_dest = m_star.group(1) if m_star else ""
+                    if star_dest == "fldinst":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        m_cmt = re.search(r'scrivcmt://([A-Za-z0-9_-]+)', inner, flags=re.IGNORECASE)
+                        if m_cmt:
+                            active_scriv_cmt_stack.append((len(stack), m_cmt.group(1), len(cur_chars)))
+                        i = next_i
+                        continue
                     if star_dest == "atrfstart":
                         inner, next_i = _extract_balanced_group(raw_rtf, i)
                         aid = re.sub(r"\\\*\\atrfstart\s*", "", inner).strip() or "0"
@@ -425,6 +634,13 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                         )
                         i = next_i
                         continue
+                    if dest == "fldinst":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        m_cmt = re.search(r'scrivcmt://([A-Za-z0-9_-]+)', inner, flags=re.IGNORECASE)
+                        if m_cmt:
+                            active_scriv_cmt_stack.append((len(stack), m_cmt.group(1), len(cur_chars)))
+                        i = next_i
+                        continue
                     if dest in _SKIP_DESTINATIONS:
                         _, i = _extract_balanced_group(raw_rtf, i)
                         continue
@@ -435,6 +651,24 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
         if ch == "}":
             if stack:
                 state = stack.pop()
+            # Close any Scrivener scrivcmt:// {\field ...} group whose brace depth just closed
+            while active_scriv_cmt_stack and len(stack) < active_scriv_cmt_stack[-1][0]:
+                _, cmt_id, cmt_start = active_scriv_cmt_stack.pop()
+                cmt_end = len(cur_chars)
+                if cmt_end > cmt_start and scrivener_comments is not None:
+                    entry = scrivener_comments.get(cmt_id)
+                    if entry is not None:
+                        if entry.is_footnote:
+                            cur_inline_objs.append(
+                                InlineObjectMarker(offset=cmt_start, kind="scriv_fn_start", label="", ref_id=cmt_id)
+                            )
+                            cur_inline_objs.append(
+                                InlineObjectMarker(offset=cmt_end, kind="scriv_fn_end", label="", ref_id=cmt_id)
+                            )
+                        elif entry.text:
+                            cur_notes.append(
+                                DocxNote(start=cmt_start, end=cmt_end, text=entry.text, author="Scrivener")
+                            )
             i += 1
             continue
 
@@ -679,8 +913,55 @@ def _escape_rtf_text(text: str) -> str:
     return "".join(out)
 
 
-def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
-    """Serialize Editorial ParagraphLoadData objects into clean RTF 1.x."""
+def serialize_paragraphs_to_rtf(
+    paragraphs: list[ParagraphLoadData],
+    *,
+    scrivener_comments_out: list[ScrivenerCommentEntry] | None = None,
+    existing_scrivener_comments: dict[str, ScrivenerCommentEntry] | None = None,
+) -> str:
+    """Serialize Editorial ParagraphLoadData objects into clean RTF 1.x.
+
+    When *scrivener_comments_out* is provided (a list), Editorial Notes are serialized as
+    native Scrivener 3 Inspector Comments (``scrivcmt://<UUID>`` hyperlink fields in RTF
+    plus ``ScrivenerCommentEntry`` entries appended to *scrivener_comments_out* for
+    ``content.comments``), instead of Word ``{\\*\\annotation}`` groups which Scrivener
+    renders as inline bubbles inside prose.
+    """
+    use_scriv_comments = scrivener_comments_out is not None
+    existing_by_id = dict(existing_scrivener_comments or {})
+    # Build lookup of existing non-footnote comments by text so untouched notes keep their exact ID/color/RTF
+    existing_by_text: dict[str, list[ScrivenerCommentEntry]] = {}
+    for _cid, _ent in existing_by_id.items():
+        if not _ent.is_footnote:
+            existing_by_text.setdefault(_ent.text.strip(), []).append(_ent)
+    used_cmt_ids: set[str] = set()
+
+    def _alloc_scriv_comment(note_text: str) -> str:
+        clean = (note_text or "").strip()
+        bucket = existing_by_text.get(clean)
+        if bucket:
+            while bucket:
+                cand = bucket.pop(0)
+                if cand.comment_id not in used_cmt_ids:
+                    used_cmt_ids.add(cand.comment_id)
+                    assert scrivener_comments_out is not None
+                    scrivener_comments_out.append(cand)
+                    return cand.comment_id
+        new_id = str(uuid.uuid4()).upper()
+        used_cmt_ids.add(new_id)
+        assert scrivener_comments_out is not None
+        scrivener_comments_out.append(
+            ScrivenerCommentEntry(
+                comment_id=new_id,
+                text=clean,
+                is_footnote=False,
+                collapsed="No",
+                color=DEFAULT_SCRIV_COMMENT_COLOR,
+                raw_rtf=None,
+            )
+        )
+        return new_id
+
     fonts: list[str] = ["Georgia"]
     font_to_id: dict[str, int] = {"Georgia": 0}
     colors: list[tuple[int, int, int]] = []
@@ -739,24 +1020,69 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
         note_starts_at: dict[int, list[int]] = {}
         note_ends_at: dict[int, list[tuple[int, DocxNote]]] = {}
+        # For Scrivener Inspector Comments & Footnotes: map start/end offsets to {\field ... scrivcmt://<CID>}
+        scriv_field_starts: dict[int, str] = {}
+        scriv_field_ends: dict[int, list[str]] = {}
         extra_cuts: list[int] = []
+        fn_starts_seen: dict[str, int] = {}
         for m in p.inline_objects:
-            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note"):
+            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note", "scriv_tag"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
-        for n_item in p.notes:
-            ns = max(0, min(len(p.text), int(n_item.start)))
-            ne = max(0, min(len(p.text), int(n_item.end)))
-            if ne > ns and (n_item.text or "").strip():
-                note_seq += 1
-                note_starts_at.setdefault(ns, []).append(note_seq)
-                note_ends_at.setdefault(ne, []).append((note_seq, n_item))
-                extra_cuts.append(ns)
-                extra_cuts.append(ne)
+            elif use_scriv_comments and m.kind == "scriv_fn_start" and m.ref_id:
+                fn_starts_seen[m.ref_id] = max(0, min(len(p.text), int(m.offset)))
+            elif use_scriv_comments and m.kind == "scriv_fn_end" and m.ref_id:
+                fs = fn_starts_seen.pop(m.ref_id, None)
+                fe = max(0, min(len(p.text), int(m.offset)))
+                if fs is not None and fe > fs and fs not in scriv_field_starts:
+                    fn_entry = existing_by_id.get(m.ref_id)
+                    if fn_entry is not None:
+                        scriv_field_starts[fs] = m.ref_id
+                        scriv_field_ends.setdefault(fe, []).append(m.ref_id)
+                        extra_cuts.extend((fs, fe))
+                        if m.ref_id not in used_cmt_ids:
+                            used_cmt_ids.add(m.ref_id)
+                            assert scrivener_comments_out is not None
+                            scrivener_comments_out.append(fn_entry)
+
+        # Normalize non-overlapping note ranges for Scrivener scrivcmt:// fields
+        if use_scriv_comments:
+            ordered_notes = sorted(
+                (n for n in p.notes if (n.text or "").strip()),
+                key=lambda x: (int(x.start), int(x.end)),
+            )
+            occupied_until = -1
+            for n_item in ordered_notes:
+                ns = max(0, min(len(p.text), int(n_item.start)))
+                ne = max(0, min(len(p.text), int(n_item.end)))
+                if ne <= ns or ns < occupied_until or ns in scriv_field_starts:
+                    continue
+                cid = _alloc_scriv_comment(n_item.text)
+                scriv_field_starts[ns] = cid
+                scriv_field_ends.setdefault(ne, []).append(cid)
+                extra_cuts.extend((ns, ne))
+                occupied_until = ne
+        else:
+            for n_item in p.notes:
+                ns = max(0, min(len(p.text), int(n_item.start)))
+                ne = max(0, min(len(p.text), int(n_item.end)))
+                if ne > ns and (n_item.text or "").strip():
+                    note_seq += 1
+                    note_starts_at.setdefault(ns, []).append(note_seq)
+                    note_ends_at.setdefault(ne, []).append((note_seq, n_item))
+                    extra_cuts.append(ns)
+                    extra_cuts.append(ne)
+
+        open_scriv_fields: list[str] = []
 
         def _emit_inline_at(pos: int) -> str:
             bits: list[str] = []
+            # Close any Scrivener scrivcmt:// field ending at this position BEFORE emitting markers/new fields
+            for closing_cid in scriv_field_ends.pop(pos, []):
+                if closing_cid in open_scriv_fields:
+                    open_scriv_fields.remove(closing_cid)
+                    bits.append("}}")
             for aid, n_item in note_ends_at.pop(pos, []):
                 auth = _escape_rtf_text(n_item.author or "Editorial")
                 ntxt = _escape_rtf_text((n_item.text or "").strip())
@@ -768,10 +1094,16 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
+                elif m.kind == "scriv_tag" and m.detail:
+                    bits.append(m.detail)
                 elif m.kind in ("image", "object", "scriv_note") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
                     bits.append(m.detail)
             for aid in note_starts_at.pop(pos, []):
                 bits.append(f"{{\\*\\atrfstart {aid}}}")
+            opening_cid = scriv_field_starts.pop(pos, None)
+            if opening_cid is not None:
+                open_scriv_fields.append(opening_cid)
+                bits.append(f'{{\\field{{\\*\\fldinst HYPERLINK "scrivcmt://{opening_cid}"}}{{\\fldrslt ')
             return "".join(bits)
 
         runs = _split_text_into_styled_runs(p.text, p.spans, extra_cuts=extra_cuts)
@@ -823,11 +1155,20 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                 run_parts.append(escaped)
 
         # Emit any remaining inline footnotes/page breaks/note anchors at end of paragraph
-        rem_positions = sorted(set(inline_by_pos.keys()) | set(note_ends_at.keys()) | set(note_starts_at.keys()))
+        rem_positions = sorted(
+            set(inline_by_pos.keys())
+            | set(note_ends_at.keys())
+            | set(note_starts_at.keys())
+            | set(scriv_field_ends.keys())
+        )
         for rem_pos in rem_positions:
             tail_bits = _emit_inline_at(rem_pos)
             if tail_bits:
                 run_parts.append(tail_bits)
+        # Safety guard: ensure every opened scrivcmt:// field is closed before \par
+        while open_scriv_fields:
+            open_scriv_fields.pop()
+            run_parts.append("}}")
 
         sep = "\\par" if idx < len(paragraphs) - 1 else ""
         lines.append("".join(p_ctrl) + " " + "".join(run_parts) + sep)
@@ -891,16 +1232,23 @@ def is_scrivener_project_locked(path: str) -> bool:
 class RtfSession:
     """Owns an open RTF document with atomic verified saves and rolling backups (mirrors DocxSession)."""
 
-    def __init__(self, source_path: str | None = None) -> None:
+    def __init__(
+        self,
+        source_path: str | None = None,
+        scrivener_comments: dict[str, ScrivenerCommentEntry] | None = None,
+    ) -> None:
         self.source_path = source_path
         self._backed_up_paths: set[str] = set()
+        self._scrivener_comments: dict[str, ScrivenerCommentEntry] = dict(scrivener_comments or {})
 
     @classmethod
     def load(cls, path: str) -> tuple["RtfSession", list[ParagraphLoadData]]:
         with open(path, "r", encoding="latin-1") as fh:
             raw = fh.read()
-        paragraphs = parse_rtf_to_paragraphs(raw)
-        return cls(source_path=path), paragraphs
+        comments_path = os.path.join(os.path.dirname(os.path.abspath(path)), "content.comments")
+        scriv_comments = load_scrivener_comments(comments_path) if os.path.isfile(comments_path) else {}
+        paragraphs = parse_rtf_to_paragraphs(raw, scrivener_comments=scriv_comments or None)
+        return cls(source_path=path, scrivener_comments=scriv_comments), paragraphs
 
     @classmethod
     def create_new(cls) -> "RtfSession":
@@ -911,6 +1259,8 @@ class RtfSession:
         target_path: str,
         paragraphs: list[ParagraphLoadData],
         backup_dir: str | None = None,
+        *,
+        scrivener_mode: bool | None = None,
     ) -> str | None:
         """Atomically write RTF, verify round-trip integrity, and keep rolling backups."""
         abs_target = os.path.abspath(target_path)
@@ -919,13 +1269,23 @@ class RtfSession:
             backup_path = _backup_original_file(abs_target, backup_dir)
             self._backed_up_paths.add(abs_target)
 
-        rtf_payload = serialize_paragraphs_to_rtf(paragraphs)
+        use_scriv_comments = is_inside_scrivener_package(abs_target) if scrivener_mode is None else bool(scrivener_mode)
+        scriv_comments_out: list[ScrivenerCommentEntry] | None = [] if use_scriv_comments else None
+        rtf_payload = serialize_paragraphs_to_rtf(
+            paragraphs,
+            scrivener_comments_out=scriv_comments_out,
+            existing_scrivener_comments=self._scrivener_comments if use_scriv_comments else None,
+        )
         tmp_path = f"{abs_target}.editorial_tmp"
         try:
             with open(tmp_path, "w", encoding="ascii", errors="strict") as fh:
                 fh.write(rtf_payload)
             _verify_saved_rtf(tmp_path, paragraphs)
             os.replace(tmp_path, abs_target)
+            if use_scriv_comments and scriv_comments_out is not None:
+                comments_path = os.path.join(os.path.dirname(abs_target), "content.comments")
+                write_scrivener_comments(comments_path, scriv_comments_out)
+                self._scrivener_comments = {e.comment_id: e for e in scriv_comments_out}
         except Exception:
             try:
                 if os.path.exists(tmp_path):

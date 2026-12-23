@@ -53,12 +53,14 @@ class ScrivenerProject:
         project_name: str,
         draft_root: ScrivenerBinderItem,
         items_by_uuid: dict[str, ScrivenerBinderItem],
+        top_items: list[ScrivenerBinderItem] | None = None,
     ) -> None:
         self.scriv_dir = scriv_dir
         self.scrivx_path = scrivx_path
         self.project_name = project_name
         self.draft_root = draft_root
         self.items_by_uuid = items_by_uuid
+        self.top_items: list[ScrivenerBinderItem] = list(top_items) if top_items is not None else [draft_root]
         self._sessions: dict[str, RtfSession] = {}
         self._baselines: dict[str, tuple] = {}
 
@@ -165,12 +167,14 @@ class ScrivenerProject:
             items_by_uuid["__ROOT__"] = draft_root
 
         proj_name = os.path.splitext(os.path.basename(scriv_dir))[0]
+        visible_top = [it for it in top_items if it.item_type != "TrashFolder"]
         return cls(
             scriv_dir=scriv_dir,
             scrivx_path=scrivx_path,
             project_name=proj_name,
             draft_root=draft_root,
             items_by_uuid=items_by_uuid,
+            top_items=visible_top or [draft_root],
         )
 
     def collect_subtree_items(self, uuid: str | None = None) -> list[ScrivenerBinderItem]:

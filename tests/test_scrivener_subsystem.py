@@ -24,6 +24,9 @@ def _create_sample_scriv3_project(tmp_path) -> tuple[str, dict[str, str]]:
         "s1_2": "SCENE-1002",
         "ch2": "CH-0002",
         "s2_1": "SCENE-2001",
+        "research": "RES-0001",
+        "note1": "NOTE-0001",
+        "trash": "TRASH-0001",
     }
 
     scenes_rtf = {
@@ -33,6 +36,7 @@ def _create_sample_scriv3_project(tmp_path) -> tuple[str, dict[str, str]]:
         ),
         uuids["s1_2"]: r"{\rtf1\ansi\deff0\pard Elena checked her compass at the pier.}",
         uuids["s2_1"]: r"{\rtf1\ansi\deff0\pard Across the grey water, a lantern flickered brightly.}",
+        uuids["note1"]: r"{\rtf1\ansi\deff0\pard Character bio: Elena is a harbor pilot.}",
     }
     for uid, rtf in scenes_rtf.items():
         d = data_dir / uid
@@ -64,6 +68,15 @@ def _create_sample_scriv3_project(tmp_path) -> tuple[str, dict[str, str]]:
           </Children>
         </BinderItem>
       </Children>
+    </BinderItem>
+    <BinderItem UUID="{uuids['research']}" Type="ResearchFolder">
+      <Title>Research</Title>
+      <Children>
+        <BinderItem UUID="{uuids['note1']}" Type="Text"><Title>Elena Bio</Title></BinderItem>
+      </Children>
+    </BinderItem>
+    <BinderItem UUID="{uuids['trash']}" Type="TrashFolder">
+      <Title>Trash</Title>
     </BinderItem>
   </Binder>
 </ScrivenerProject>
@@ -163,5 +176,18 @@ def test_scrivener_seamless_scrivenings_edit_save_and_cross_scene_modes(tmp_path
         assert app._scriv_loaded_uuids == [uuids["s2_1"]]
         assert len(app._scriv_divider_marks) == 0
         assert "Someone called out." in app.text.get("1.0", "end-1c")
+
+        # Secondary folders (Research/Notes) are hidden by default, shown when opt-in toggle is enabled
+        assert app._scriv_show_all_folders_var.get() is False
+        assert uuids["research"] not in app._scriv_tree_item_to_uuid.values()
+        assert uuids["trash"] not in app._scriv_tree_item_to_uuid.values()
+
+        app._scriv_show_all_folders_var.set(True)
+        app._populate_scrivener_binder_tree()
+        assert uuids["research"] in app._scriv_tree_item_to_uuid.values()
+        assert uuids["note1"] in app._scriv_tree_item_to_uuid.values()
+        assert uuids["trash"] not in app._scriv_tree_item_to_uuid.values()
+        assert app._load_scrivener_subtree(uuids["note1"]) is True
+        assert "harbor pilot" in app.text.get("1.0", "end-1c")
     finally:
         root.destroy()

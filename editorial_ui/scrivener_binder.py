@@ -22,6 +22,8 @@ class ScrivenerBinderMixin:
         self._scriv_divider_widgets: list[tk.Widget] = []
         self._scriv_tree_item_to_uuid: dict[str, str] = {}
         self._scriv_active_node_uuid: str | None = None
+        self._scriv_show_all_folders_var = tk.BooleanVar(value=False)
+        self._scriv_all_folders_chk: tk.Checkbutton | None = None
 
     def open_scrivener_project(self) -> None:
         if not self._confirm_discard():
@@ -55,6 +57,11 @@ class ScrivenerBinderMixin:
         self._scriv_loaded_uuids = []
         self._scriv_tree_item_to_uuid = {}
         self._scriv_active_node_uuid = None
+        if getattr(self, "_scriv_all_folders_chk", None) is not None:
+            try:
+                self._scriv_all_folders_chk.pack_forget()
+            except Exception:
+                pass
         if hasattr(self, "_outline_title"):
             self._outline_title.config(text="Outline")
 
@@ -81,24 +88,56 @@ class ScrivenerBinderMixin:
         self._outline_item_to_node.clear()
         self._scriv_tree_item_to_uuid.clear()
 
-        def _insert_node(node: ScrivenerBinderItem, parent_id: str) -> None:
+        def _insert_node(node: ScrivenerBinderItem, parent_id: str, expand: bool = True) -> None:
             wc = node.subtree_word_count()
-            icon = "📁 " if node.children or node.item_type in ("DraftFolder", "Folder") else "📄 "
+            icon = "📁 " if node.children or node.item_type in ("DraftFolder", "Folder", "ResearchFolder") else "📄 "
             iid = self._outline_tree.insert(
                 parent_id,
                 "end",
                 text=f"{icon}{node.title}",
                 values=(f"{wc:,}", "—"),
-                open=True,
+                open=expand,
             )
             self._scriv_tree_item_to_uuid[iid] = node.uuid
             for child in node.children:
-                _insert_node(child, iid)
+                _insert_node(child, iid, expand=expand)
 
-        _insert_node(proj.draft_root, "")
+        # Ensure opt-in "Show All Project Folders" checkbox is visible in the Binder footer
+        if self._scriv_all_folders_chk is None and hasattr(self, "_outline_panel"):
+            p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+            bg_s = p.get("bg_surface", BG_SURFACE)
+            fg_t = p.get("text", TEXT)
+            self._scriv_all_folders_chk = tk.Checkbutton(
+                self._outline_panel,
+                text="Show all project folders (Research/Notes)",
+                variable=self._scriv_show_all_folders_var,
+                command=self._populate_scrivener_binder_tree,
+                bg=bg_s,
+                fg=fg_t,
+                selectcolor=bg_s,
+                activebackground=bg_s,
+                activeforeground=fg_t,
+                font=("Segoe UI", 8),
+                anchor="w",
+                padx=6,
+                bd=0,
+                highlightthickness=0,
+                cursor="hand2",
+            )
+        if self._scriv_all_folders_chk is not None and not self._scriv_all_folders_chk.winfo_manager():
+            self._scriv_all_folders_chk.pack(fill=tk.X, side=tk.BOTTOM, before=self._outline_status_label)
+
+        show_all = bool(self._scriv_show_all_folders_var.get())
+        if show_all:
+            for top in proj.top_items:
+                _insert_node(top, "", expand=(top.uuid == proj.draft_root.uuid))
+        else:
+            _insert_node(proj.draft_root, "", expand=True)
+
         total_scenes = len(proj.collect_subtree_items(proj.draft_root.uuid))
+        extra_note = f" (+{len(proj.top_items) - 1} folders)" if show_all and len(proj.top_items) > 1 else ""
         self._outline_status_label.config(
-            text=f"Scrivener: {total_scenes} scenes · {proj.draft_root.subtree_word_count():,}w"
+            text=f"Scrivener: {total_scenes} scenes · {proj.draft_root.subtree_word_count():,}w{extra_note}"
         )
 
     def _get_scrivener_divider_lines(self) -> set[int]:

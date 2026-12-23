@@ -1024,6 +1024,77 @@ class FormattingViewMixin:
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         self._center_popup(dlg)
 
+    def _show_scrivener_note_dialog(self, marker: InlineObjectMarker) -> None:
+        """Open an editable dialog for a Scrivener inline annotation ({\\*\\Scrv_annot ...})."""
+        from rtf_subsystem import extract_scriv_annot_text, update_scriv_annot_text
+
+        current_txt = extract_scriv_annot_text(marker.detail or "")
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title("Scrivener Inline Annotation")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_s = p.get("bg_surface", BG_SURFACE)
+        bg_o = p.get("bg_overlay", BG_OVERLAY)
+        fg_t = p.get("text", TEXT)
+        acc = p.get("accent", ACCENT)
+        bg_m = p.get("bg", BG)
+        dlg.configure(bg=bg_s)
+
+        frame = tk.Frame(dlg, bg=bg_s, padx=14, pady=12)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(
+            frame,
+            text="Scrivener Inline Annotation",
+            bg=bg_s,
+            fg=acc,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        txt_box = tk.Text(
+            frame,
+            width=46,
+            height=5,
+            bg=bg_m,
+            fg=fg_t,
+            insertbackground=acc,
+            relief="flat",
+            wrap=tk.WORD,
+            font=("Segoe UI", 9),
+            padx=6,
+            pady=6,
+        )
+        txt_box.insert("1.0", current_txt)
+        txt_box.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+        def _save_scriv() -> None:
+            new_val = txt_box.get("1.0", "end-1c").strip()
+            marker.detail = update_scriv_annot_text(marker.detail or "", new_val)
+            self.text.edit_modified(True)
+            self._update_title_dirty()
+            dlg.destroy()
+
+        btn_row = tk.Frame(frame, bg=bg_s)
+        btn_row.pack(fill=tk.X)
+        bkw = dict(
+            bg=bg_o,
+            fg=fg_t,
+            activebackground=acc,
+            activeforeground=bg_m,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        )
+        tk.Button(btn_row, text="Cancel", command=dlg.destroy, **bkw).pack(side=tk.RIGHT)
+        tk.Button(btn_row, text="Save Note", command=_save_scriv, **bkw).pack(side=tk.RIGHT, padx=(0, 6))
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._center_popup(dlg)
+
     def _create_pill_widget(self, text_label: str, kind: str, marker: InlineObjectMarker | None = None) -> tk.Label:
         """Create an immutable inline pill widget for Formatted View."""
         if kind == "deletion":
@@ -1052,9 +1123,9 @@ class FormattingViewMixin:
                 bd=0,
             )
             return lbl
-        clickable = kind in ("footnote", "endnote") and marker is not None
-        bg_col = "#e3effb" if clickable else "#e8e4dc"
-        fg_col = "#1a5276" if clickable else "#4a4a4a"
+        clickable = kind in ("footnote", "endnote", "scriv_note") and marker is not None
+        bg_col = "#fef5e7" if kind == "scriv_note" else ("#e3effb" if clickable else "#e8e4dc")
+        fg_col = "#935116" if kind == "scriv_note" else ("#1a5276" if clickable else "#4a4a4a")
         lbl = tk.Label(
             self.text,
             text=f"[{text_label}]",
@@ -1068,7 +1139,10 @@ class FormattingViewMixin:
             cursor="hand2" if clickable else "arrow",
         )
         if clickable and marker is not None:
-            lbl.bind("<Button-1>", lambda _e, m=marker: self._show_footnote_popover(m))
+            if kind == "scriv_note":
+                lbl.bind("<Button-1>", lambda _e, m=marker: self._show_scrivener_note_dialog(m))
+            else:
+                lbl.bind("<Button-1>", lambda _e, m=marker: self._show_footnote_popover(m))
         return lbl
 
     def _refresh_level2_formatted_elements(self) -> None:

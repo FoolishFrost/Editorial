@@ -74,8 +74,29 @@ _PRESERVE_RAW_GROUPS: dict[str, tuple[str, str]] = {
     "shppict": ("image", "Image"),
     "NeXTGraphic": ("image", "Image"),
     "object": ("object", "RTF Object"),
-    "Scrv_annot": ("object", "Scrivener Note"),
+    "Scrv_annot": ("scriv_note", "Scrivener Note"),
 }
+
+
+def extract_scriv_annot_text(raw_group: str) -> str:
+    """Extract the readable note text from a Scrivener {\\*\\Scrv_annot ...\\text=...} group."""
+    m = re.search(r"\\text=(.*)\}$", raw_group, flags=re.DOTALL)
+    if not m:
+        return ""
+    body = m.group(1)
+    try:
+        paras = parse_rtf_to_paragraphs("{\\rtf1\\ansi " + body + "}")
+        return " ".join(p.text for p in paras).strip()
+    except Exception:
+        return re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", body).strip()
+
+
+def update_scriv_annot_text(raw_group: str, new_text: str) -> str:
+    """Update the \\text=... payload inside a Scrivener {\\*\\Scrv_annot ...} group, keeping its color/header."""
+    escaped = _escape_rtf_text((new_text or "").strip())
+    if re.search(r"\\text=.*\}$", raw_group, flags=re.DOTALL):
+        return re.sub(r"(\\text=).*(\})$", lambda m: m.group(1) + escaped + m.group(2), raw_group, flags=re.DOTALL)
+    return "{\\*\\Scrv_annot\\color={\\R=1.0\\G=0.0\\B=0.0}\\text=" + escaped + "}"
 
 
 def _nearest_highlight_tag(rgb: tuple[int, int, int]) -> str:
@@ -720,7 +741,7 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         note_ends_at: dict[int, list[tuple[int, DocxNote]]] = {}
         extra_cuts: list[int] = []
         for m in p.inline_objects:
-            if m.kind in ("footnote", "page_break", "image", "object"):
+            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
@@ -747,7 +768,7 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
-                elif m.kind in ("image", "object") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
+                elif m.kind in ("image", "object", "scriv_note") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
                     bits.append(m.detail)
             for aid in note_starts_at.pop(pos, []):
                 bits.append(f"{{\\*\\atrfstart {aid}}}")

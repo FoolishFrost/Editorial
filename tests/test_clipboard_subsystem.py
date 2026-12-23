@@ -153,3 +153,22 @@ def test_editorial_rich_paste_undo_redo():
         assert "doc_hl_yellow" in tags_after
     finally:
         root.destroy()
+
+
+def test_linux_clipboard_html_fallback(monkeypatch):
+    """Verify Linux xclip/wl-paste/wl-copy fallback path for #39."""
+    import subprocess
+    import types
+    import clipboard_subsystem as cs
+
+    monkeypatch.setattr(cs.sys, "platform", "linux")
+    monkeypatch.setattr(cs.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "xclip" else None)
+
+    def _fake_run(cmd, **kwargs):
+        if "-o" in cmd:
+            return types.SimpleNamespace(returncode=0, stdout=b"<p><b>Hello</b></p>")
+        return types.SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setattr(cs.subprocess, "run", _fake_run)
+    assert cs.read_clipboard_html() == "<p><b>Hello</b></p>"
+    assert cs.write_clipboard_rich("Hello", "<p><b>Hello</b></p>") is True

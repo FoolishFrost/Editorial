@@ -5,6 +5,8 @@ from __future__ import annotations
 import ctypes
 import html
 import re
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -717,8 +719,51 @@ def _open_clipboard_retry(user32, retries: int = 5) -> bool:
     return False
 
 
+def _read_linux_clipboard_html() -> str | None:
+    """Read text/html from Wayland (wl-paste) or X11 (xclip) clipboard on Linux."""
+    cmds: list[list[str]] = []
+    if shutil.which("wl-paste"):
+        cmds.append(["wl-paste", "--type", "text/html"])
+    if shutil.which("xclip"):
+        cmds.append(["xclip", "-selection", "clipboard", "-t", "text/html", "-o"])
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=2)
+            if proc.returncode == 0 and proc.stdout and len(proc.stdout) <= MAX_CLIPBOARD_HTML_BYTES:
+                return proc.stdout.decode("utf-8", errors="replace")
+        except Exception:
+            continue
+    return None
+
+
+def _write_linux_clipboard_rich(plain_text: str, html_fragment: str) -> bool:
+    """Write text/html to Wayland (wl-copy) or X11 (xclip) clipboard on Linux."""
+    payload = html_fragment.encode("utf-8") if html_fragment else plain_text.encode("utf-8")
+    if shutil.which("wl-copy"):
+        try:
+            proc = subprocess.run(["wl-copy", "--type", "text/html"], input=payload, timeout=2)
+            if proc.returncode == 0:
+                return True
+        except Exception:
+            pass
+    if shutil.which("xclip"):
+        try:
+            proc = subprocess.run(
+                ["xclip", "-selection", "clipboard", "-t", "text/html", "-i"],
+                input=payload,
+                timeout=2,
+            )
+            if proc.returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def read_clipboard_html() -> str | None:
-    """Read raw CF_HTML string from the OS clipboard (Windows), or None if unavailable."""
+    """Read raw HTML string from the OS clipboard (Windows CF_HTML or Linux xclip/wl-paste)."""
+    if sys.platform.startswith("linux"):
+        return _read_linux_clipboard_html()
     if sys.platform != "win32":
         return None
     try:
@@ -754,7 +799,9 @@ def read_clipboard_html() -> str | None:
 
 
 def write_clipboard_rich(plain_text: str, html_fragment: str) -> bool:
-    """Write both CF_UNICODETEXT and CF_HTML to the Windows clipboard."""
+    """Write rich HTML + plain text to the OS clipboard (Windows CF_HTML or Linux xclip/wl-copy)."""
+    if sys.platform.startswith("linux"):
+        return _write_linux_clipboard_rich(plain_text, html_fragment)
     if sys.platform != "win32":
         return False
     try:

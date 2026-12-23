@@ -200,6 +200,8 @@ class FileIOMixin:
         self._update_status()
         self._update_word_char_count()
         self._redraw_lineno()
+        if getattr(self, "_outline_visible", False):
+            self._refresh_outline_panel()
         if docx_session is not None and self.root.winfo_viewable():
             warn_lines = docx_session.warnings.summary_lines()
             if warn_lines:

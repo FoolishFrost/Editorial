@@ -1367,6 +1367,8 @@ class ModeRunnerMixin:
             self._update_pacing_viewport()
             self.root.after(120, lambda: self._set_editor_progress(None, ""))
             self._release_ui_lock()
+            if getattr(self, "_outline_visible", False):
+                self._refresh_outline_panel()
             if post_unlock is not None:
                 post_unlock()
 

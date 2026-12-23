@@ -169,6 +169,7 @@ from editorial_ui.formatting_view import FormattingViewMixin
 from editorial_ui.undo_clipboard import UndoClipboardMixin
 from editorial_ui.file_io import FileIOMixin
 from editorial_ui.ngram_panel import NgramPanelMixin
+from editorial_ui.outline_panel import OutlinePanelMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
 from editorial_ui.chrome import ChromeMixin
@@ -182,6 +183,7 @@ class EditorialApp(
     UndoClipboardMixin,
     FileIOMixin,
     NgramPanelMixin,
+    OutlinePanelMixin,
     ContextMenuMixin,
     ModeRunnerMixin,
 ):

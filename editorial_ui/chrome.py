@@ -228,6 +228,12 @@ class ChromeMixin:
         vm.add_cascade(label="Theme", menu=thm)
         self._theme_menu = thm
         vm.add_separator()
+        vm.add_command(
+            label="Manuscript Outline",
+            command=self._toggle_outline_panel,
+            accelerator="Ctrl+Shift+O",
+        )
+        vm.add_separator()
         vm.add_command(label="Zoom In",  command=self._zoom_in,  accelerator="Ctrl+=")
         vm.add_command(label="Zoom Out", command=self._zoom_out, accelerator="Ctrl+-")
         bar.add_cascade(label="View", menu=vm)
@@ -863,6 +869,7 @@ class ChromeMixin:
         container = tk.Frame(self.root, bg=BG)
         container.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         self._editor_container = container
+        self._build_outline_panel(container)
 
         self._editor_font = tkfont.Font(family="Consolas", size=13)
 
@@ -1357,6 +1364,8 @@ class ChromeMixin:
         root.bind("<Control-Shift-E>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_EMOTION))
         root.bind("<Control-Shift-R>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_ECHO))
         root.bind("<Control-Shift-M>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_PACING))
+        root.bind("<Control-Shift-O>", lambda _e: self._toggle_outline_panel())
+        root.bind("<Control-Shift-o>", lambda _e: self._toggle_outline_panel())
         root.bind("<Control-f>",       lambda _e: self.show_find_dialog())
         root.bind("<Control-h>",       lambda _e: self.show_find_dialog(show_replace=True))
         # Bind inline formatting directly on self.text so Tk's built-in Text bindings
@@ -1477,6 +1486,22 @@ class ChromeMixin:
             )
             st.map(
                 "Ngram.Treeview",
+                background=[("selected", pal["accent"])],
+                foreground=[("selected", pal["bg"])],
+            )
+            st.configure(
+                "Outline.Treeview",
+                background=pal["bg"],
+                fieldbackground=pal["bg"],
+                foreground=pal["text"],
+            )
+            st.configure(
+                "Outline.Treeview.Heading",
+                background=pal["bg_overlay"],
+                foreground=pal["text"],
+            )
+            st.map(
+                "Outline.Treeview",
                 background=[("selected", pal["accent"])],
                 foreground=[("selected", pal["bg"])],
             )

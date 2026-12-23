@@ -1,0 +1,283 @@
+"""outline_panel.py — Collapsible Manuscript Outline / Binder Sidebar (#35)."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+from typing import Any
+
+from editorial_config import ACCENT, BG, BG_OVERLAY, BG_SURFACE, EDITOR_MODE_OFF, TEXT, TEXT_SUBTLE
+from outline_subsystem import OutlineNode, attach_hit_counts, parse_manuscript_outline
+
+
+class OutlinePanelMixin:
+    """Collapsible left-hand Manuscript Outline sidebar."""
+
+    def _build_outline_panel(self, container: tk.Frame) -> None:
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_surface = p.get("bg_surface", BG_SURFACE)
+        bg_overlay = p.get("bg_overlay", BG_OVERLAY)
+        fg_text = p.get("text", TEXT)
+        fg_subtle = p.get("text_subtle", TEXT_SUBTLE)
+        accent = p.get("accent", ACCENT)
+        bg_main = p.get("bg", BG)
+
+        self._outline_visible: bool = False
+        self._outline_nodes: list[OutlineNode] = []
+        self._outline_item_to_node: dict[str, OutlineNode] = {}
+
+        self._outline_panel = tk.Frame(container, bg=bg_surface, width=250)
+        self._outline_panel.pack_propagate(False)
+
+        header = tk.Frame(self._outline_panel, bg=bg_surface)
+        header.pack(fill=tk.X, padx=8, pady=(8, 4))
+
+        self._outline_title = tk.Label(
+            header,
+            text="Outline",
+            bg=bg_surface,
+            fg=fg_text,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        )
+        self._outline_title.pack(side=tk.LEFT)
+
+        self._outline_close_btn = tk.Button(
+            header,
+            text="×",
+            command=self._hide_outline_panel,
+            bg=bg_overlay,
+            fg=fg_text,
+            activebackground=accent,
+            activeforeground=bg_main,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self._outline_close_btn.pack(side=tk.RIGHT)
+
+        self._outline_refresh_btn = tk.Button(
+            header,
+            text="↻",
+            command=self._refresh_outline_panel,
+            bg=bg_overlay,
+            fg=fg_text,
+            activebackground=accent,
+            activeforeground=bg_main,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self._outline_refresh_btn.pack(side=tk.RIGHT, padx=(0, 4))
+
+        style = ttk.Style()
+        style.configure(
+            "Outline.Treeview",
+            background=bg_main,
+            foreground=fg_text,
+            fieldbackground=bg_main,
+            borderwidth=0,
+            rowheight=24,
+            font=("Segoe UI", 9),
+        )
+        style.configure(
+            "Outline.Treeview.Heading",
+            background=bg_overlay,
+            foreground=fg_text,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+        )
+        style.map(
+            "Outline.Treeview",
+            background=[("selected", accent)],
+            foreground=[("selected", bg_main)],
+        )
+
+        tree_host = tk.Frame(self._outline_panel, bg=bg_surface)
+        tree_host.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
+
+        self._outline_tree = ttk.Treeview(
+            tree_host,
+            columns=("words", "hits"),
+            show="tree headings",
+            style="Outline.Treeview",
+            selectmode="browse",
+        )
+        self._outline_tree.heading("#0", text="Section", anchor="w")
+        self._outline_tree.heading("words", text="Words", anchor="e")
+        self._outline_tree.heading("hits", text="Hits", anchor="e")
+        self._outline_tree.column("#0", width=135, anchor="w", stretch=True)
+        self._outline_tree.column("words", width=52, anchor="e", stretch=False)
+        self._outline_tree.column("hits", width=40, anchor="e", stretch=False)
+
+        yscroll = ttk.Scrollbar(tree_host, orient="vertical", command=self._outline_tree.yview)
+        self._outline_tree.configure(yscrollcommand=yscroll.set)
+        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self._outline_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self._outline_tree.bind("<<TreeviewSelect>>", self._on_outline_select)
+        self._outline_tree.bind("<Return>", self._on_outline_select)
+
+        self._outline_status_label = tk.Label(
+            self._outline_panel,
+            text="",
+            bg=bg_surface,
+            fg=fg_subtle,
+            font=("Segoe UI", 8),
+            anchor="w",
+            padx=8,
+            pady=4,
+        )
+        self._outline_status_label.pack(fill=tk.X, side=tk.BOTTOM)
+
+    def _toggle_outline_panel(self) -> None:
+        if getattr(self, "_outline_visible", False):
+            self._hide_outline_panel()
+        else:
+            self._show_outline_panel()
+
+    def _show_outline_panel(self) -> None:
+        if not hasattr(self, "_outline_panel"):
+            return
+        if not self._outline_visible:
+            # Pack before the leftmost visible left-side widget
+            anchor_widget = None
+            for cand in (
+                getattr(self, "_density", None),
+                getattr(self, "_quote_dots", None),
+                getattr(self, "_pacing_lane", None),
+                getattr(self, "_lineno", None),
+                getattr(self, "text", None),
+            ):
+                if cand is not None and cand.winfo_manager() == "pack":
+                    anchor_widget = cand
+                    break
+            if anchor_widget is not None:
+                self._outline_panel.pack(side=tk.LEFT, fill=tk.Y, before=anchor_widget)
+            else:
+                self._outline_panel.pack(side=tk.LEFT, fill=tk.Y)
+            self._outline_visible = True
+        self._refresh_outline_panel()
+
+    def _hide_outline_panel(self) -> None:
+        if getattr(self, "_outline_visible", False) and hasattr(self, "_outline_panel"):
+            self._outline_panel.pack_forget()
+            self._outline_visible = False
+
+    def _collect_docx_heading_lines(self) -> dict[int, int]:
+        """Extract 1-based line numbers tagged with doc_h1 / doc_h2 / doc_h3."""
+        heading_lines: dict[int, int] = {}
+        if not hasattr(self, "text"):
+            return heading_lines
+        for tag, lvl in (("doc_h1", 1), ("doc_h2", 2), ("doc_h3", 3)):
+            try:
+                ranges = self.text.tag_ranges(tag)
+            except tk.TclError:
+                continue
+            for i in range(0, len(ranges), 2):
+                line_no = int(str(ranges[i]).split(".")[0])
+                if line_no not in heading_lines or lvl < heading_lines[line_no]:
+                    heading_lines[line_no] = lvl
+        return heading_lines
+
+    def _collect_active_mode_hit_offsets(self) -> list[int]:
+        """Gather character start offsets for the currently active analysis mode (if any)."""
+        mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+        if mode == EDITOR_MODE_OFF:
+            return []
+        offsets: list[int] = []
+        # Check the active mode's hit lists
+        if getattr(self, "filter_active", False):
+            for bucket in getattr(self, "_filter_hits", {}).values():
+                offsets.extend(s for s, _ in bucket)
+        elif getattr(self, "_weak_mod_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_weak_mod_hits", []))
+        elif getattr(self, "_emotion_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_emotion_hits", []))
+        elif getattr(self, "_echo_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_echo_hits", []))
+        elif getattr(self, "_dialogue_tag_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_dialogue_tag_hits", []))
+        elif getattr(self, "_punct_active", False):
+            for bucket in getattr(self, "_punct_hits", {}).values():
+                offsets.extend(s for s, _ in bucket)
+        elif getattr(self, "_arch_active", False):
+            offsets.extend(item[0] for item in getattr(self, "_arch_hits", []))
+        elif getattr(self, "_consistency_active", False):
+            offsets.extend(item[0] for item in getattr(self, "_consistency_hits", []))
+        elif getattr(self, "_cliche_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_cliche_hits", []))
+        elif getattr(self, "_redundancy_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_redundancy_hits", []))
+        elif getattr(self, "_passive_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_passive_hits", []))
+        elif getattr(self, "_crutch_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_crutch_hits", []))
+        elif getattr(self, "_sticky_active", False):
+            offsets.extend(item[0] for item in getattr(self, "_sticky_hits", []))
+        return offsets
+
+    def _refresh_outline_panel(self) -> list[OutlineNode]:
+        """Re-parse the manuscript outline and populate the sidebar tree."""
+        if not hasattr(self, "text"):
+            return []
+        content = self.text.get("1.0", "end-1c")
+        heading_lines = self._collect_docx_heading_lines()
+        nodes = parse_manuscript_outline(content, heading_lines=heading_lines)
+        mode_active = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != EDITOR_MODE_OFF
+        if mode_active:
+            attach_hit_counts(nodes, self._collect_active_mode_hit_offsets())
+        self._outline_nodes = nodes
+
+        if not hasattr(self, "_outline_tree"):
+            return nodes
+
+        self._outline_tree.delete(*self._outline_tree.get_children())
+        self._outline_item_to_node.clear()
+
+        if not nodes:
+            self._outline_status_label.config(text="No chapters or scene breaks detected.")
+            return nodes
+
+        parent_stack: list[tuple[int, str]] = []  # [(level, item_id)]
+        for node in nodes:
+            while parent_stack and parent_stack[-1][0] >= node.level:
+                parent_stack.pop()
+            parent_id = parent_stack[-1][1] if parent_stack else ""
+            words_str = f"{node.word_count:,}"
+            hits_str = str(node.hit_count) if mode_active else "—"
+            item_id = self._outline_tree.insert(
+                parent_id,
+                "end",
+                text=node.title,
+                values=(words_str, hits_str),
+                open=True,
+            )
+            self._outline_item_to_node[item_id] = node
+            parent_stack.append((node.level, item_id))
+
+        ch_count = sum(1 for n in nodes if n.kind in ("part", "chapter", "heading"))
+        sc_count = sum(1 for n in nodes if n.kind == "scene")
+        self._outline_status_label.config(text=f"{ch_count} headings · {sc_count} scene breaks")
+        return nodes
+
+    def _on_outline_select(self, _event: Any = None) -> None:
+        if not hasattr(self, "_outline_tree"):
+            return
+        sel = self._outline_tree.selection()
+        if not sel:
+            return
+        node = self._outline_item_to_node.get(sel[0])
+        if node is None:
+            return
+        target = f"{node.line_index}.0"
+        self.text.mark_set("insert", target)
+        self.text.see(target)
+        self.text.focus_set()
+        self._update_status()

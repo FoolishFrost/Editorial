@@ -32,4 +32,4 @@ jobs:
 
       - name: Run pytest suite
         run: |
-          xvfb-run -a pytest tests/ -q -k "not test_fuzzy_proper_noun_uses_pov_names_without_dictionary_false_positives"
+          xvfb-run -a python -m pytest tests/ -q -k "not test_fuzzy_proper_noun_uses_pov_names_without_dictionary_false_positives"

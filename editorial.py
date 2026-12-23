@@ -172,6 +172,7 @@ from editorial_ui.ngram_panel import NgramPanelMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
 from editorial_ui.chrome import ChromeMixin
+from theme_manager import THEME_DARK, THEME_SYSTEM, get_theme_manager
 
 
 class EditorialApp(
@@ -378,6 +379,9 @@ class EditorialApp(
             EDITOR_MODE_REDUNDANCY: self._redundancy_ignore_dialogue_var,
         }
         self._settings_path = self._get_settings_path()
+        self._theme_manager = get_theme_manager()
+        self._theme_var = tk.StringVar(value=THEME_SYSTEM)
+        self._applied_theme_name: str = THEME_DARK
         self._autosave = AutosaveSubsystem(os.path.join(os.path.dirname(self._settings_path), "autosave"))
         self._autosave_job: str | None = None
         self._load_user_settings()
@@ -402,6 +406,7 @@ class EditorialApp(
         self._build_toolbar()
         self._build_statusbar()
         self._build_editor()
+        self.apply_theme(self._theme_var.get(), persist=False)
         self._bind_shortcuts()
         self.root.bind("<Configure>", self._on_root_configure)
         self._update_status()

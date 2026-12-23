@@ -1995,6 +1995,10 @@ class ModeRunnerMixin:
         sticky_ignore_dialogue = data.get("sticky_ignore_dialogue", True)
         self._sticky_ignore_dialogue_var.set(bool(sticky_ignore_dialogue))
 
+        saved_theme = data.get("theme")
+        if isinstance(saved_theme, str) and hasattr(self, "_theme_var"):
+            self._theme_var.set(saved_theme)
+
         recent_raw = data.get("recent_files", [])
         if isinstance(recent_raw, list):
             seen_norm: set[str] = set()
@@ -2033,6 +2037,7 @@ class ModeRunnerMixin:
                 "sticky_min_words": int(self._sticky_min_words),
                 "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
                 "highlight_word_confusions": bool(self._highlight_word_confusions),
+                "theme": self._theme_var.get() if hasattr(self, "_theme_var") else "system",
                 "recent_files": list(self._recent_files[:10]),
             }
             with open(self._settings_path, "w", encoding="utf-8") as fh:

@@ -73,6 +73,7 @@ from editorial_config import (
 from editorial_ui._compat import messagebox
 from editorial_ui.tooltip import ToolTip
 from spellcheck_subsystem import SpellcheckSubsystem, _write_spellchecker_dictionary_file
+from theme_manager import THEME_CHOICES, THEMES
 
 _SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -215,6 +216,17 @@ class ChromeMixin:
         vm.add_checkbutton(label="Show Document Highlights",
                    variable=self._show_doc_highlights_var,
                    command=self._refresh_doc_highlight_visibility)
+        vm.add_separator()
+        thm = tk.Menu(vm, **cfg)
+        for t_label, t_id in THEME_CHOICES:
+            thm.add_radiobutton(
+                label=t_label,
+                variable=self._theme_var,
+                value=t_id,
+                command=lambda tid=t_id: self.apply_theme(tid),
+            )
+        vm.add_cascade(label="Theme", menu=thm)
+        self._theme_menu = thm
         vm.add_separator()
         vm.add_command(label="Zoom In",  command=self._zoom_in,  accelerator="Ctrl+=")
         vm.add_command(label="Zoom Out", command=self._zoom_out, accelerator="Ctrl+-")
@@ -383,7 +395,7 @@ class ChromeMixin:
         hm.add_command(label="About Editorial", command=self.show_about_dialog)
         bar.add_cascade(label="Help", menu=hm)
 
-        self._menus: list[tk.Menu] = [fm, em, fmtm, vm, pm, tm, hm]
+        self._menus: list[tk.Menu] = [fm, em, fmtm, vm, thm, pm, tm, hm]
         self._tools_menu = tm
 
         self.root.config(menu=bar)
@@ -1393,6 +1405,196 @@ class ChromeMixin:
         self._update_density_viewport()
         self._update_pacing_viewport()
 
+
+    def apply_theme(self, choice: str, *, persist: bool = True) -> None:
+        """Apply System (Auto), Dark, Light, Sepia, or High-Contrast theme live without restart (#33)."""
+        old_resolved = getattr(self, "_applied_theme_name", "dark")
+        old_pal = THEMES.get(old_resolved, THEMES["dark"])
+        pal = self._theme_manager.set_theme(choice)
+        new_resolved = self._theme_manager.resolved
+        self._theme_var.set(self._theme_manager.choice)
+        self._applied_theme_name = new_resolved
+
+        color_map = {
+            old_pal["bg"].lower(): pal["bg"],
+            old_pal["bg_surface"].lower(): pal["bg_surface"],
+            old_pal["bg_overlay"].lower(): pal["bg_overlay"],
+            old_pal["status_bg"].lower(): pal["status_bg"],
+            old_pal["text"].lower(): pal["text"],
+            old_pal["text_subtle"].lower(): pal["text_subtle"],
+            old_pal["accent"].lower(): pal["accent"],
+        }
+
+        def _remap(val: object) -> str | None:
+            if not isinstance(val, str):
+                return None
+            return color_map.get(val.lower())
+
+        def _walk(widget: tk.Misc) -> None:
+            if widget is getattr(self, "text", None):
+                return
+            for opt in ("bg", "fg", "activebackground", "activeforeground", "selectcolor", "troughcolor", "insertbackground"):
+                try:
+                    cur = widget.cget(opt)
+                except Exception:
+                    continue
+                mapped = _remap(cur)
+                if mapped is not None:
+                    try:
+                        widget.configure(**{opt: mapped})
+                    except Exception:
+                        pass
+            for child in widget.winfo_children():
+                _walk(child)
+
+        try:
+            self.root.configure(bg=pal["bg"])
+            _walk(self.root)
+        except Exception:
+            pass
+
+        # Menus
+        for m in getattr(self, "_menus", ()):
+            try:
+                m.configure(
+                    bg=pal["bg_surface"],
+                    fg=pal["text"],
+                    activebackground=pal["accent"],
+                    activeforeground=pal["bg"],
+                    selectcolor=pal["text"],
+                )
+            except Exception:
+                pass
+
+        # ttk Styles (N-gram Treeview & Comboboxes)
+        try:
+            st = getattr(self, "_ngram_style", None) or ttk.Style(self.root)
+            st.configure(
+                "Ngram.Treeview",
+                background=pal["bg"],
+                fieldbackground=pal["bg"],
+                foreground=pal["text"],
+            )
+            st.map(
+                "Ngram.Treeview",
+                background=[("selected", pal["accent"])],
+                foreground=[("selected", pal["bg"])],
+            )
+            st.configure(
+                "TCombobox",
+                fieldbackground=pal["bg_overlay"],
+                background=pal["bg_overlay"],
+                foreground=pal["text"],
+            )
+        except Exception:
+            pass
+
+        # Editor text widget (preserve Formatted View paper page when active)
+        if hasattr(self, "text"):
+            is_fmt = bool(self._formatted_view_var.get()) if hasattr(self, "_formatted_view_var") else False
+            if not is_fmt:
+                self.text.config(
+                    bg=pal["bg"],
+                    fg=pal["text"],
+                    insertbackground=pal["accent"],
+                    selectbackground=pal["sel_bg"],
+                    selectforeground=pal["sel_fg"],
+                )
+            # Re-theme all 15 analysis mode tags
+            tag_styles = {
+                "filter_red": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
+                "filter_yellow": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
+                "weak_mod": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "punct_quote": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
+                "punct_dash": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
+                "punct_ellipsis": dict(foreground=pal["white_fg"], background=pal["white_bg"]),
+                "punct_loud": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
+                "dtag_said_adverb": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "dtag_action_verb": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
+                "dtag_missing_comma": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
+                "dtag_period_before_tag": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
+                "dtag_cap_error": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
+                "dtag_inverted": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "emotion_hit": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
+                "echo_hit": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
+                "cliche_hit": dict(foreground=pal["cliche_fg"], background=pal["cliche_bg"]),
+                "redundancy_hit": dict(foreground=pal["redundancy_fg"], background=pal["redundancy_bg"]),
+                "passive_hit": dict(foreground=pal["passive_fg"], background=pal["passive_bg"]),
+                "crutch_hit": dict(foreground=pal["crutch_fg"], background=pal["crutch_bg"]),
+                "sticky_mild": dict(foreground=pal["sticky_mild_fg"], background=pal["sticky_mild_bg"]),
+                "sticky_heavy": dict(foreground=pal["sticky_heavy_fg"], background=pal["sticky_heavy_bg"]),
+                "consistency_hit": dict(foreground=pal["cons_min_fg"], background=pal["cons_min_bg"]),
+                "consistency_focus_majority": dict(foreground=pal["cons_maj_fg"], background=pal["cons_maj_bg"]),
+                "consistency_focus_minority": dict(foreground=pal["cons_min_fg"], background=pal["cons_min_bg"]),
+                "misspelled": dict(underline=True, underlinefg=pal["spell_fg"], foreground=pal["spell_fg"]),
+                "word_confusion": dict(underline=True, underlinefg=pal["conf_fg"], foreground=pal["conf_fg"]),
+                "ngram_hit": dict(foreground=pal["ngram_fg"], background=pal["ngram_bg"]),
+                "find_match": dict(background=pal["find_bg"]),
+            }
+            for tname, cfg_kw in tag_styles.items():
+                try:
+                    self.text.tag_configure(tname, **cfg_kw)
+                except tk.TclError:
+                    pass
+            for p_tag, p_fg, p_bg in pal["pacing"]:
+                try:
+                    self.text.tag_configure(p_tag, foreground=p_fg, background=p_bg)
+                except tk.TclError:
+                    pass
+            for a_tag, a_bg, a_fg in pal["arch"]:
+                for suffix in ("", "_stacked"):
+                    try:
+                        self.text.tag_configure(a_tag + suffix, background=a_bg, foreground=a_fg)
+                    except tk.TclError:
+                        pass
+
+        # Update indicator subsystem palette
+        if hasattr(self, "_indicators") and hasattr(self._indicators, "colors"):
+            self._indicators.colors.update({
+                "ACCENT": pal["accent"],
+                "BG_OVERLAY": pal["bg_overlay"],
+                "PURPLE_BG": pal["purple_bg"],
+                "BLUE_FG": pal["blue_fg"],
+                "WHITE_FG": pal["white_fg"],
+                "RED_FG": pal["red_fg"],
+                "ORANGE_FG": pal["orange_fg"],
+            })
+
+        if hasattr(self, "_lineno"):
+            try:
+                self._lineno.configure(bg=pal["bg_surface"])
+                self._redraw_lineno()
+            except Exception:
+                pass
+        if hasattr(self, "_density"):
+            try:
+                self._density.configure(bg=pal["bg_surface"])
+                self._request_density_redraw()
+            except Exception:
+                pass
+        if hasattr(self, "_quote_dots"):
+            try:
+                self._quote_dots.configure(bg=pal["bg_surface"])
+            except Exception:
+                pass
+        if hasattr(self, "_pacing_lane"):
+            try:
+                self._pacing_lane.configure(bg=pal["bg_surface"])
+            except Exception:
+                pass
+        if hasattr(self, "_statusbar"):
+            try:
+                self._statusbar.configure(bg=pal["status_bg"])
+                for child in self._statusbar.winfo_children():
+                    try:
+                        child.configure(bg=pal["status_bg"])
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        if persist:
+            self._save_user_settings()
 
     def _on_text_configure(self, _event=None) -> None:
         if self._resize_in_progress:

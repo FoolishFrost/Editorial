@@ -846,12 +846,15 @@ class FormattingViewMixin:
                 spacing3=5,
             )
         else:
+            from theme_manager import get_active_palette
+
+            pal = get_active_palette()
             self.text.config(
-                bg=BG,
-                fg=TEXT,
-                insertbackground=ACCENT,
-                selectbackground=ACCENT,
-                selectforeground=BG,
+                bg=pal["bg"],
+                fg=pal["text"],
+                insertbackground=pal["accent"],
+                selectbackground=pal["sel_bg"],
+                selectforeground=pal["sel_fg"],
                 padx=22,
                 pady=14,
                 spacing1=3,

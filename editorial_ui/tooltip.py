@@ -21,12 +21,15 @@ class ToolTip:
         self.tip = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
+        from theme_manager import get_active_palette
+
+        pal = get_active_palette()
         label = tk.Label(
             tw,
             text=self.text,
             justify=tk.LEFT,
-            background="#313244",
-            foreground="#cdd6f4",
+            background=pal["bg_overlay"],
+            foreground=pal["text"],
             relief=tk.SOLID,
             borderwidth=1,
             font=("Segoe UI", 9),

@@ -40,8 +40,6 @@ _SKIP_DESTINATIONS: frozenset[str] = frozenset(
         "colortbl",
         "stylesheet",
         "info",
-        "pict",
-        "object",
         "header",
         "headerl",
         "headerr",
@@ -68,6 +66,15 @@ _SKIP_DESTINATIONS: frozenset[str] = frozenset(
         "bkmkend",
     }
 )
+
+# Inline RTF groups whose raw RTF payload is preserved verbatim as an atomic pill
+_PRESERVE_RAW_GROUPS: dict[str, tuple[str, str]] = {
+    "pict": ("image", "Image"),
+    "shppict": ("image", "Image"),
+    "NeXTGraphic": ("image", "Image"),
+    "object": ("object", "RTF Object"),
+    "Scrv_annot": ("object", "Scrivener Note"),
+}
 
 
 def _nearest_highlight_tag(rgb: tuple[int, int, int]) -> str:
@@ -282,9 +289,23 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
             if j < n and raw_rtf[j] == "\\":
                 # Check for \* ignorable destination or known header table
                 if j + 1 < n and raw_rtf[j + 1] == "*":
+                    m_star = re.match(r"\\\*\\([a-zA-Z_]+)", raw_rtf[j:])
+                    if m_star and m_star.group(1) in _PRESERVE_RAW_GROUPS:
+                        p_kind, p_label = _PRESERVE_RAW_GROUPS[m_star.group(1)]
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        cur_inline_objs.append(
+                            InlineObjectMarker(
+                                offset=len(cur_chars),
+                                kind=p_kind,
+                                label=p_label,
+                                detail="{" + inner + "}",
+                            )
+                        )
+                        i = next_i
+                        continue
                     _, i = _extract_balanced_group(raw_rtf, i)
                     continue
-                m_dest = re.match(r"\\([a-zA-Z]+)", raw_rtf[j:])
+                m_dest = re.match(r"\\([a-zA-Z_]+)", raw_rtf[j:])
                 if m_dest:
                     dest = m_dest.group(1)
                     if dest == "fonttbl":
@@ -309,6 +330,19 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                                 detail=fn_plain,
                             )
                         )
+                        continue
+                    if dest in _PRESERVE_RAW_GROUPS:
+                        p_kind, p_label = _PRESERVE_RAW_GROUPS[dest]
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        cur_inline_objs.append(
+                            InlineObjectMarker(
+                                offset=len(cur_chars),
+                                kind=p_kind,
+                                label=p_label,
+                                detail="{" + inner + "}",
+                            )
+                        )
+                        i = next_i
                         continue
                     if dest in _SKIP_DESTINATIONS:
                         _, i = _extract_balanced_group(raw_rtf, i)
@@ -619,11 +653,11 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         if p.spacing_after_px:
             p_ctrl.append(f"\\sa{p.spacing_after_px * 15}")
 
-        # Preserve inline footnotes and page breaks at their exact character offsets
+        # Preserve inline footnotes, page breaks, and verbatim RTF images/objects/Scrivener annotations
         inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
         extra_cuts: list[int] = []
         for m in p.inline_objects:
-            if m.kind in ("footnote", "page_break"):
+            if m.kind in ("footnote", "page_break", "image", "object"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
@@ -638,6 +672,8 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
+                elif m.kind in ("image", "object") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
+                    bits.append(m.detail)
             return "".join(bits)
 
         runs = _split_text_into_styled_runs(p.text, p.spans, extra_cuts=extra_cuts)

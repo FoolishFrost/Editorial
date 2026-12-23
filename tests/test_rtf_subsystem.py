@@ -132,3 +132,30 @@ def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicod
     assert h_paras[0].text == "Visit Example Site today."
     assert "HYPERLINK" not in h_paras[0].text
     assert any(t == "fmt_underline" for _, _, t in h_paras[0].spans)
+
+    # 3. Embedded RTF image ({\pict ...}) and Scrivener inline annotation ({\*\Scrv_annot ...}) survive edit verbatim!
+    media_rtf = (
+        r"{\rtf1\ansi\deff0\pard Before "
+        r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}"
+        r" middle "
+        r"{\*\Scrv_annot\color={\R=1.0}\text=Check map scale}"
+        r" after.}"
+    )
+    m_path = str(tmp_path / "scriv_media.rtf")
+    with open(m_path, "w", encoding="ascii") as fh:
+        fh.write(media_rtf)
+    msess, mparas = RtfSession.load(m_path)
+    assert mparas[0].text == "Before  middle  after."
+    assert any(m.kind == "image" and "89504e470d0a1a0a" in m.detail for m in mparas[0].inline_objects)
+    assert any(m.kind == "object" and "Scrv_annot" in m.detail for m in mparas[0].inline_objects)
+
+    # Edit prose around the preserved image + Scrivener annotation and re-save
+    mparas[0] = ParagraphLoadData(
+        text="Before revised middle after.",
+        spans=mparas[0].spans,
+        inline_objects=mparas[0].inline_objects,
+    )
+    msess.save(m_path, mparas)
+    saved_raw = open(m_path, "r", encoding="ascii").read()
+    assert r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}" in saved_raw
+    assert r"{\*\Scrv_annot\color={\R=1.0}\text=Check map scale}" in saved_raw

@@ -756,7 +756,7 @@ class FormattingViewMixin:
         self._update_title_dirty()
 
     def _show_text_color_menu(self) -> None:
-        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+        menu = tk.Menu(self.root, **self._menu_theme_kwargs())
         options = [
             ("Default (Auto)", "",       TEXT),
             ("Red",            "C0392B", "#C0392B"),
@@ -1189,7 +1189,7 @@ class FormattingViewMixin:
                 pills_by_line.setdefault(ln, []).append((0, f"{l_marker} ", "list_marker", None))
         for ln, markers in self._doc_inline_objects.items():
             for m in markers:
-                if m.kind == "scriv_tag":
+                if m.kind in ("scriv_tag", "scriv_fn_start", "scriv_fn_end"):
                     continue
                 pills_by_line.setdefault(ln, []).append((m.offset, m.label, m.kind, m))
         for blk in self._doc_block_objects:
@@ -1409,7 +1409,7 @@ class FormattingViewMixin:
         self._toggle_doc_highlight(hl_tag)
 
     def _show_highlight_color_menu(self) -> None:
-        menu = tk.Menu(self.root, tearoff=0, bg=BG_SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground=BG)
+        menu = tk.Menu(self.root, **self._menu_theme_kwargs())
         color_options = [
             ("Yellow", "doc_hl_yellow", "#f9e2af"),
             ("Cyan",   "doc_hl_cyan",   "#89dceb"),

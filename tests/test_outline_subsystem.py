@@ -80,7 +80,13 @@ def test_outline_sidebar_toggle_and_navigation():
         )
         app._show_outline_panel()
         assert app._outline_visible is True
+        assert app._outline_sash.winfo_manager() == "pack"
         assert len(app._outline_nodes) == 3
+
+        # Resizing the left panel via sash width setter clamps and updates frame width
+        assert app._set_outline_panel_width(420) == 420
+        assert int(app._outline_panel.cget("width")) == 420
+        assert app._set_outline_panel_width(50) == app._outline_min_width
 
         # Select the last item (Chapter 2) and verify cursor jumps to line 5
         items = list(app._outline_item_to_node.items())
@@ -91,6 +97,7 @@ def test_outline_sidebar_toggle_and_navigation():
 
         app._hide_outline_panel()
         assert app._outline_visible is False
+        assert app._outline_sash.winfo_manager() == ""
     finally:
         root.destroy()
 

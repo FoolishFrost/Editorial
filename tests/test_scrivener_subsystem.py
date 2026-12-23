@@ -200,3 +200,167 @@ def test_scrivener_seamless_scrivenings_edit_save_and_cross_scene_modes(tmp_path
         assert "harbor pilot" in app.text.get("1.0", "end-1c")
     finally:
         root.destroy()
+
+
+def test_scrivener_in_memory_buffer_binder_switching_and_save_as(tmp_path, monkeypatch):
+    """Switching Binder views keeps unsaved edits in memory with zero prompts; Save & Save As work cleanly."""
+    scriv_dir, uuids = _create_sample_scriv3_project(tmp_path)
+    orig_s1_1_path = os.path.join(scriv_dir, "Files", "Data", uuids["s1_1"], "content.rtf")
+    orig_s2_1_path = os.path.join(scriv_dir, "Files", "Data", uuids["s2_1"], "content.rtf")
+    orig_s1_1_bytes = open(orig_s1_1_path, "rb").read()
+    orig_s2_1_bytes = open(orig_s2_1_path, "rb").read()
+
+    # Fail test immediately if switching Binder nodes triggers an unsaved-changes discard prompt!
+    def _unexpected_prompt(*_a, **_kw):
+        raise AssertionError("Binder navigation should buffer edits in memory without prompting!")
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        assert app._open_scrivener_project_path(scriv_dir) is True
+
+        monkeypatch.setattr("editorial.messagebox.askyesnocancel", _unexpected_prompt)
+
+        # 1. Switch to Scene 1.1 and edit it without saving to disk
+        assert app._switch_scrivener_binder_node(uuids["s1_1"]) is True
+        app.text.insert("1.end", " Buffered edit in scene one.")
+        assert app._has_unsaved_changes() is True
+
+        # 2. Switch to Scene 2.1 -> NO prompt, Scene 1.1 stays buffered in memory, disk untouched!
+        assert app._switch_scrivener_binder_node(uuids["s2_1"]) is True
+        assert uuids["s1_1"] in app._scrivener_project.dirty_scene_uuids()
+        assert app._has_unsaved_changes() is True
+        assert "*" in app.root.title()
+        assert open(orig_s1_1_path, "rb").read() == orig_s1_1_bytes
+
+        # 3. Edit Scene 2.1 too, then switch back to Manuscript root -> BOTH unsaved edits appear!
+        app.text.insert("1.end", " Buffered edit in scene two.")
+        assert app._switch_scrivener_binder_node(uuids["draft"]) is True
+        stitched = app.text.get("1.0", "end-1c")
+        assert "Buffered edit in scene one." in stitched
+        assert "Buffered edit in scene two." in stitched
+        assert app._scrivener_project.dirty_scene_uuids() == {uuids["s1_1"], uuids["s2_1"]}
+
+        # 4. Save Scrivener Project As -> copies to brand-new .scriv, saves both edits there, leaves original untouched!
+        dest_scriv = str(tmp_path / "StormChronicles_Copy.scriv")
+        monkeypatch.setattr("editorial.filedialog.asksaveasfilename", lambda **_kw: dest_scriv)
+        assert app.save_file_as() is True
+
+        # Original .scriv project on disk is still 100% untouched byte-for-byte
+        assert open(orig_s1_1_path, "rb").read() == orig_s1_1_bytes
+        assert open(orig_s2_1_path, "rb").read() == orig_s2_1_bytes
+
+        # New .scriv project has renamed .scrivx, both buffered edits, and synced search.indexes
+        assert os.path.isfile(os.path.join(dest_scriv, "StormChronicles_Copy.scrivx"))
+        assert not os.path.isfile(os.path.join(dest_scriv, "StormChronicles.scrivx"))
+        new_s1_1 = open(os.path.join(dest_scriv, "Files", "Data", uuids["s1_1"], "content.rtf"), "r", encoding="ascii").read()
+        new_s2_1 = open(os.path.join(dest_scriv, "Files", "Data", uuids["s2_1"], "content.rtf"), "r", encoding="ascii").read()
+        assert "Buffered edit in scene one." in new_s1_1
+        assert "Buffered edit in scene two." in new_s2_1
+        assert app._scrivener_project.project_name == "StormChronicles_Copy"
+        assert app._has_unsaved_changes() is False
+
+        # 5. Now edit in the new project, switch to an untouched scene, and save via Ctrl+S
+        assert app._switch_scrivener_binder_node(uuids["s1_1"]) is True
+        app.text.insert("1.end", " Second pass edit.")
+        assert app._switch_scrivener_binder_node(uuids["s1_2"]) is True
+        assert app._has_unsaved_changes() is True
+        assert app.save_scrivener_project() is True
+        assert app._has_unsaved_changes() is False
+        new_s1_1_after = open(os.path.join(dest_scriv, "Files", "Data", uuids["s1_1"], "content.rtf"), "r", encoding="ascii").read()
+        assert "Second pass edit." in new_s1_1_after
+    finally:
+        root.destroy()
+
+
+def test_scrivener_inspector_comments_round_trip_and_untitled_previews(tmp_path):
+    """Editorial Notes in .scriv save as native Scrivener 3 Inspector Comments (content.comments + scrivcmt://),
+    NOT inline Word {\\*\\annotation} bubbles, preserve Inspector Footnotes, and untitled scenes preview prose."""
+    scriv_dir, uuids = _create_sample_scriv3_project(tmp_path)
+
+    # Make Scene 1.2 untitled in .scrivx so we verify opening-line preview in Binder
+    scrivx_path = os.path.join(scriv_dir, "StormChronicles.scrivx")
+    scrivx_txt = open(scrivx_path, "r", encoding="utf-8").read()
+    scrivx_txt = scrivx_txt.replace("<Title>Scene 1.2: Pier</Title>", "<Title></Title>")
+    open(scrivx_path, "w", encoding="utf-8").write(scrivx_txt)
+
+    # Seed Scene 2.1 with an authentic Scrivener 3 Inspector Comment + Inspector Footnote
+    fn_id = "A348AFB7-1B42-450B-89FE-BD1FDCD850AD"
+    cmt_id = "2FFFACDA-921B-4399-A2DF-ADF968C16E77"
+    s2_dir = os.path.join(scriv_dir, "Files", "Data", uuids["s2_1"])
+    open(os.path.join(s2_dir, "content.rtf"), "w", encoding="ascii").write(
+        r'{\rtf1\ansi\deff0\pard Across the '
+        r'{\field{\*\fldinst HYPERLINK "scrivcmt://' + cmt_id + r'"}{\fldrslt grey water}}'
+        r', a {\field{\*\fldinst HYPERLINK "scrivcmt://' + fn_id + r'"}{\fldrslt lantern}} flickered brightly.}'
+    )
+    open(os.path.join(s2_dir, "content.comments"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Comments Version="1.0">\n'
+        f'    <Comment ID="{cmt_id}" Collapsed="No" Color="0.996078 0.964706 0.737255">'
+        r'<![CDATA[{\rtf1\ansi\deff0\pard Check water color.}]]></Comment>' + "\n"
+        f'    <Comment ID="{fn_id}" Footnote="Yes" Collapsed="No">'
+        r'<![CDATA[{\rtf1\ansi\deff0\pard Historical oil lamp note.}]]></Comment>' + "\n"
+        '</Comments>\n'
+    )
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        assert app._open_scrivener_project_path(scriv_dir) is True
+
+        # 1. Untitled Scene 1.2 displays its opening-line preview instead of "(Untitled)"
+        s1_2_item = app._scrivener_project.items_by_uuid[uuids["s1_2"]]
+        assert s1_2_item.is_untitled is True
+        assert s1_2_item.title.startswith("Elena checked her compass")
+
+        # 2. Switch to Scene 2.1 -> existing Scrivener Inspector Comment loads as Editorial Note!
+        assert app._switch_scrivener_binder_node(uuids["s2_1"]) is True
+        loaded_notes = list(app._doc_notes.values())
+        assert any(n.get("text") == "Check water color." for n in loaded_notes)
+
+        # 3. Switch to Scene 1.2 and attach a brand-new Editorial Note to "Elena"
+        assert app._switch_scrivener_binder_node(uuids["s1_2"]) is True
+        app._attach_note_to_range("1.0", "1.5", "Editorial Inspector Note!")
+        assert app.save_scrivener_project() is True
+
+        # Verify Scene 1.2 RTF uses scrivcmt:// (NOT inline {\*\annotation}) and wrote content.comments XML!
+        s1_2_dir = os.path.join(scriv_dir, "Files", "Data", uuids["s1_2"])
+        s1_2_rtf = open(os.path.join(s1_2_dir, "content.rtf"), "r", encoding="ascii").read()
+        assert 'HYPERLINK "scrivcmt://' in s1_2_rtf
+        assert r"{\*\annotation" not in s1_2_rtf
+        s1_2_cmt_path = os.path.join(s1_2_dir, "content.comments")
+        assert os.path.isfile(s1_2_cmt_path)
+        ctree = ET.parse(s1_2_cmt_path)
+        c_elems = ctree.getroot().findall(".//Comment")
+        assert len(c_elems) == 1
+        assert "Editorial Inspector Note!" in (c_elems[0].text or "")
+        new_cid = c_elems[0].attrib["ID"]
+        assert f'scrivcmt://{new_cid}' in s1_2_rtf
+
+        # Verify search.indexes <Comments> was synced too
+        stree = ET.parse(os.path.join(scriv_dir, "Files", "search.indexes"))
+        s1_2_idx_doc = next(d for d in stree.getroot().findall(".//Document") if d.attrib.get("ID") == uuids["s1_2"])
+        assert "Editorial Inspector Note!" in (s1_2_idx_doc.find("Comments").text or "")
+
+        # 4. Edit Scene 2.1 and save -> BOTH the existing Inspector Comment AND Inspector Footnote survive!
+        assert app._switch_scrivener_binder_node(uuids["s2_1"]) is True
+        app.text.insert("1.end", " Distant thunder rolled.")
+        assert app.save_scrivener_project() is True
+        s2_rtf_after = open(os.path.join(s2_dir, "content.rtf"), "r", encoding="ascii").read()
+        assert f'scrivcmt://{cmt_id}' in s2_rtf_after
+        assert f'scrivcmt://{fn_id}' in s2_rtf_after
+        s2_cmt_xml = open(os.path.join(s2_dir, "content.comments"), "r", encoding="utf-8").read()
+        assert 'Footnote="Yes"' in s2_cmt_xml
+        assert "Historical oil lamp note." in s2_cmt_xml
+        assert "Check water color." in s2_cmt_xml
+
+        # 5. Reopen project from disk -> Scene 1.2's new Inspector Comment round-trips cleanly back into Editorial!
+        assert app._open_scrivener_project_path(scriv_dir) is True
+        assert app._switch_scrivener_binder_node(uuids["s1_2"]) is True
+        assert any(n.get("text") == "Editorial Inspector Note!" for n in app._doc_notes.values())
+    finally:
+        root.destroy()

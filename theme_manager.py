@@ -46,11 +46,17 @@ THEMES: dict[str, dict[str, Any]] = {
         "bg_overlay": "#313244",
         "status_bg": "#11111b",
         "text": "#cdd6f4",
-        "text_subtle": "#6c7086",
+        "text_subtle": "#a6adc8",
         "accent": "#89b4fa",
         "sel_bg": "#313244",
         "sel_fg": "#cdd6f4",
         "find_bg": "#45475a",
+        "menu_bg": "#e6e9ef",
+        "menu_fg": "#1e1e2e",
+        "menu_active_bg": "#89b4fa",
+        "menu_active_fg": "#11111b",
+        "menu_disabled_fg": "#6c6f85",
+        "menu_select_color": "#1e1e2e",
         "red_fg": "#f38ba8",
         "red_bg": "#3d1520",
         "green_fg": "#a6e3a1",
@@ -107,11 +113,17 @@ THEMES: dict[str, dict[str, Any]] = {
         "bg_overlay": "#e2e8f0",
         "status_bg": "#e2e8f0",
         "text": "#1e293b",
-        "text_subtle": "#64748b",
+        "text_subtle": "#475569",
         "accent": "#2563eb",
         "sel_bg": "#bfdbfe",
         "sel_fg": "#0f172a",
         "find_bg": "#fde047",
+        "menu_bg": "#f8fafc",
+        "menu_fg": "#0f172a",
+        "menu_active_bg": "#bfdbfe",
+        "menu_active_fg": "#0f172a",
+        "menu_disabled_fg": "#64748b",
+        "menu_select_color": "#0f172a",
         "red_fg": "#991b1b",
         "red_bg": "#fee2e2",
         "green_fg": "#166534",
@@ -168,11 +180,17 @@ THEMES: dict[str, dict[str, Any]] = {
         "bg_overlay": "#e0d3b8",
         "status_bg": "#e4d8bf",
         "text": "#3b2f22",
-        "text_subtle": "#7a6852",
+        "text_subtle": "#6b5a46",
         "accent": "#9a5b13",
         "sel_bg": "#dfd0b0",
         "sel_fg": "#2b2116",
         "find_bg": "#f5d76e",
+        "menu_bg": "#efe6d2",
+        "menu_fg": "#2b2116",
+        "menu_active_bg": "#d4b483",
+        "menu_active_fg": "#1f170e",
+        "menu_disabled_fg": "#7a6852",
+        "menu_select_color": "#2b2116",
         "red_fg": "#8c1d18",
         "red_bg": "#f4d6d2",
         "green_fg": "#245530",
@@ -230,11 +248,17 @@ THEMES: dict[str, dict[str, Any]] = {
         "bg_overlay": "#2a2a2a",
         "status_bg": "#0a0a0a",
         "text": "#ffffff",
-        "text_subtle": "#c8c8c8",
+        "text_subtle": "#d4d4d4",
         "accent": "#56b4e9",
         "sel_bg": "#0072b2",
         "sel_fg": "#ffffff",
         "find_bg": "#f0e442",
+        "menu_bg": "#ffffff",
+        "menu_fg": "#000000",
+        "menu_active_bg": "#56b4e9",
+        "menu_active_fg": "#000000",
+        "menu_disabled_fg": "#595959",
+        "menu_select_color": "#000000",
         "red_fg": "#ffffff",
         "red_bg": "#b53700",          # Okabe-Ito vermilion (safe vs blue/yellow)
         "green_fg": "#000000",
@@ -324,3 +348,32 @@ def get_theme_manager() -> ThemeManager:
 
 def get_active_palette() -> dict[str, Any]:
     return _ACTIVE_MANAGER.palette
+
+
+def get_menu_colors(palette: dict[str, Any] | None = None, *, platform: str | None = None) -> dict[str, str]:
+    """Return high-contrast tk.Menu kwargs safe for Win32 owner-drawn arrows/checkmarks.
+
+    On Windows, Tk 8.6 draws submenu cascade arrows (DFCS_MENUARROW) and check/radio
+    indicators in solid black via Win32 DrawFrameControl, ignoring the menu's ``fg``.
+    Using a light/slate menu surface on Windows ensures arrows, checkmarks, and labels
+    stay legible both hovered and unhovered while matching the native Windows menubar.
+    """
+    pal = palette if palette is not None else get_active_palette()
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return {
+            "bg": pal.get("menu_bg", "#e6e9ef"),
+            "fg": pal.get("menu_fg", "#1e1e2e"),
+            "activebackground": pal.get("menu_active_bg", pal["accent"]),
+            "activeforeground": pal.get("menu_active_fg", "#11111b"),
+            "disabledforeground": pal.get("menu_disabled_fg", "#6c6f85"),
+            "selectcolor": pal.get("menu_select_color", "#1e1e2e"),
+        }
+    return {
+        "bg": pal["bg_surface"],
+        "fg": pal["text"],
+        "activebackground": pal["accent"],
+        "activeforeground": pal["bg"],
+        "disabledforeground": pal["text_subtle"],
+        "selectcolor": pal["text"],
+    }

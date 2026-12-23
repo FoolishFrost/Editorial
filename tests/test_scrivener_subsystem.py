@@ -28,7 +28,7 @@ def _create_sample_scriv3_project(tmp_path) -> tuple[str, dict[str, str]]:
 
     scenes_rtf = {
         uuids["s1_1"]: (
-            r"{\rtf1\ansi\deff0\pard The {\b gray} mist rolled very slowly over the harbor."
+            r"{\rtf1\ansi\deff0\pard <$Scr_Ps::0><$Scr_H::2>The {\b gray} mist rolled very slowly over the harbor.<!$Scr_H::2><!$Scr_Ps::0>"
             r"{\*\Scrv_annot\color={\R=1.0}\text=Check harbor mood}}"
         ),
         uuids["s1_2"]: r"{\rtf1\ansi\deff0\pard Elena checked her compass at the pier.}",
@@ -136,10 +136,12 @@ def test_scrivener_seamless_scrivenings_edit_save_and_cross_scene_modes(tmp_path
         # Scene 1.2 was untouched -> bytes completely untouched on disk
         assert open(s1_2_rtf_path, "rb").read() == s1_2_orig_bytes
 
-        # Scene 1.1 saved with 2 paragraphs AND preserved its Scrivener inline annotation verbatim
+        # Scene 1.1 saved with 2 paragraphs AND preserved its Scrivener inline annotation + <$Scr_H::2> tags verbatim
         s1_1_raw = open(os.path.join(scriv_dir, "Files", "Data", uuids["s1_1"], "content.rtf"), "r", encoding="ascii").read()
         assert "A cold wind blew off the bay." in s1_1_raw
         assert r"{\*\Scrv_annot\color={\R=1.0}\text=Check harbor mood}" in s1_1_raw
+        assert "<$Scr_H::2>" in s1_1_raw and "<!$Scr_H::2>" in s1_1_raw
+        assert "<$Scr_" not in full_text and "<!$Scr_" not in full_text
 
         # Scene 2.1 saved with edited text
         s2_1_raw = open(os.path.join(scriv_dir, "Files", "Data", uuids["s2_1"], "content.rtf"), "r", encoding="ascii").read()

@@ -207,6 +207,81 @@ def _extract_balanced_group(src: str, start_brace: int) -> tuple[str, int]:
     return src[start_brace + 1 :], n
 
 
+# Scrivener 3 inline style/heading markers embedded inside content.rtf text:
+# e.g. <$Scr_Ps::0>, <!$Scr_Ps::0>, <$Scr_H::2>, <!$Scr_H::2>, <$Scr_Cs::0>, <!$Scr_Cs::0>
+_SCRIV_INLINE_TAG_RE = re.compile(r"<!?\$Scr_[A-Za-z0-9_]+(?:::[^>]*)?>")
+
+
+def _strip_scriv_inline_tags(
+    txt: str,
+    spans: list[tuple[int, int, str]],
+    notes: list[DocxNote],
+    inline_objs: list[InlineObjectMarker],
+) -> tuple[str, list[tuple[int, int, str]], list[DocxNote], list[InlineObjectMarker], int]:
+    """Strip Scrivener 3 <$Scr_*> tags from visible prose into invisible scriv_tag markers and shift offsets."""
+    if "<$Scr_" not in txt and "<!$Scr_" not in txt:
+        return txt, spans, notes, inline_objs, 0
+    matches = list(_SCRIV_INLINE_TAG_RE.finditer(txt))
+    if not matches:
+        return txt, spans, notes, inline_objs, 0
+
+    # Build raw_index -> clean_index map (length len(txt) + 1)
+    idx_map: list[int] = [0] * (len(txt) + 1)
+    clean_parts: list[str] = []
+    extra_markers: list[InlineObjectMarker] = []
+    heading_level = 0
+    cur_raw = 0
+    cur_clean = 0
+
+    for m in matches:
+        ms, me = m.start(), m.end()
+        # Copy visible text before this tag
+        if ms > cur_raw:
+            seg = txt[cur_raw:ms]
+            clean_parts.append(seg)
+            for k in range(ms - cur_raw):
+                idx_map[cur_raw + k] = cur_clean + k
+            cur_clean += ms - cur_raw
+        # Map all positions inside the stripped tag to cur_clean
+        for k in range(ms, me):
+            idx_map[k] = cur_clean
+        tag_str = m.group(0)
+        extra_markers.append(InlineObjectMarker(offset=cur_clean, kind="scriv_tag", label="", detail=tag_str))
+        hm = re.match(r"<\$Scr_H::(\d+)>", tag_str)
+        if hm:
+            lvl = int(hm.group(1))
+            if 1 <= lvl <= 3:
+                heading_level = lvl
+        cur_raw = me
+
+    if cur_raw < len(txt):
+        seg = txt[cur_raw:]
+        clean_parts.append(seg)
+        for k in range(len(txt) - cur_raw):
+            idx_map[cur_raw + k] = cur_clean + k
+        cur_clean += len(txt) - cur_raw
+    idx_map[len(txt)] = cur_clean
+
+    clean_txt = "".join(clean_parts)
+    new_spans = [(idx_map[s], idx_map[e], t) for s, e, t in spans if idx_map[e] > idx_map[s]]
+    new_notes = [
+        DocxNote(start=idx_map[n.start], end=idx_map[n.end], text=n.text, author=n.author)
+        for n in notes
+        if idx_map[n.end] > idx_map[n.start]
+    ]
+    new_inlines = [
+        InlineObjectMarker(
+            offset=idx_map[min(len(txt), max(0, obj.offset))],
+            kind=obj.kind,
+            label=obj.label,
+            ref_id=obj.ref_id,
+            detail=obj.detail,
+        )
+        for obj in inline_objs
+    ] + extra_markers
+    return clean_txt, new_spans, new_notes, new_inlines, heading_level
+
+
 def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
     """Parse an RTF 1.x string into Editorial ParagraphLoadData objects."""
     if not raw_rtf or not raw_rtf.lstrip().startswith("{\\rtf"):
@@ -240,14 +315,18 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
         nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
         nonlocal open_atn_starts, last_atn_range
         txt = "".join(cur_chars)
-        norm = _normalize_spans(cur_spans, len(txt))
+        txt, adj_spans, adj_notes, adj_inlines, h_lvl = _strip_scriv_inline_tags(
+            txt, cur_spans, cur_notes, list(cur_inline_objs)
+        )
+        norm = _normalize_spans(adj_spans, len(txt))
         paragraphs.append(
             ParagraphLoadData(
                 text=txt,
                 spans=norm,
                 align=cur_align,
-                notes=list(cur_notes),
-                inline_objects=list(cur_inline_objs),
+                heading_level=h_lvl,
+                notes=adj_notes,
+                inline_objects=adj_inlines,
                 indent_left_px=cur_li_px,
                 indent_right_px=cur_ri_px,
                 indent_first_px=cur_fi_px,
@@ -741,7 +820,7 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         note_ends_at: dict[int, list[tuple[int, DocxNote]]] = {}
         extra_cuts: list[int] = []
         for m in p.inline_objects:
-            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note"):
+            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note", "scriv_tag"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
@@ -768,6 +847,8 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
+                elif m.kind == "scriv_tag" and m.detail:
+                    bits.append(m.detail)
                 elif m.kind in ("image", "object", "scriv_note") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
                     bits.append(m.detail)
             for aid in note_starts_at.pop(pos, []):

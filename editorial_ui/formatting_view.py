@@ -1189,6 +1189,8 @@ class FormattingViewMixin:
                 pills_by_line.setdefault(ln, []).append((0, f"{l_marker} ", "list_marker", None))
         for ln, markers in self._doc_inline_objects.items():
             for m in markers:
+                if m.kind == "scriv_tag":
+                    continue
                 pills_by_line.setdefault(ln, []).append((m.offset, m.label, m.kind, m))
         for blk in self._doc_block_objects:
             target_ln = max(1, blk.after_para_index + 1)

@@ -1,0 +1,97 @@
+"""Tests for RTF load, atomic verified save, backup, and Formatted View parity."""
+
+import os
+import tkinter as tk
+
+from editorial import EditorialApp
+from rtf_subsystem import RtfSession, parse_rtf_to_paragraphs
+
+
+def test_rtf_parse_scrivener_style_formatting_unicode_and_footnotes(tmp_path):
+    sample_rtf = (
+        r"{\rtf1\ansi\ansicpg1252\deff0"
+        r"{\fonttbl{\f0\fnil Georgia;}{\f1\fnil Times New Roman;}}"
+        r"{\colortbl;\red192\green57\blue43;\red255\green255\blue0;}"
+        r"{\*\expandedcolortbl;;}"
+        r"{\info{\author Jane}}"
+        r"\pard\qc{\b\fs32 Chapter One}\par"
+        r"\pard\ql\fi360{\f1\fs24 \ldblquote Hello,\rdblquote  she said\emdash{\i softly}{\footnote See draft note.}.}\par"
+        r"\pard{\cf1\highlight2 Alert!} caf\u233? world."
+        r"}"
+    )
+    src = str(tmp_path / "scene.rtf")
+    with open(src, "w", encoding="ascii") as fh:
+        fh.write(sample_rtf)
+
+    sess, paras = RtfSession.load(src)
+    assert len(paras) == 3
+
+    # Paragraph 0: centered, bold, 16pt
+    assert paras[0].text == "Chapter One"
+    assert paras[0].align == "center"
+    assert any(t == "fmt_bold" for _, _, t in paras[0].spans)
+    assert any(t == "fmt_size_16" for _, _, t in paras[0].spans)
+
+    # Paragraph 1: smart quotes, em-dash, italic, Times New Roman, footnote pill, first-line indent
+    assert "\u201cHello,\u201d" in paras[1].text
+    assert "\u2014" in paras[1].text
+    assert paras[1].indent_first_px == 24
+    assert any(t == "fmt_italic" for _, _, t in paras[1].spans)
+    assert any(t == "fmt_font_Times_New_Roman" for _, _, t in paras[1].spans)
+    assert len(paras[1].inline_objects) == 1
+    assert paras[1].inline_objects[0].kind == "footnote"
+    assert "See draft note." in paras[1].inline_objects[0].detail
+
+    # Paragraph 2: text color, yellow highlight, Unicode café
+    assert "caf\u00e9" in paras[2].text
+    assert any(t == "fmt_color_C0392B" for _, _, t in paras[2].spans)
+    assert any(t == "doc_hl_yellow" for _, _, t in paras[2].spans)
+
+    # Atomic save + rolling backup + round-trip verification
+    backup_dir = str(tmp_path / "backups")
+    bak = sess.save(src, paras, backup_dir=backup_dir)
+    assert bak is not None and os.path.exists(bak)
+
+    _, reloaded = RtfSession.load(src)
+    assert [p.text for p in reloaded] == [p.text for p in paras]
+    assert reloaded[0].align == "center"
+    assert any(t == "fmt_bold" for _, _, t in reloaded[0].spans)
+    assert any(t == "fmt_italic" for _, _, t in reloaded[1].spans)
+    assert any(t == "doc_hl_yellow" for _, _, t in reloaded[2].spans)
+
+
+def test_rtf_gui_open_edit_and_save_round_trip(tmp_path):
+    sample_rtf = (
+        r"{\rtf1\ansi\ansicpg1252\deff0"
+        r"{\fonttbl{\f0\fnil Georgia;}}"
+        r"{\colortbl;\red255\green255\blue0;}"
+        r"\pard First {\b bold} line.\par"
+        r"\pard Second {\i italic} line."
+        r"}"
+    )
+    src = str(tmp_path / "manuscript.rtf")
+    with open(src, "w", encoding="ascii") as fh:
+        fh.write(sample_rtf)
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        app._open_file_path(src)
+        assert app._rtf_session is not None
+        assert app.text.get("1.0", "end-1c") == "First bold line.\nSecond italic line."
+
+        # Edit line 2 and save back to .rtf
+        app.text.insert("2.end", " Edited.")
+        assert app._write(src) is True
+        assert not app.text.edit_modified()
+
+        # Re-open from disk and verify edits + formatting survived cleanly
+        _, reloaded = RtfSession.load(src)
+        assert reloaded[0].text == "First bold line."
+        assert reloaded[1].text == "Second italic line. Edited."
+        assert any(t == "fmt_bold" for _, _, t in reloaded[0].spans)
+        assert any(t == "fmt_italic" for _, _, t in reloaded[1].spans)
+    finally:
+        root.destroy()

@@ -12,6 +12,7 @@ from tkinter import ttk
 from typing import Any
 
 from docx_subsystem import DocxSession, ParagraphLoadData
+from rtf_subsystem import RtfSession
 from editorial_config import (
     APP_NAME,
     BG_SURFACE,
@@ -54,6 +55,7 @@ class FileIOMixin:
             return
         self._autosave.clear_snapshot(self.current_file)
         self._docx_session = None
+        self._rtf_session = None
         self.text.delete("1.0", tk.END)
         self._clear_document_format_tags()
         self._clear_pacing_highlights()
@@ -73,8 +75,9 @@ class FileIOMixin:
         if not self._confirm_discard():
             return
         path = filedialog.askopenfilename(
-            filetypes=[("Documents",      "*.docx *.txt *.md"),
+            filetypes=[("Documents",      "*.docx *.rtf *.txt *.md"),
                        ("Word Document",  "*.docx"),
+                       ("Rich Text Format", "*.rtf"),
                        ("Text files",     "*.txt"),
                        ("Markdown",       "*.md"),
                        ("All files",      "*.*")])
@@ -142,15 +145,25 @@ class FileIOMixin:
         self._recent_menu.add_command(label="Clear Recent Files", command=self._clear_recent_files)
 
     def _open_file_path(self, path: str) -> None:
-        is_docx = path.lower().endswith(".docx")
+        lower = path.lower()
+        is_docx = lower.endswith(".docx")
+        is_rtf = lower.endswith(".rtf")
         docx_session: DocxSession | None = None
-        docx_paragraphs: list[ParagraphLoadData] | None = None
+        rtf_session: RtfSession | None = None
+        rich_paragraphs: list[ParagraphLoadData] | None = None
         if is_docx:
             try:
-                docx_session, docx_paragraphs = DocxSession.load(path)
-                content = "\n".join(p.text for p in docx_paragraphs)
+                docx_session, rich_paragraphs = DocxSession.load(path)
+                content = "\n".join(p.text for p in rich_paragraphs)
             except Exception as exc:
                 messagebox.showerror("Open Error", f"Could not open Word document:\n{exc}")
+                return
+        elif is_rtf:
+            try:
+                rtf_session, rich_paragraphs = RtfSession.load(path)
+                content = "\n".join(p.text for p in rich_paragraphs)
+            except Exception as exc:
+                messagebox.showerror("Open Error", f"Could not open Rich Text document:\n{exc}")
                 return
         else:
             try:
@@ -172,15 +185,16 @@ class FileIOMixin:
             if restore:
                 content = str(recovery["content"])
                 restored_from_autosave = True
-                docx_paragraphs = None  # recovered plain text supersedes loaded runs
+                rich_paragraphs = None  # recovered plain text supersedes loaded runs
             else:
                 self._autosave.clear_snapshot(path)
 
         self._docx_session = docx_session
+        self._rtf_session = rtf_session
         self.text.delete("1.0", tk.END)
         self._clear_document_format_tags()
-        if docx_paragraphs is not None:
-            self._apply_docx_paragraphs_to_editor(docx_paragraphs)
+        if rich_paragraphs is not None:
+            self._apply_docx_paragraphs_to_editor(rich_paragraphs)
         else:
             self.text.insert("1.0", content)
         self._clear_pacing_highlights()
@@ -764,19 +778,32 @@ class FileIOMixin:
         is_docx = self._docx_session is not None or (
             bool(self.current_file) and self.current_file.lower().endswith(".docx")
         )
+        is_rtf = getattr(self, "_rtf_session", None) is not None or (
+            bool(self.current_file) and self.current_file.lower().endswith(".rtf")
+        )
         if is_docx:
             filetypes = [
-                ("Word Document", "*.docx"),
-                ("Text files",    "*.txt"),
-                ("Markdown",      "*.md"),
-                ("All files",     "*.*"),
+                ("Word Document",    "*.docx"),
+                ("Rich Text Format", "*.rtf"),
+                ("Text files",       "*.txt"),
+                ("Markdown",         "*.md"),
+                ("All files",        "*.*"),
+            ]
+        elif is_rtf:
+            filetypes = [
+                ("Rich Text Format", "*.rtf"),
+                ("Word Document",    "*.docx"),
+                ("Text files",       "*.txt"),
+                ("Markdown",         "*.md"),
+                ("All files",        "*.*"),
             ]
         else:
             filetypes = [
-                ("Text files",    "*.txt"),
-                ("Word Document", "*.docx"),
-                ("Markdown",      "*.md"),
-                ("All files",     "*.*"),
+                ("Text files",       "*.txt"),
+                ("Word Document",    "*.docx"),
+                ("Rich Text Format", "*.rtf"),
+                ("Markdown",         "*.md"),
+                ("All files",        "*.*"),
             ]
 
         dlg_kwargs: dict[str, object] = {
@@ -799,15 +826,16 @@ class FileIOMixin:
         selected_type = type_var.get().strip()
         type_to_ext = {
             "Word Document": ".docx",
+            "Rich Text Format": ".rtf",
             "Text files": ".txt",
             "Markdown": ".md",
         }
         wanted_ext = type_to_ext.get(selected_type)
         if wanted_ext and not path.lower().endswith(wanted_ext):
             base, cur_ext = os.path.splitext(path)
-            # If user clicked an existing .txt/.md/.docx to grab its name and switched Save as type,
+            # If user clicked an existing .txt/.md/.docx/.rtf to grab its name and switched Save as type,
             # replace the old extension with the newly chosen format's extension.
-            if cur_ext.lower() in (".txt", ".md", ".docx", ""):
+            if cur_ext.lower() in (".txt", ".md", ".docx", ".rtf", ""):
                 new_path = base + wanted_ext
                 if os.path.exists(new_path) and os.path.abspath(new_path) != os.path.abspath(path):
                     if not messagebox.askyesno(
@@ -1019,6 +1047,14 @@ class FileIOMixin:
                 backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
                 session.save(path, paragraphs, backup_dir=backup_dir)
                 self._docx_session = session
+                self._rtf_session = None
+            elif path.lower().endswith(".rtf"):
+                paragraphs = self._collect_paragraphs_from_editor()
+                session = getattr(self, "_rtf_session", None) or RtfSession.create_new()
+                backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
+                session.save(path, paragraphs, backup_dir=backup_dir)
+                self._rtf_session = session
+                self._docx_session = None
             else:
                 content = self.text.get("1.0", "end-1c")
                 tmp_path = path + ".tmp"

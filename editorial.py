@@ -205,6 +205,7 @@ class EditorialApp(
         self.current_file: str | None = None
         self._doc_title_name: str = "Untitled"
         self._docx_session: DocxSession | None = None
+        self._rtf_session: Any | None = None
         self._formatted_view_var = tk.BooleanVar(value=False)
         self._show_doc_highlights_var = tk.BooleanVar(value=True)
         self._active_highlight_tag: str = "doc_hl_yellow"

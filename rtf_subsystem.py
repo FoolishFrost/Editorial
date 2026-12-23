@@ -1,0 +1,717 @@
+"""rtf_subsystem.py — Non-destructive RTF load, atomic verified save, and rolling backup."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from docx_subsystem import (
+    COLOR_TAG_PREFIX,
+    FONT_TAG_PREFIX,
+    SIZE_TAG_PREFIX,
+    InlineObjectMarker,
+    ParagraphLoadData,
+    _backup_original_file,
+    _normalize_spans,
+    _split_text_into_styled_runs,
+    decode_color_tag,
+    decode_font_tag,
+    decode_size_tag,
+    encode_color_tag,
+    encode_font_tag,
+    encode_size_tag,
+)
+
+# Reference RGBs for mapping RTF \highlightN / \cbN colors to Editorial's 5 highlight tags
+_HL_RGB_MAP: dict[str, tuple[int, int, int]] = {
+    "doc_hl_yellow": (255, 255, 0),
+    "doc_hl_cyan": (0, 255, 255),
+    "doc_hl_green": (0, 255, 0),
+    "doc_hl_pink": (255, 105, 180),
+    "doc_hl_gray": (192, 192, 192),
+}
+
+# Destinations whose entire group content is metadata/non-prose and must be skipped
+_SKIP_DESTINATIONS: frozenset[str] = frozenset(
+    {
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "object",
+        "header",
+        "headerl",
+        "headerr",
+        "headerf",
+        "footer",
+        "footerl",
+        "footerr",
+        "footerf",
+        "listtable",
+        "listoverridetable",
+        "revtbl",
+        "rsidtbl",
+        "generator",
+        "mmathPr",
+        "xmlnstbl",
+        "themedata",
+        "colorschememapping",
+        "latentstyles",
+        "datastore",
+        "fldinst",
+        "expandedcolortbl",
+        "cocoartf",
+        "bkmkstart",
+        "bkmkend",
+    }
+)
+
+
+def _nearest_highlight_tag(rgb: tuple[int, int, int]) -> str:
+    r, g, b = rgb
+    best_tag = "doc_hl_yellow"
+    best_dist = 10**9
+    for tag, (hr, hg, hb) in _HL_RGB_MAP.items():
+        d = (r - hr) ** 2 + (g - hg) ** 2 + (b - hb) ** 2
+        if d < best_dist:
+            best_dist = d
+            best_tag = tag
+    return best_tag
+
+
+def _hex_to_rgb(hex_rgb: str) -> tuple[int, int, int]:
+    h = hex_rgb.strip().lstrip("#")
+    if len(h) != 6:
+        return (0, 0, 0)
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return (0, 0, 0)
+
+
+def _parse_fonttbl(group_text: str) -> dict[int, str]:
+    fonts: dict[int, str] = {}
+    for fnum, rest in re.findall(r"\\f(\d+)([^{};]*);", group_text):
+        cleaned = re.sub(r"\\[a-zA-Z]+-?\d*\s?", "", rest).strip()
+        if cleaned:
+            fonts[int(fnum)] = cleaned
+    return fonts
+
+
+def _parse_colortbl(group_text: str) -> dict[int, tuple[int, int, int] | None]:
+    """Parse RTF \\colortbl into {1-based index: (r, g, b) or None for auto}."""
+    colors: dict[int, tuple[int, int, int] | None] = {0: None}
+    # Strip leading \colortbl
+    body = re.sub(r"^\\colortbl\b\s*", "", group_text.strip())
+    entries = body.split(";")
+    idx = 0
+    for entry in entries[:-1]:  # trailing empty after last ';'
+        rm = re.search(r"\\red(\d+)", entry)
+        gm = re.search(r"\\green(\d+)", entry)
+        bm = re.search(r"\\blue(\d+)", entry)
+        if rm and gm and bm:
+            colors[idx] = (int(rm.group(1)), int(gm.group(1)), int(bm.group(1)))
+        else:
+            colors[idx] = None
+        idx += 1
+    return colors
+
+
+@dataclass
+class _RtfState:
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    smallcaps: bool = False
+    caps: bool = False
+    super_script: bool = False
+    sub_script: bool = False
+    font_id: int | None = None
+    font_size_pt: int | None = None
+    color_id: int = 0
+    highlight_id: int = 0
+    uc: int = 1
+    skip: bool = False
+    in_footnote: bool = False
+
+    def copy(self) -> "_RtfState":
+        return _RtfState(
+            bold=self.bold,
+            italic=self.italic,
+            underline=self.underline,
+            strike=self.strike,
+            smallcaps=self.smallcaps,
+            caps=self.caps,
+            super_script=self.super_script,
+            sub_script=self.sub_script,
+            font_id=self.font_id,
+            font_size_pt=self.font_size_pt,
+            color_id=self.color_id,
+            highlight_id=self.highlight_id,
+            uc=self.uc,
+            skip=self.skip,
+            in_footnote=self.in_footnote,
+        )
+
+
+def _extract_balanced_group(src: str, start_brace: int) -> tuple[str, int]:
+    """Given index of '{', return (inner_text, index_after_matching_'}')."""
+    depth = 0
+    i = start_brace
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start_brace + 1 : i], i + 1
+        i += 1
+    return src[start_brace + 1 :], n
+
+
+def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
+    """Parse an RTF 1.x string into Editorial ParagraphLoadData objects."""
+    if not raw_rtf or not raw_rtf.lstrip().startswith("{\\rtf"):
+        raise ValueError("Invalid RTF file: missing {\\rtf header.")
+
+    # Detect ANSI codepage (default Windows cp1252)
+    cp_match = re.search(r"\\ansicpg(\d+)", raw_rtf[:512])
+    codepage = f"cp{cp_match.group(1)}" if cp_match else "cp1252"
+    try:
+        b"a".decode(codepage)
+    except LookupError:
+        codepage = "cp1252"
+
+    font_table: dict[int, str] = {}
+    color_table: dict[int, tuple[int, int, int] | None] = {0: None}
+
+    paragraphs: list[ParagraphLoadData] = []
+    cur_chars: list[str] = []
+    cur_spans: list[tuple[int, int, str]] = []
+    cur_inline_objs: list[InlineObjectMarker] = []
+    cur_align: str | None = None
+    cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
+    fn_counter = 0
+
+    def _flush_paragraph() -> None:
+        nonlocal cur_chars, cur_spans, cur_inline_objs, cur_align
+        nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
+        txt = "".join(cur_chars)
+        norm = _normalize_spans(cur_spans, len(txt))
+        paragraphs.append(
+            ParagraphLoadData(
+                text=txt,
+                spans=norm,
+                align=cur_align,
+                inline_objects=list(cur_inline_objs),
+                indent_left_px=cur_li_px,
+                indent_right_px=cur_ri_px,
+                indent_first_px=cur_fi_px,
+                spacing_before_px=cur_sb_px,
+                spacing_after_px=cur_sa_px,
+            )
+        )
+        cur_chars = []
+        cur_spans = []
+        cur_inline_objs = []
+
+    def _reset_para_props() -> None:
+        nonlocal cur_align, cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
+        cur_align = None
+        cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
+
+    def _emit_text(ch_str: str, st: _RtfState) -> None:
+        if not ch_str or st.skip:
+            return
+        start = len(cur_chars)
+        for c in ch_str:
+            cur_chars.append(c)
+        end = len(cur_chars)
+        if st.bold:
+            cur_spans.append((start, end, "fmt_bold"))
+        if st.italic:
+            cur_spans.append((start, end, "fmt_italic"))
+        if st.underline:
+            cur_spans.append((start, end, "fmt_underline"))
+        if st.strike:
+            cur_spans.append((start, end, "fmt_strike"))
+        if st.smallcaps:
+            cur_spans.append((start, end, "fmt_smallcaps"))
+        if st.caps:
+            cur_spans.append((start, end, "fmt_caps"))
+        if st.super_script:
+            cur_spans.append((start, end, "fmt_super"))
+        elif st.sub_script:
+            cur_spans.append((start, end, "fmt_sub"))
+        if st.font_id is not None and st.font_id in font_table:
+            cur_spans.append((start, end, encode_font_tag(font_table[st.font_id])))
+        if st.font_size_pt is not None and 6 <= st.font_size_pt <= 72:
+            cur_spans.append((start, end, encode_size_tag(st.font_size_pt)))
+        if st.color_id and st.color_id in color_table:
+            rgb = color_table[st.color_id]
+            if rgb is not None and rgb != (0, 0, 0):
+                cur_spans.append((start, end, encode_color_tag(f"{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}")))
+        if st.highlight_id and st.highlight_id in color_table:
+            rgb = color_table[st.highlight_id]
+            if rgb is not None:
+                cur_spans.append((start, end, _nearest_highlight_tag(rgb)))
+
+    stack: list[_RtfState] = []
+    state = _RtfState()
+    i = 0
+    n = len(raw_rtf)
+    skip_chars_after_u = 0
+
+    while i < n:
+        ch = raw_rtf[i]
+        if ch == "{":
+            # Peek at destination control word immediately following '{'
+            j = i + 1
+            while j < n and raw_rtf[j] in " \r\n\t":
+                j += 1
+            if j < n and raw_rtf[j] == "\\":
+                # Check for \* ignorable destination or known header table
+                if j + 1 < n and raw_rtf[j + 1] == "*":
+                    _, i = _extract_balanced_group(raw_rtf, i)
+                    continue
+                m_dest = re.match(r"\\([a-zA-Z]+)", raw_rtf[j:])
+                if m_dest:
+                    dest = m_dest.group(1)
+                    if dest == "fonttbl":
+                        inner, i = _extract_balanced_group(raw_rtf, i)
+                        font_table.update(_parse_fonttbl(inner))
+                        continue
+                    if dest == "colortbl":
+                        inner, i = _extract_balanced_group(raw_rtf, i)
+                        color_table.update(_parse_colortbl(inner))
+                        continue
+                    if dest == "footnote":
+                        inner, i = _extract_balanced_group(raw_rtf, i)
+                        fn_counter += 1
+                        # Extract plain text inside footnote group
+                        fn_plain = re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", inner).strip()
+                        cur_inline_objs.append(
+                            InlineObjectMarker(
+                                offset=len(cur_chars),
+                                kind="footnote",
+                                label=f"FN {fn_counter}",
+                                ref_id=str(fn_counter),
+                                detail=fn_plain,
+                            )
+                        )
+                        continue
+                    if dest in _SKIP_DESTINATIONS:
+                        _, i = _extract_balanced_group(raw_rtf, i)
+                        continue
+            stack.append(state.copy())
+            i += 1
+            continue
+
+        if ch == "}":
+            if stack:
+                state = stack.pop()
+            i += 1
+            continue
+
+        if ch in "\r\n":
+            i += 1
+            continue
+
+        if ch == "\\":
+            i += 1
+            if i >= n:
+                break
+            nxt = raw_rtf[i]
+            # Control symbols
+            if nxt in ("\\", "{", "}"):
+                if skip_chars_after_u > 0:
+                    skip_chars_after_u -= 1
+                else:
+                    _emit_text(nxt, state)
+                i += 1
+                continue
+            if nxt == "~":
+                _emit_text("\u00a0", state)
+                i += 1
+                continue
+            if nxt == "-":
+                i += 1
+                continue
+            if nxt == "_":
+                _emit_text("\u2011", state)
+                i += 1
+                continue
+            if nxt == "\r" or nxt == "\n":
+                if not state.skip:
+                    _flush_paragraph()
+                i += 1
+                continue
+            if nxt == "'":
+                # Hex byte escape \'hh
+                hex_part = raw_rtf[i + 1 : i + 3]
+                i += 3
+                if skip_chars_after_u > 0:
+                    skip_chars_after_u -= 1
+                    continue
+                try:
+                    decoded = bytes([int(hex_part, 16)]).decode(codepage, errors="replace")
+                    _emit_text(decoded, state)
+                except ValueError:
+                    pass
+                continue
+            if nxt == "*":
+                state.skip = True
+                i += 1
+                continue
+
+            # Control word: letters + optional signed integer parameter + optional single space delimiter
+            m_cw = re.match(r"([a-zA-Z]+)(-?\d+)?", raw_rtf[i:])
+            if not m_cw:
+                i += 1
+                continue
+            word = m_cw.group(1)
+            param_str = m_cw.group(2)
+            param = int(param_str) if param_str is not None else None
+            i += m_cw.end()
+            if i < n and raw_rtf[i] == " ":
+                i += 1
+
+            if state.skip:
+                continue
+
+            # Handle Unicode \uN
+            if word == "u" and param is not None:
+                codepoint = param if param >= 0 else param + 65536
+                try:
+                    _emit_text(chr(codepoint), state)
+                except ValueError:
+                    pass
+                skip_chars_after_u = state.uc
+                continue
+            if word == "uc" and param is not None:
+                state.uc = max(0, param)
+                continue
+
+            # Special characters & paragraph breaks
+            if word == "par":
+                _flush_paragraph()
+                continue
+            if word == "pard":
+                _reset_para_props()
+                continue
+            if word == "tab":
+                _emit_text("\t", state)
+                continue
+            if word == "line":
+                _emit_text(" ", state)
+                continue
+            if word == "emdash":
+                _emit_text("\u2014", state)
+                continue
+            if word == "endash":
+                _emit_text("\u2013", state)
+                continue
+            if word == "lquote":
+                _emit_text("\u2018", state)
+                continue
+            if word == "rquote":
+                _emit_text("\u2019", state)
+                continue
+            if word == "ldblquote":
+                _emit_text("\u201c", state)
+                continue
+            if word == "rdblquote":
+                _emit_text("\u201d", state)
+                continue
+            if word == "bullet":
+                _emit_text("\u2022", state)
+                continue
+            if word == "page":
+                cur_inline_objs.append(
+                    InlineObjectMarker(offset=len(cur_chars), kind="page_break", label="Page Break")
+                )
+                continue
+
+            # Inline formatting toggles
+            if word == "plain":
+                state.bold = state.italic = state.underline = state.strike = False
+                state.smallcaps = state.caps = state.super_script = state.sub_script = False
+                state.color_id = 0
+                state.highlight_id = 0
+                continue
+            if word == "b":
+                state.bold = param != 0
+            elif word == "i":
+                state.italic = param != 0
+            elif word == "ul":
+                state.underline = param != 0
+            elif word == "ulnone":
+                state.underline = False
+            elif word == "strike":
+                state.strike = param != 0
+            elif word == "scaps":
+                state.smallcaps = param != 0
+            elif word == "caps":
+                state.caps = param != 0
+            elif word == "super":
+                state.super_script = True
+                state.sub_script = False
+            elif word == "sub":
+                state.sub_script = True
+                state.super_script = False
+            elif word == "nosupersub":
+                state.super_script = False
+                state.sub_script = False
+            elif word == "f" and param is not None:
+                state.font_id = param
+            elif word == "fs" and param is not None:
+                state.font_size_pt = max(6, min(72, int(round(param / 2.0))))
+            elif word == "cf" and param is not None:
+                state.color_id = param
+            elif word in ("highlight", "cb") and param is not None:
+                state.highlight_id = param
+            # Paragraph alignment & layout
+            elif word == "ql":
+                cur_align = "left"
+            elif word == "qc":
+                cur_align = "center"
+            elif word == "qr":
+                cur_align = "right"
+            elif word == "qj":
+                cur_align = "justify"
+            elif word == "li" and param is not None:
+                cur_li_px = max(0, int(round(param / 15.0)))
+            elif word == "ri" and param is not None:
+                cur_ri_px = max(0, int(round(param / 15.0)))
+            elif word == "fi" and param is not None:
+                cur_fi_px = int(round(param / 15.0))
+            elif word == "sb" and param is not None:
+                cur_sb_px = max(0, int(round(param / 15.0)))
+            elif word == "sa" and param is not None:
+                cur_sa_px = max(0, int(round(param / 15.0)))
+            continue
+
+        # Literal character
+        if skip_chars_after_u > 0:
+            skip_chars_after_u -= 1
+            i += 1
+            continue
+        _emit_text(ch, state)
+        i += 1
+
+    if cur_chars or cur_inline_objs or not paragraphs:
+        _flush_paragraph()
+    return paragraphs
+
+
+def _escape_rtf_text(text: str) -> str:
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "{":
+            out.append("\\{")
+        elif ch == "}":
+            out.append("\\}")
+        elif ch == "\t":
+            out.append("\\tab ")
+        elif 32 <= code <= 126:
+            out.append(ch)
+        elif code <= 65535:
+            signed = code if code <= 32767 else code - 65536
+            out.append(f"\\u{signed}?")
+        else:
+            # Surrogate pair for supplementary plane Unicode
+            val = code - 0x10000
+            hi = 0xD800 + (val >> 10)
+            lo = 0xDC00 + (val & 0x3FF)
+            out.append(f"\\u{hi - 65536}?\\u{lo - 65536}?")
+    return "".join(out)
+
+
+def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
+    """Serialize Editorial ParagraphLoadData objects into clean RTF 1.x."""
+    fonts: list[str] = ["Georgia"]
+    font_to_id: dict[str, int] = {"Georgia": 0}
+    colors: list[tuple[int, int, int]] = []
+    color_to_id: dict[tuple[int, int, int], int] = {}
+
+    def _reg_font(fam: str) -> int:
+        if fam not in font_to_id:
+            font_to_id[fam] = len(fonts)
+            fonts.append(fam)
+        return font_to_id[fam]
+
+    def _reg_color(rgb: tuple[int, int, int]) -> int:
+        if rgb not in color_to_id:
+            colors.append(rgb)
+            color_to_id[rgb] = len(colors)  # 1-based because colortbl entry 0 is ';' (auto)
+        return color_to_id[rgb]
+
+    # Pre-register all fonts and colors used across all paragraphs
+    for p in paragraphs:
+        for _, _, tag in p.spans:
+            if tag.startswith(FONT_TAG_PREFIX):
+                _reg_font(decode_font_tag(tag))
+            elif tag.startswith(COLOR_TAG_PREFIX):
+                _reg_color(_hex_to_rgb(decode_color_tag(tag)))
+            elif tag in _HL_RGB_MAP:
+                _reg_color(_HL_RGB_MAP[tag])
+
+    fonttbl_parts = [f"{{\\f{idx}\\fnil {fam};}}" for idx, fam in enumerate(fonts)]
+    colortbl_parts = [";"] + [f"\\red{r}\\green{g}\\blue{b};" for r, g, b in colors]
+
+    lines: list[str] = [
+        "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1",
+        "{\\fonttbl" + "".join(fonttbl_parts) + "}",
+        "{\\colortbl" + "".join(colortbl_parts) + "}",
+        "\\viewkind4\\pard\\f0\\fs24",
+    ]
+
+    align_map = {"left": "\\ql", "center": "\\qc", "right": "\\qr", "justify": "\\qj"}
+    for idx, p in enumerate(paragraphs):
+        p_ctrl = ["\\pard"]
+        if p.align in align_map:
+            p_ctrl.append(align_map[p.align])
+        if p.indent_left_px:
+            p_ctrl.append(f"\\li{p.indent_left_px * 15}")
+        if p.indent_right_px:
+            p_ctrl.append(f"\\ri{p.indent_right_px * 15}")
+        if p.indent_first_px:
+            p_ctrl.append(f"\\fi{p.indent_first_px * 15}")
+        if p.spacing_before_px:
+            p_ctrl.append(f"\\sb{p.spacing_before_px * 15}")
+        if p.spacing_after_px:
+            p_ctrl.append(f"\\sa{p.spacing_after_px * 15}")
+
+        runs = _split_text_into_styled_runs(p.text, p.spans)
+        run_parts: list[str] = []
+        for _, _, seg_text, tag_set in runs:
+            r_ctrl: list[str] = []
+            font_tag = next((t for t in tag_set if t.startswith(FONT_TAG_PREFIX)), None)
+            if font_tag:
+                r_ctrl.append(f"\\f{_reg_font(decode_font_tag(font_tag))}")
+            size_tag = next((t for t in tag_set if t.startswith(SIZE_TAG_PREFIX)), None)
+            if size_tag:
+                pt = decode_size_tag(size_tag)
+                if pt is not None:
+                    r_ctrl.append(f"\\fs{pt * 2}")
+            elif p.heading_level in (1, 2, 3):
+                h_pt = {1: 20, 2: 16, 3: 14}[p.heading_level]
+                r_ctrl.append(f"\\fs{h_pt * 2}\\b")
+            color_tag = next((t for t in tag_set if t.startswith(COLOR_TAG_PREFIX)), None)
+            if color_tag:
+                r_ctrl.append(f"\\cf{_reg_color(_hex_to_rgb(decode_color_tag(color_tag)))}")
+            for hl_tag, hl_rgb in _HL_RGB_MAP.items():
+                if hl_tag in tag_set:
+                    r_ctrl.append(f"\\highlight{_reg_color(hl_rgb)}")
+                    break
+            if "fmt_bold" in tag_set:
+                r_ctrl.append("\\b")
+            if "fmt_italic" in tag_set:
+                r_ctrl.append("\\i")
+            if "fmt_underline" in tag_set:
+                r_ctrl.append("\\ul")
+            if "fmt_strike" in tag_set:
+                r_ctrl.append("\\strike")
+            if "fmt_smallcaps" in tag_set:
+                r_ctrl.append("\\scaps")
+            if "fmt_caps" in tag_set:
+                r_ctrl.append("\\caps")
+            if "fmt_super" in tag_set:
+                r_ctrl.append("\\super")
+            elif "fmt_sub" in tag_set:
+                r_ctrl.append("\\sub")
+
+            escaped = _escape_rtf_text(seg_text)
+            if r_ctrl:
+                run_parts.append("{" + "".join(r_ctrl) + " " + escaped + "}")
+            else:
+                run_parts.append(escaped)
+
+        sep = "\\par" if idx < len(paragraphs) - 1 else ""
+        lines.append("".join(p_ctrl) + " " + "".join(run_parts) + sep)
+
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData]) -> None:
+    """Strict post-save verification mirroring _verify_saved_docx."""
+    if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
+        raise IOError("Verification failed: saved temporary .rtf is empty.")
+    with open(tmp_path, "r", encoding="ascii", errors="replace") as fh:
+        raw = fh.read()
+    reopened = parse_rtf_to_paragraphs(raw)
+    if len(reopened) != len(expected_paragraphs):
+        raise IOError(
+            f"Verification failed: RTF paragraph count mismatch "
+            f"(expected {len(expected_paragraphs)}, got {len(reopened)})."
+        )
+    expected_non_ws = sum(len("".join(p.text.split())) for p in expected_paragraphs)
+    actual_non_ws = sum(len("".join(p.text.split())) for p in reopened)
+    if expected_non_ws != actual_non_ws:
+        raise IOError(
+            f"Verification failed: RTF text integrity mismatch "
+            f"(expected {expected_non_ws} chars, got {actual_non_ws})."
+        )
+
+
+class RtfSession:
+    """Owns an open RTF document with atomic verified saves and rolling backups (mirrors DocxSession)."""
+
+    def __init__(self, source_path: str | None = None) -> None:
+        self.source_path = source_path
+        self._backed_up_paths: set[str] = set()
+
+    @classmethod
+    def load(cls, path: str) -> tuple["RtfSession", list[ParagraphLoadData]]:
+        with open(path, "r", encoding="latin-1") as fh:
+            raw = fh.read()
+        paragraphs = parse_rtf_to_paragraphs(raw)
+        return cls(source_path=path), paragraphs
+
+    @classmethod
+    def create_new(cls) -> "RtfSession":
+        return cls(source_path=None)
+
+    def save(
+        self,
+        target_path: str,
+        paragraphs: list[ParagraphLoadData],
+        backup_dir: str | None = None,
+    ) -> str | None:
+        """Atomically write RTF, verify round-trip integrity, and keep rolling backups."""
+        abs_target = os.path.abspath(target_path)
+        backup_path: str | None = None
+        if backup_dir and os.path.exists(abs_target) and abs_target not in self._backed_up_paths:
+            backup_path = _backup_original_file(abs_target, backup_dir)
+            self._backed_up_paths.add(abs_target)
+
+        rtf_payload = serialize_paragraphs_to_rtf(paragraphs)
+        tmp_path = f"{abs_target}.editorial_tmp"
+        try:
+            with open(tmp_path, "w", encoding="ascii", errors="strict") as fh:
+                fh.write(rtf_payload)
+            _verify_saved_rtf(tmp_path, paragraphs)
+            os.replace(tmp_path, abs_target)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
+
+        self.source_path = abs_target
+        return backup_path

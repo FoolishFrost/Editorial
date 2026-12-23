@@ -58,6 +58,14 @@ from editorial_config import (
     WHITE_FG,
 )
 from editorial_ui._compat import messagebox
+from presets_subsystem import (
+    delete_preset,
+    export_preset,
+    import_preset,
+    list_presets,
+    load_preset,
+    save_preset,
+)
 from filter_analyzer import (
     analyze_dialogue_mechanics,
     analyze_dialogue_tags,
@@ -523,10 +531,179 @@ class ModeRunnerMixin:
         except Exception:
             pass
 
+    def _get_presets_dir(self) -> str:
+        base = os.path.dirname(getattr(self, "_settings_path", "") or "")
+        if not base:
+            appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+            base = os.path.join(appdata, COMPANY_NAME, APP_NAME)
+        return os.path.join(base, "presets")
+
+    def _capture_preset_payload(self, name: str) -> dict[str, Any]:
+        from mode_filter_words import FILTER_LEMMAS
+        from mode_cliches import CLICHES_LIST
+        from mode_redundancies import REDUNDANCIES_LIST
+        from mode_emotion_catcher import EMOTION_WORDS
+        from mode_sticky_sentences import GLUE_WORDS_LIST
+        import mode_crutch_words
+
+        pov_names = sorted(
+            [n.strip() for n in self._pov_names_var.get().split(",") if n.strip()]
+        )
+        custom_dict = sorted(
+            list(getattr(self._spellcheck_subsystem, "custom_dict_words", set()))
+        )
+        return {
+            "name": (name or "").strip(),
+            "mode_settings": {
+                "pov_choice": self._pov_choice.get(),
+                "echo_range": int(self._echo_focus_window_words),
+                "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
+                "pacing_limit": int(self._pacing_long_words),
+                "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
+                "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
+                "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
+                "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+                "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+                "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+                "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+                "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+                "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+                "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+                "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
+                "sticky_threshold_pct": int(self._sticky_threshold_pct),
+                "sticky_min_words": int(self._sticky_min_words),
+                "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
+                "highlight_word_confusions": bool(self._highlight_word_confusions),
+            },
+            "lists": {
+                "POV Names": pov_names,
+                "Custom Dictionary": custom_dict,
+                "Filter Words": sorted(list(FILTER_LEMMAS)),
+                "Cliches": sorted(list(CLICHES_LIST)),
+                "Redundancies": sorted(list(REDUNDANCIES_LIST)),
+                "Emotion Catcher": sorted(list(EMOTION_WORDS)),
+                "Sticky Glue Words": sorted(list(GLUE_WORDS_LIST)),
+                "Crutch Words": sorted(list(mode_crutch_words.CRUTCH_WORDS_LIST)),
+                "Style Sheet": dict(getattr(self, "_style_sheet", {})),
+            },
+        }
+
+    def _apply_preset_payload(self, data: dict[str, Any], *, persist: bool = True) -> None:
+        ms = data.get("mode_settings")
+        if isinstance(ms, dict):
+            pov_choice = ms.get("pov_choice")
+            if isinstance(pov_choice, str) and pov_choice in POV_PRONOUN_MAP:
+                self._pov_choice.set(pov_choice)
+            if isinstance(ms.get("echo_range"), (int, float)):
+                int_echo = int(ms["echo_range"])
+                self._echo_focus_window_words = int_echo
+                self._echo_slider_var.set(int_echo)
+                if hasattr(self, "_echo_slider_label") and self._echo_slider_label:
+                    self._echo_slider_label.config(text=f"Echo Range: {int_echo}")
+            if "echo_ignore_pov" in ms:
+                self._echo_ignore_pov_var.set(bool(ms["echo_ignore_pov"]))
+            if isinstance(ms.get("pacing_limit"), (int, float)):
+                int_pacing = int(ms["pacing_limit"])
+                self._pacing_long_words = int_pacing
+                self._pacing_slider_var.set(int_pacing)
+            if "arch_ignore_dialogue" in ms:
+                self._arch_ignore_dialogue_var.set(bool(ms["arch_ignore_dialogue"]))
+            if "consistency_check_capitalization" in ms:
+                self._consistency_check_cap_var.set(bool(ms["consistency_check_capitalization"]))
+            if "consistency_check_fuzzy_names" in ms:
+                self._consistency_check_fuzzy_var.set(bool(ms["consistency_check_fuzzy_names"]))
+            for key, attr in (
+                ("cliche_ignore_dialogue", "_cliche_ignore_dialogue_var"),
+                ("redundancy_ignore_dialogue", "_redundancy_ignore_dialogue_var"),
+                ("crutch_ignore_dialogue", "_crutch_ignore_dialogue_var"),
+                ("filter_ignore_dialogue", "_filter_ignore_dialogue_var"),
+                ("emotion_ignore_dialogue", "_emotion_ignore_dialogue_var"),
+                ("passive_ignore_dialogue", "_passive_ignore_dialogue_var"),
+                ("weak_ignore_dialogue", "_weak_ignore_dialogue_var"),
+                ("echo_ignore_dialogue", "_echo_ignore_dialogue_var"),
+                ("sticky_ignore_dialogue", "_sticky_ignore_dialogue_var"),
+            ):
+                if key in ms and hasattr(self, attr):
+                    getattr(self, attr).set(bool(ms[key]))
+            if isinstance(ms.get("sticky_threshold_pct"), (int, float)):
+                int_sticky = max(40, min(75, int(ms["sticky_threshold_pct"])))
+                self._sticky_threshold_pct = int_sticky
+                self._sticky_slider_var.set(int_sticky)
+                if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                    self._sticky_slider_label.config(text=f"Glue \u2265 {int_sticky}%")
+            if isinstance(ms.get("sticky_min_words"), (int, float)):
+                int_mw = max(6, min(25, int(ms["sticky_min_words"])))
+                self._sticky_min_words = int_mw
+                self._sticky_min_words_var.set(int_mw)
+            if "highlight_word_confusions" in ms:
+                self._highlight_word_confusions = bool(ms["highlight_word_confusions"])
+
+        lists = data.get("lists")
+        if isinstance(lists, dict):
+            pov_names = lists.get("POV Names")
+            if isinstance(pov_names, list):
+                cleaned = sorted({str(n).strip() for n in pov_names if str(n).strip()})
+                self._pov_names_var.set(", ".join(cleaned))
+
+            style_sheet = lists.get("Style Sheet")
+            if isinstance(style_sheet, dict):
+                self._style_sheet = {str(k): str(v) for k, v in style_sheet.items()}
+
+            custom_dict = lists.get("Custom Dictionary")
+            if isinstance(custom_dict, list) and hasattr(self, "_spellcheck_subsystem"):
+                words = {str(w).strip().lower() for w in custom_dict if str(w).strip()}
+                if persist:
+                    self._spellcheck_subsystem.custom_dict_words = words
+                    self._spellcheck_subsystem.save_custom_dictionary()
+                    self._spellcheck_subsystem.reinit_spellchecker()
+                elif words:
+                    try:
+                        self._spellcheck_subsystem.spellchecker.word_frequency.load_words(list(words))
+                    except Exception:
+                        pass
+
+            if persist:
+                from analysis_utils import get_user_list_path
+                list_file_map = (
+                    ("Filter Words", "filter_words.txt", "mode_filter_words", "reload_filter_words"),
+                    ("Cliches", "cliches.txt", "mode_cliches", "reload_cliches"),
+                    ("Redundancies", "redundancies.txt", "mode_redundancies", "reload_redundancies"),
+                    ("Emotion Catcher", "emotions.txt", "mode_emotion_catcher", "reload_emotion_words"),
+                    ("Sticky Glue Words", "glue_words.txt", "mode_sticky_sentences", "reload_glue_words"),
+                    ("Crutch Words", "crutch_words.txt", "mode_crutch_words", "reload_crutch_words"),
+                )
+                import importlib
+                for key, fname, mod_name, reload_fn in list_file_map:
+                    items = lists.get(key)
+                    if isinstance(items, list):
+                        dest = get_user_list_path(fname)
+                        with open(dest, "w", encoding="utf-8") as fh:
+                            for item in items:
+                                val = str(item).strip()
+                                if val:
+                                    fh.write(f"{val}\n")
+                        mod = importlib.import_module(mod_name)
+                        getattr(mod, reload_fn)()
+
+        self._active_preset_name = str(data.get("name", "")).strip()
+        if persist:
+            self._save_user_settings()
+            self._run_active_mode_immediately()
+
+    def _apply_preset_by_name(self, name: str, *, persist: bool = True) -> bool:
+        data = load_preset(self._get_presets_dir(), name)
+        if not data:
+            return False
+        self._apply_preset_payload(data, persist=persist)
+        return True
+
     def _apply_project_settings_for_file(self, path: str) -> None:
         data = load_project_settings(path)
         if not data:
             return
+        preset_name = data.get("preset")
+        if isinstance(preset_name, str) and preset_name.strip():
+            self._apply_preset_by_name(preset_name.strip(), persist=False)
         names = data.get("pov_names")
         if isinstance(names, str):
             self._pov_names_var.set(names)
@@ -624,6 +801,9 @@ class ModeRunnerMixin:
             "sticky_min_words": int(self._sticky_min_words),
             "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
         }
+        active_preset = getattr(self, "_active_preset_name", "").strip()
+        if active_preset:
+            data["preset"] = active_preset
         save_project_settings(self.current_file, data)
 
     def _clear_dialogue_tag_highlights(self) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
-from tkinter import ttk
+from tkinter import simpledialog, ttk
 
 from editorial_config import (
     ACCENT,
@@ -16,9 +16,17 @@ from editorial_config import (
     TEXT,
     TEXT_SUBTLE,
 )
-from editorial_ui._compat import messagebox
+from editorial_ui._compat import filedialog, messagebox
 from mode_crutch_words import _DEFAULT_CRUTCH_WORDS, reload_crutch_words
 from mode_sticky_sentences import DEFAULT_STICKY_THRESHOLD_PCT, MIN_SENTENCE_WORDS
+from presets_subsystem import (
+    delete_preset,
+    export_preset,
+    import_preset,
+    list_presets,
+    load_preset,
+    save_preset,
+)
 
 
 class SettingsDialogMixin:
@@ -788,6 +796,234 @@ class SettingsDialogMixin:
             font=("Segoe UI", 9),
         )
         btn_reset_list.pack(fill=tk.X, pady=(15, 0))
+
+        # ------------------------------------------------------------- Tab 4: Presets & Rule Packs (#38)
+        tab_presets = tk.Frame(notebook, bg=BG_SURFACE, padx=16, pady=14)
+        notebook.add(tab_presets, text="Presets & Rule Packs")
+
+        tk.Label(
+            tab_presets,
+            text=(
+                "Named Presets & Rule Packs bundle your Mode Settings, POV Names, Custom Dictionary,\n"
+                "Word Lists, and Style Sheet rules into reusable profiles (e.g. per series, genre, or house style)."
+            ),
+            bg=BG_SURFACE,
+            fg=TEXT_SUBTLE,
+            font=("Segoe UI", 9),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 12))
+
+        active_preset_var = tk.StringVar(
+            value=f"Active Preset: {self._active_preset_name or '(None)'}"
+        )
+        tk.Label(
+            tab_presets,
+            textvariable=active_preset_var,
+            bg=BG_SURFACE,
+            fg=ACCENT,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 10))
+
+        sel_row = tk.Frame(tab_presets, bg=BG_SURFACE)
+        sel_row.pack(fill=tk.X, pady=(0, 12))
+        tk.Label(
+            sel_row,
+            text="Saved Presets:",
+            bg=BG_SURFACE,
+            fg=TEXT,
+            font=("Segoe UI", 10),
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        preset_choice_var = tk.StringVar(value=self._active_preset_name or "")
+        preset_combo = ttk.Combobox(
+            sel_row,
+            textvariable=preset_choice_var,
+            state="readonly",
+            width=36,
+        )
+        preset_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        preset_status_var = tk.StringVar(value="")
+
+        def _refresh_preset_dropdown(select_name: str | None = None) -> None:
+            names = list_presets(self._get_presets_dir())
+            preset_combo["values"] = names
+            if select_name and select_name in names:
+                preset_choice_var.set(select_name)
+            elif preset_choice_var.get() not in names:
+                preset_choice_var.set(names[0] if names else "")
+            active_preset_var.set(f"Active Preset: {self._active_preset_name or '(None)'}")
+
+        _refresh_preset_dropdown(self._active_preset_name or None)
+
+        pbkw = dict(
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        )
+
+        def _preset_load():
+            name = preset_choice_var.get().strip()
+            if not name:
+                messagebox.showinfo("Load Preset", "Select a saved preset first.", parent=dlg)
+                return
+            if self._apply_preset_by_name(name, persist=True):
+                # Sync dialog temp vars so clicking 'Save and Close' won't revert the loaded preset
+                temp_pov_choice.set(self._pov_choice.get())
+                temp_echo_range.set(self._echo_focus_window_words)
+                lbl_echo_val.config(text=str(self._echo_focus_window_words))
+                temp_echo_ignore_pov.set(self._echo_ignore_pov_var.get())
+                temp_pacing_limit.set(self._pacing_long_words)
+                lbl_pacing_val.config(text=str(self._pacing_long_words))
+                temp_arch_ignore_dialogue.set(self._arch_ignore_dialogue_var.get())
+                temp_consistency_check_cap.set(self._consistency_check_cap_var.get())
+                temp_consistency_check_fuzzy.set(self._consistency_check_fuzzy_var.get())
+                temp_cliche_ignore_dialogue.set(self._cliche_ignore_dialogue_var.get())
+                temp_redundancy_ignore_dialogue.set(self._redundancy_ignore_dialogue_var.get())
+                temp_crutch_ignore_dialogue.set(self._crutch_ignore_dialogue_var.get())
+                temp_sticky_threshold.set(self._sticky_threshold_pct)
+                lbl_sticky_val.config(text=f"{self._sticky_threshold_pct}%")
+                temp_sticky_min_words.set(self._sticky_min_words)
+                lbl_sticky_mw_val.config(text=str(self._sticky_min_words))
+                temp_sticky_ignore_dialogue.set(self._sticky_ignore_dialogue_var.get())
+                temp_highlight_confusions.set(self._highlight_word_confusions)
+                temp_custom_words[:] = sorted(list(self._spellcheck_subsystem.custom_dict_words))
+                temp_mode_lists["POV Names"] = sorted(
+                    [n.strip() for n in self._pov_names_var.get().split(",") if n.strip()]
+                )
+                active_preset_var.set(f"Active Preset: {self._active_preset_name}")
+                preset_status_var.set(f"Loaded preset '{name}' and refreshed active mode.")
+            else:
+                messagebox.showerror("Load Preset", f"Could not load preset '{name}'.", parent=dlg)
+
+        def _preset_save():
+            name = (preset_choice_var.get() or self._active_preset_name).strip()
+            if not name:
+                _preset_save_as()
+                return
+            payload = self._capture_preset_payload(name)
+            save_preset(self._get_presets_dir(), name, payload)
+            self._active_preset_name = name
+            _refresh_preset_dropdown(name)
+            preset_status_var.set(f"Saved current settings & lists to preset '{name}'.")
+
+        def _preset_save_as():
+            initial = preset_choice_var.get().strip() or self._active_preset_name or "My Rule Pack"
+            name = simpledialog.askstring(
+                "Save Preset As / Clone",
+                "Enter a name for this Preset / Rule Pack:",
+                initialvalue=initial,
+                parent=dlg,
+            )
+            if not name or not name.strip():
+                return
+            clean = name.strip()
+            payload = self._capture_preset_payload(clean)
+            save_preset(self._get_presets_dir(), clean, payload)
+            self._active_preset_name = clean
+            _refresh_preset_dropdown(clean)
+            preset_status_var.set(f"Created preset '{clean}'.")
+
+        def _preset_delete():
+            name = preset_choice_var.get().strip()
+            if not name:
+                return
+            if not messagebox.askyesno(
+                "Delete Preset",
+                f"Delete saved preset '{name}'? This cannot be undone.",
+                parent=dlg,
+            ):
+                return
+            if delete_preset(self._get_presets_dir(), name):
+                if self._active_preset_name == name:
+                    self._active_preset_name = ""
+                _refresh_preset_dropdown()
+                preset_status_var.set(f"Deleted preset '{name}'.")
+
+        def _preset_import():
+            src = filedialog.askopenfilename(
+                parent=dlg,
+                title="Import Preset / Rule Pack JSON",
+                filetypes=[("Editorial Preset JSON", "*.json"), ("All Files", "*.*")],
+            )
+            if not src:
+                return
+            try:
+                imp_name, _ = import_preset(src, self._get_presets_dir())
+                _refresh_preset_dropdown(imp_name)
+                preset_status_var.set(f"Imported preset '{imp_name}'. Click Load to apply it.")
+            except Exception as exc:
+                messagebox.showerror("Import Preset Failed", str(exc), parent=dlg)
+
+        def _preset_export():
+            name = preset_choice_var.get().strip()
+            payload = load_preset(self._get_presets_dir(), name) if name else None
+            if payload is None:
+                payload = self._capture_preset_payload(name or self._active_preset_name or "Editorial_Preset")
+            dest = filedialog.asksaveasfilename(
+                parent=dlg,
+                title="Export Preset / Rule Pack JSON",
+                defaultextension=".json",
+                initialfile=f"{payload.get('name', 'Editorial_Preset')}.json",
+                filetypes=[("Editorial Preset JSON", "*.json"), ("All Files", "*.*")],
+            )
+            if not dest:
+                return
+            try:
+                export_preset(payload, dest)
+                preset_status_var.set(f"Exported preset to {os.path.basename(dest)}.")
+            except Exception as exc:
+                messagebox.showerror("Export Preset Failed", str(exc), parent=dlg)
+
+        def _preset_link_book():
+            if not self.current_file:
+                messagebox.showinfo(
+                    "Link to Current Book",
+                    "Open or save a manuscript file first to link a preset to its .editorial.json sidecar.",
+                    parent=dlg,
+                )
+                return
+            name = (preset_choice_var.get() or self._active_preset_name).strip()
+            if not name:
+                messagebox.showinfo("Link to Current Book", "Select or save a preset first.", parent=dlg)
+                return
+            self._active_preset_name = name
+            self._save_current_project_settings()
+            active_preset_var.set(f"Active Preset: {self._active_preset_name}")
+            preset_status_var.set(
+                f"Linked preset '{name}' to {os.path.basename(self.current_file)}."
+            )
+
+        row1 = tk.Frame(tab_presets, bg=BG_SURFACE)
+        row1.pack(fill=tk.X, pady=(0, 8))
+        tk.Button(row1, text="Load", command=_preset_load, **pbkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(row1, text="Save", command=_preset_save, **pbkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(row1, text="Save As / Clone…", command=_preset_save_as, **pbkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(row1, text="Delete", command=_preset_delete, **pbkw).pack(side=tk.LEFT)
+
+        row2 = tk.Frame(tab_presets, bg=BG_SURFACE)
+        row2.pack(fill=tk.X, pady=(0, 12))
+        tk.Button(row2, text="Import JSON…", command=_preset_import, **pbkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(row2, text="Export JSON…", command=_preset_export, **pbkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(row2, text="Link to Current Book (.editorial.json)", command=_preset_link_book, **pbkw).pack(side=tk.LEFT)
+
+        tk.Label(
+            tab_presets,
+            textvariable=preset_status_var,
+            bg=BG_SURFACE,
+            fg=TEXT_SUBTLE,
+            font=("Segoe UI", 9, "italic"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(4, 0))
 
         # ------------------------------------------------------------- Dialog Action Buttons (Save/Cancel)
         btn_row = tk.Frame(dlg, bg=BG_SURFACE, padx=10, pady=0)

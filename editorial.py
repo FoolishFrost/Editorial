@@ -328,6 +328,8 @@ class EditorialApp(
         self._search_subsystem = SearchSubsystem(self)
         self._pov_choice = tk.StringVar(value="All Pronouns (Broad Scan)")
         self._pov_names_var = tk.StringVar()
+        self._active_preset_name: str = ""
+        self._style_sheet: dict[str, str] = {}
         self._pov_names_dialog: tk.Toplevel | None = None
         self._pov_names_edit_var = tk.StringVar()
         self._spellcheck_active: bool = False

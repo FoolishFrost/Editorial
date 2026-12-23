@@ -57,6 +57,8 @@ def test_rtf_parse_scrivener_style_formatting_unicode_and_footnotes(tmp_path):
     assert reloaded[0].align == "center"
     assert any(t == "fmt_bold" for _, _, t in reloaded[0].spans)
     assert any(t == "fmt_italic" for _, _, t in reloaded[1].spans)
+    assert len(reloaded[1].inline_objects) == 1
+    assert "See draft note." in reloaded[1].inline_objects[0].detail
     assert any(t == "doc_hl_yellow" for _, _, t in reloaded[2].spans)
 
 

@@ -594,9 +594,33 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         if p.spacing_after_px:
             p_ctrl.append(f"\\sa{p.spacing_after_px * 15}")
 
-        runs = _split_text_into_styled_runs(p.text, p.spans)
+        # Preserve inline footnotes and page breaks at their exact character offsets
+        inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
+        extra_cuts: list[int] = []
+        for m in p.inline_objects:
+            if m.kind in ("footnote", "page_break"):
+                pos = max(0, min(len(p.text), int(m.offset)))
+                inline_by_pos.setdefault(pos, []).append(m)
+                extra_cuts.append(pos)
+
+        def _emit_inline_at(pos: int) -> str:
+            items = inline_by_pos.pop(pos, [])
+            if not items:
+                return ""
+            bits: list[str] = []
+            for m in items:
+                if m.kind == "footnote":
+                    bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
+                elif m.kind == "page_break":
+                    bits.append("\\page ")
+            return "".join(bits)
+
+        runs = _split_text_into_styled_runs(p.text, p.spans, extra_cuts=extra_cuts)
         run_parts: list[str] = []
-        for _, _, seg_text, tag_set in runs:
+        for seg_start, _, seg_text, tag_set in runs:
+            pre = _emit_inline_at(seg_start)
+            if pre:
+                run_parts.append(pre)
             r_ctrl: list[str] = []
             font_tag = next((t for t in tag_set if t.startswith(FONT_TAG_PREFIX)), None)
             if font_tag:
@@ -638,6 +662,12 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
                 run_parts.append("{" + "".join(r_ctrl) + " " + escaped + "}")
             else:
                 run_parts.append(escaped)
+
+        # Emit any remaining inline footnotes/page breaks at end of paragraph
+        for rem_pos in sorted(list(inline_by_pos.keys())):
+            tail_bits = _emit_inline_at(rem_pos)
+            if tail_bits:
+                run_parts.append(tail_bits)
 
         sep = "\\par" if idx < len(paragraphs) - 1 else ""
         lines.append("".join(p_ctrl) + " " + "".join(run_parts) + sep)

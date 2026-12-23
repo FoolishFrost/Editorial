@@ -1720,15 +1720,27 @@ class FormattingViewMixin:
                             DocxNote(start=c0, end=c1, text=note_txt, author=note_author)
                         )
 
-        return [
-            ParagraphLoadData(
-                text=lines[i],
-                spans=per_line_spans[i],
-                align=per_line_align[i],
-                notes=per_line_notes[i],
+        inline_map = getattr(self, "_doc_inline_objects", {})
+        layout_map = getattr(self, "_doc_para_layout", {})
+        out: list[ParagraphLoadData] = []
+        for i in range(num_lines):
+            ln = i + 1
+            lay = layout_map.get(ln)
+            out.append(
+                ParagraphLoadData(
+                    text=lines[i],
+                    spans=per_line_spans[i],
+                    align=per_line_align[i],
+                    notes=per_line_notes[i],
+                    inline_objects=list(inline_map.get(ln, ())),
+                    indent_left_px=lay[0] if lay else 0,
+                    indent_right_px=lay[1] if lay else 0,
+                    indent_first_px=lay[2] if lay else 0,
+                    spacing_before_px=lay[3] if lay else 0,
+                    spacing_after_px=lay[4] if lay else 0,
+                )
             )
-            for i in range(num_lines)
-        ]
+        return out
 
     def _indent_pixels(self) -> int:
         # Approximate two visible spaces for the active editor font.

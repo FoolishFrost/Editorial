@@ -130,6 +130,15 @@ def test_scrivener_seamless_scrivenings_edit_save_and_cross_scene_modes(tmp_path
         assert app._scriv_loaded_uuids == [uuids["s1_1"], uuids["s1_2"], uuids["s2_1"]]
         assert len(app._scriv_divider_marks) == 2
 
+        # Divider protection: Cut and typing across a divider must be blocked cleanly
+        div0_ln = int(app.text.index(app._scriv_divider_marks[0]).split(".")[0])
+        app.text.tag_add("sel", "1.0", f"{div0_ln + 1}.5")
+        before_cut = app.text.get("1.0", "end-1c")
+        app.cut()
+        assert app.text.get("1.0", "end-1c") == before_cut
+        assert app._selection_or_cursor_touches_scrivener_divider() is True
+        app.text.tag_remove("sel", "1.0", tk.END)
+
         # Cross-scene analysis: Consistency Checker finds gray (Scene 1.1) vs grey (Scene 2.1)!
         full_text = app.text.get("1.0", "end-1c")
         cons_res = analyze_consistency(full_text)

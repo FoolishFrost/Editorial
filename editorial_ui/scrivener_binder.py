@@ -150,13 +150,8 @@ class ScrivenerBinderMixin:
                 continue
         return lines
 
-    def _is_scrivener_divider_key_blocked(self, event: Any) -> bool:
-        """Prevent BackSpace/Delete from erasing an immutable Scrivenings scene divider line."""
-        if not getattr(self, "_scriv_divider_marks", None):
-            return False
-        keysym = getattr(event, "keysym", "")
-        if keysym not in ("BackSpace", "Delete"):
-            return False
+    def _selection_or_cursor_touches_scrivener_divider(self) -> bool:
+        """Return True if the active selection crosses a divider line or the cursor sits on one."""
         div_lines = self._get_scrivener_divider_lines()
         if not div_lines:
             return False
@@ -164,7 +159,38 @@ class ScrivenerBinderMixin:
             if self.text.tag_ranges("sel"):
                 s_ln = int(self.text.index("sel.first").split(".")[0])
                 e_ln = int(self.text.index("sel.last").split(".")[0])
-                return any(s_ln <= d <= e_ln for d in div_lines)
+                if any(s_ln <= d <= e_ln for d in div_lines):
+                    return True
+            ins_ln = int(self.text.index(tk.INSERT).split(".")[0])
+            return ins_ln in div_lines
+        except Exception:
+            return False
+
+    def _is_scrivener_divider_key_blocked(self, event: Any) -> bool:
+        """Prevent BackSpace, Delete, Return, Tab, or typing from erasing/modifying a scene divider."""
+        if not getattr(self, "_scriv_divider_marks", None):
+            return False
+        keysym = getattr(event, "keysym", "")
+        state = int(getattr(event, "state", 0))
+        # Always allow pure navigation / modifier keys and non-editing Ctrl shortcuts
+        if keysym in {
+            "Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next",
+            "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
+            "Caps_Lock", "Escape",
+        }:
+            return False
+        if state & 0x4:  # Ctrl held (cut/paste have their own explicit divider guards)
+            return False
+
+        div_lines = self._get_scrivener_divider_lines()
+        if not div_lines:
+            return False
+        try:
+            if self.text.tag_ranges("sel"):
+                s_ln = int(self.text.index("sel.first").split(".")[0])
+                e_ln = int(self.text.index("sel.last").split(".")[0])
+                if any(s_ln <= d <= e_ln for d in div_lines):
+                    return True
             ins_ln, ins_col = (int(x) for x in self.text.index(tk.INSERT).split("."))
             if ins_ln in div_lines:
                 return True
@@ -270,7 +296,9 @@ class ScrivenerBinderMixin:
                 div_lines.append(int(self.text.index(mark).split(".")[0]))
             except tk.TclError:
                 pass
-        if len(div_lines) != len(uuids) - 1:
+        if len(div_lines) != len(uuids) - 1 or any(
+            div_lines[i] >= div_lines[i + 1] for i in range(len(div_lines) - 1)
+        ):
             raise RuntimeError(
                 "Scrivenings scene boundary mismatch — refusing to save to prevent scene corruption."
             )

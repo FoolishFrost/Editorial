@@ -1355,6 +1355,8 @@ class ModeRunnerMixin:
         self._mode_wrapper_run_seq += 1
         if hasattr(self, "_incremental_coordinator"):
             self._incremental_coordinator.reset()
+        if hasattr(self, "_incremental_dirty_lines"):
+            self._incremental_dirty_lines.clear()
         run_id = self._mode_wrapper_run_seq
         self._acquire_ui_lock()
         self._set_editor_progress(2, mode_label)
@@ -1375,6 +1377,14 @@ class ModeRunnerMixin:
             self._update_pacing_viewport()
             self.root.after(120, lambda: self._set_editor_progress(None, ""))
             self._release_ui_lock()
+            if hasattr(self, "_incremental_coordinator"):
+                try:
+                    raw_lines = self.text.get("1.0", "end-1c").split("\n")
+                    self._incremental_coordinator.seed_lines(
+                        [(idx + 1, txt) for idx, txt in enumerate(raw_lines)]
+                    )
+                except Exception:
+                    pass
             if getattr(self, "_outline_visible", False):
                 self._refresh_outline_panel()
             if post_unlock is not None:
@@ -2292,13 +2302,64 @@ class ModeRunnerMixin:
             self._incremental_coordinator.mark_scanned(line_no, paragraph_hash(line_text))
         return True
 
+    def _collect_dirty_paragraphs_for_incremental(self, max_batch: int = 50) -> list[tuple[int, str, str]]:
+        """Identify all paragraphs that changed since last scan (handles multi-line edits, splits, pastes)."""
+        try:
+            raw_lines = self.text.get("1.0", "end-1c").split("\n")
+        except tk.TclError:
+            return []
+        total = len(raw_lines)
+        coord = getattr(self, "_incremental_coordinator", None)
+        if coord is not None and coord._line_hashes:
+            dirty = coord.find_dirty_lines([(i + 1, txt) for i, txt in enumerate(raw_lines)])
+            if len(dirty) > max_batch:
+                # Very large edit (e.g., pasting a whole chapter) -> keep Refresh button for full scan
+                return []
+            return dirty
+        # Fallback when baseline wasn't seeded yet: scan all queued dirty lines + cursor line
+        queued = set(getattr(self, "_incremental_dirty_lines", set()))
+        try:
+            queued.add(int(self.text.index(tk.INSERT).split(".")[0]))
+        except Exception:
+            pass
+        result: list[tuple[int, str, str]] = []
+        for ln in sorted(queued):
+            if 1 <= ln <= total:
+                txt = raw_lines[ln - 1]
+                result.append((ln, txt, paragraph_hash(txt)))
+        return result[:max_batch]
+
+    def _rescan_dirty_paragraphs_sync(self) -> int:
+        """Synchronously re-scan all dirty paragraphs (returns count patched)."""
+        mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+        if mode not in PARAGRAPH_LOCAL_MODES:
+            return 0
+        dirty = self._collect_dirty_paragraphs_for_incremental()
+        if not dirty:
+            return 0
+        opts = self._collect_incremental_opts()
+        for ln, txt, snap_hash in dirty:
+            spans = analyze_single_paragraph(mode, txt, opts)
+            self._apply_paragraph_spans(ln, mode, spans)
+            if hasattr(self, "_incremental_coordinator"):
+                self._incremental_coordinator.mark_scanned(ln, snap_hash)
+        if hasattr(self, "_incremental_dirty_lines"):
+            self._incremental_dirty_lines.clear()
+        return len(dirty)
+
     def _schedule_incremental_paragraph_scan(self, delay_ms: int = 450) -> None:
-        """Debounced background re-scan of the edited paragraph (opt-in #36)."""
+        """Debounced background re-scan of all dirty paragraphs (opt-in #36)."""
         if not getattr(self, "_live_analysis_var", None) or not self._live_analysis_var.get():
             return
         mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
         if mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
             return
+        try:
+            cur_ln = int(self.text.index(tk.INSERT).split(".")[0])
+            if hasattr(self, "_incremental_dirty_lines"):
+                self._incremental_dirty_lines.add(cur_ln)
+        except Exception:
+            pass
         if getattr(self, "_incremental_scan_job", None) is not None:
             try:
                 self.root.after_cancel(self._incremental_scan_job)
@@ -2311,32 +2372,35 @@ class ModeRunnerMixin:
             cur_mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
             if cur_mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
                 return
-            try:
-                line_no = int(self.text.index(tk.INSERT).split(".")[0])
-                line_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
-            except Exception:
+            dirty = self._collect_dirty_paragraphs_for_incremental()
+            if hasattr(self, "_incremental_dirty_lines"):
+                self._incremental_dirty_lines.clear()
+            if not dirty:
                 return
             gen = self._incremental_coordinator.generation
-            snap_hash = paragraph_hash(line_text)
             opts = self._collect_incremental_opts()
 
             def _worker() -> None:
-                try:
-                    spans = analyze_single_paragraph(cur_mode, line_text, opts)
-                except Exception:
-                    return
+                batch_results: list[tuple[int, str, list[tuple[str, int, int]]]] = []
+                for ln, txt, snap_hash in dirty:
+                    try:
+                        spans = analyze_single_paragraph(cur_mode, txt, opts)
+                    except Exception:
+                        continue
+                    batch_results.append((ln, snap_hash, spans))
 
                 def _apply_if_fresh() -> None:
                     if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != cur_mode:
                         return
-                    try:
-                        latest_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
-                    except tk.TclError:
-                        return
-                    if not self._incremental_coordinator.is_result_fresh(gen, latest_text, snap_hash):
-                        return
-                    self._apply_paragraph_spans(line_no, cur_mode, spans)
-                    self._incremental_coordinator.mark_scanned(line_no, snap_hash)
+                    for ln, snap_hash, spans in batch_results:
+                        try:
+                            latest_text = self.text.get(f"{ln}.0", f"{ln}.end")
+                        except tk.TclError:
+                            continue
+                        if not self._incremental_coordinator.is_result_fresh(gen, latest_text, snap_hash):
+                            continue
+                        self._apply_paragraph_spans(ln, cur_mode, spans)
+                        self._incremental_coordinator.mark_scanned(ln, snap_hash)
 
                 self._safe_after(0, _apply_if_fresh)
 

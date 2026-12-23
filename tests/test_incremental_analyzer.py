@@ -90,5 +90,20 @@ def test_app_incremental_rescan_patches_only_edited_line():
         app.text.insert("1.0", "He walked home.")
         assert app._rescan_paragraph_sync(1) is True
         assert app.text.tag_ranges("filter_orange") == ()
+
+        # Multi-paragraph edit: seed baseline, edit BOTH line 1 and line 3, verify both patch together
+        app.text.delete("1.0", tk.END)
+        app.text.insert("1.0", "Line one.\nLine two.\nLine three.\n")
+        app._incremental_coordinator.seed_lines([(1, "Line one."), (2, "Line two."), (3, "Line three.")])
+        app.text.delete("1.0", "1.end")
+        app.text.insert("1.0", "He ran very fast.")
+        app.text.delete("3.0", "3.end")
+        app.text.insert("3.0", "She jumped really high.")
+        patched = app._rescan_dirty_paragraphs_sync()
+        assert patched == 2
+        ranges = [str(r) for r in app.text.tag_ranges("filter_orange")]
+        assert any(r.startswith("1.") for r in ranges)
+        assert any(r.startswith("3.") for r in ranges)
+        assert not any(r.startswith("2.") for r in ranges)
     finally:
         root.destroy()

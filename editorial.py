@@ -335,6 +335,7 @@ class EditorialApp(
         self._style_sheet: dict[str, str] = {}
         self._live_analysis_var = tk.BooleanVar(value=False)
         self._incremental_coordinator = IncrementalScanCoordinator()
+        self._incremental_dirty_lines: set[int] = set()
         self._incremental_scan_job: str | None = None
         self._pov_names_dialog: tk.Toplevel | None = None
         self._pov_names_edit_var = tk.StringVar()

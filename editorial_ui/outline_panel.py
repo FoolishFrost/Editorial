@@ -334,7 +334,10 @@ class OutlinePanelMixin:
         return pattern, label
 
     def _refresh_outline_panel(self) -> list[OutlineNode]:
-        """Re-parse the manuscript outline and populate the sidebar tree."""
+        """Re-parse the manuscript outline (or refresh Scrivener Binder if a .scriv project is open)."""
+        if getattr(self, "_scrivener_project", None) is not None:
+            self._populate_scrivener_binder_tree()
+            return []
         if not hasattr(self, "text"):
             return []
         content = self.text.get("1.0", "end-1c")
@@ -393,6 +396,12 @@ class OutlinePanelMixin:
             return
         sel = self._outline_tree.selection()
         if not sel:
+            return
+        if getattr(self, "_scrivener_project", None) is not None:
+            uid = self._scriv_tree_item_to_uuid.get(sel[0])
+            if uid and uid != getattr(self, "_scriv_active_node_uuid", None):
+                if self._confirm_discard():
+                    self._load_scrivener_subtree(uid)
             return
         node = self._outline_item_to_node.get(sel[0])
         if node is None:

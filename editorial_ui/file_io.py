@@ -54,6 +54,7 @@ class FileIOMixin:
         if not self._confirm_discard():
             return
         self._autosave.clear_snapshot(self.current_file)
+        self._close_scrivener_project_state()
         self._docx_session = None
         self._rtf_session = None
         self.text.delete("1.0", tk.END)
@@ -146,6 +147,10 @@ class FileIOMixin:
 
     def _open_file_path(self, path: str) -> None:
         lower = path.lower()
+        if lower.endswith(".scrivx") or (os.path.isdir(path) and lower.endswith(".scriv")):
+            self._open_scrivener_project_path(path)
+            return
+        self._close_scrivener_project_state()
         is_docx = lower.endswith(".docx")
         is_rtf = lower.endswith(".rtf")
         docx_session: DocxSession | None = None
@@ -788,6 +793,8 @@ class FileIOMixin:
         self.root.after(20, _launch_mode)
 
     def save_file(self) -> bool:
+        if getattr(self, "_scrivener_project", None) is not None:
+            return self._save_scrivener_project_scenes()
         if self.current_file:
             return self._write(self.current_file)
         return self.save_file_as()

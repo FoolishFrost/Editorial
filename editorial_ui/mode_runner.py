@@ -775,6 +775,12 @@ class ModeRunnerMixin:
         if "sticky_ignore_dialogue" in data:
             self._sticky_ignore_dialogue_var.set(bool(data["sticky_ignore_dialogue"]))
 
+        sb_tok = data.get("scene_break_token")
+        if isinstance(sb_tok, str) and sb_tok.strip():
+            self._outline_scene_break_token = sb_tok.strip()
+        else:
+            self._outline_scene_break_token = None
+
         custom_words = data.get("custom_dict_words")
         if isinstance(custom_words, list) and hasattr(self, "_spellcheck_subsystem"):
             words = [str(w).strip().lower() for w in custom_words if str(w).strip()]
@@ -810,6 +816,9 @@ class ModeRunnerMixin:
         active_preset = getattr(self, "_active_preset_name", "").strip()
         if active_preset:
             data["preset"] = active_preset
+        sb_tok = getattr(self, "_outline_scene_break_token", None)
+        if isinstance(sb_tok, str) and sb_tok.strip():
+            data["scene_break_token"] = sb_tok.strip()
         save_project_settings(self.current_file, data)
 
     def _clear_dialogue_tag_highlights(self) -> None:

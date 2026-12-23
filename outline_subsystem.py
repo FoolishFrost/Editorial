@@ -45,10 +45,61 @@ class OutlineNode:
     source: str = "heuristic"  # "docx_heading" | "markdown" | "chapter_pattern" | "scene_break"
 
 
+_TRIVIAL_PUNCT: frozenset[str] = frozenset({".", ",", "!", "?", ";", ":", '"', "'", "“", "”", "‘", "’", "—", "–"})
+
+
+def _is_candidate_scene_break(stripped: str) -> bool:
+    """Return True if *stripped* is a plausible standalone symbol-only scene break line."""
+    if not stripped or len(stripped) > 20:
+        return False
+    if stripped in DEFAULT_SCENE_BREAK_TOKENS:
+        return True
+    if stripped in _TRIVIAL_PUNCT:
+        return False
+    return not any(ch.isalnum() for ch in stripped)
+
+
+def detect_scene_break_token(text: str) -> str | None:
+    """Auto-detect the manuscript's single scene break token.
+
+    1. Any standalone symbol-only line (e.g. `:::`, `#`, `◆`, `- - -`, `***`) appearing >= 2 times
+       is treated as the manuscript's scene break (most frequent wins).
+    2. Otherwise, if a single occurrence of a standard default break appears, use it.
+    """
+    if not text:
+        return None
+    counts: dict[str, int] = {}
+    first_seen: dict[str, int] = {}
+    for idx, raw_line in enumerate(text.splitlines()):
+        stripped = raw_line.strip()
+        if not _is_candidate_scene_break(stripped):
+            continue
+        counts[stripped] = counts.get(stripped, 0) + 1
+        if stripped not in first_seen:
+            first_seen[stripped] = idx
+
+    if not counts:
+        return None
+
+    # Prefer tokens that appear regularly (>= 2 times) across the manuscript
+    regular = [tok for tok, c in counts.items() if c >= 2]
+    if regular:
+        regular.sort(key=lambda t: (-counts[t], t not in DEFAULT_SCENE_BREAK_TOKENS, first_seen[t]))
+        return regular[0]
+
+    # Single-occurrence fallback: only accept well-known defaults so stray symbols aren't misread
+    defaults_found = [tok for tok in counts if tok in DEFAULT_SCENE_BREAK_TOKENS]
+    if defaults_found:
+        defaults_found.sort(key=lambda t: first_seen[t])
+        return defaults_found[0]
+    return None
+
+
 def parse_manuscript_outline(
     text: str,
     heading_lines: dict[int, int] | None = None,
-    scene_break_tokens: Iterable[str] = DEFAULT_SCENE_BREAK_TOKENS,
+    scene_break_token: str | None = None,
+    scene_break_tokens: Iterable[str] | None = None,
 ) -> list[OutlineNode]:
     """Parse a manuscript into a best-effort outline without enforcing any format.
 
@@ -56,13 +107,20 @@ def parse_manuscript_outline(
       1. Explicit .docx Heading 1-3 lines (passed via *heading_lines*: {1-based line -> level 1..3})
       2. Markdown headings (# / ## / ###)
       3. Explicit Part / Chapter / Prologue / Epilogue standalone lines
-      4. Scene break tokens (***, ---, * * *, #, ###, etc.)
+      4. Single scene break token: explicit *scene_break_token* override if provided,
+         otherwise auto-detected via detect_scene_break_token(text).
     """
     if not text:
         return []
 
     heading_map = heading_lines or {}
-    break_set = {tok.strip() for tok in scene_break_tokens if tok and tok.strip()}
+    if scene_break_token is not None and scene_break_token.strip():
+        break_set = {scene_break_token.strip()}
+    elif scene_break_tokens is not None:
+        break_set = {tok.strip() for tok in scene_break_tokens if tok and tok.strip()}
+    else:
+        detected = detect_scene_break_token(text)
+        break_set = {detected} if detected else set()
 
     lines = text.splitlines(keepends=True)
     line_starts: list[int] = []

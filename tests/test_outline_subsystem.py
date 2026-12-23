@@ -3,7 +3,7 @@
 import tkinter as tk
 
 from editorial import EditorialApp
-from outline_subsystem import attach_hit_counts, parse_manuscript_outline
+from outline_subsystem import attach_hit_counts, detect_scene_break_token, parse_manuscript_outline
 
 
 def test_parse_manuscript_outline_cascade_and_word_counts():
@@ -86,5 +86,49 @@ def test_outline_sidebar_toggle_and_navigation():
 
         app._hide_outline_panel()
         assert app._outline_visible is False
+    finally:
+        root.destroy()
+
+
+def test_auto_detect_custom_scene_break_and_single_token_override(tmp_path):
+    # 1. Regularly repeated custom token (:::) is auto-detected across the manuscript
+    text = (
+        "Chapter 1\n"
+        "Scene A prose.\n"
+        ":::\n"
+        "Scene B prose.\n"
+        ":::\n"
+        "Scene C prose.\n"
+        "- - -\n"
+        "Scene D prose.\n"
+    )
+    assert detect_scene_break_token(text) == ":::"
+    nodes = parse_manuscript_outline(text)
+    scene_lines = [n.line_index for n in nodes if n.kind == "scene"]
+    assert scene_lines == [3, 5]  # Only ::: detected; - - - ignored
+
+    # 2. Explicit user override (- - -) REPLACES all scene breaks across the whole manuscript
+    nodes_override = parse_manuscript_outline(text, scene_break_token="- - -")
+    assert [n.line_index for n in nodes_override if n.kind == "scene"] == [7]
+
+    # 3. GUI Set Break from cursor updates the whole outline and persists in .editorial.json
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app.current_file = str(tmp_path / "draft.txt")
+        app.text.insert("1.0", text)
+        app._show_outline_panel()
+        assert [n.line_index for n in app._outline_nodes if n.kind == "scene"] == [3, 5]
+
+        # Move cursor to line 7 ("- - -") and click Set Break
+        app.text.mark_set(tk.INSERT, "7.0")
+        assert app._set_scene_break_from_cursor() == "- - -"
+        assert [n.line_index for n in app._outline_nodes if n.kind == "scene"] == [7]
+
+        # Re-loading project settings restores the override
+        app._outline_scene_break_token = None
+        app._apply_project_settings_for_file(app.current_file)
+        assert app._outline_scene_break_token == "- - -"
     finally:
         root.destroy()

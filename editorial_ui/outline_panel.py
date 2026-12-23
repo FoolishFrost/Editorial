@@ -7,7 +7,14 @@ from tkinter import ttk
 from typing import Any
 
 from editorial_config import ACCENT, BG, BG_OVERLAY, BG_SURFACE, EDITOR_MODE_OFF, TEXT, TEXT_SUBTLE
-from outline_subsystem import OutlineNode, attach_hit_counts, parse_manuscript_outline
+from editorial_ui._compat import messagebox
+from editorial_ui.tooltip import ToolTip
+from outline_subsystem import (
+    OutlineNode,
+    attach_hit_counts,
+    detect_scene_break_token,
+    parse_manuscript_outline,
+)
 
 
 class OutlinePanelMixin:
@@ -25,6 +32,7 @@ class OutlinePanelMixin:
         self._outline_visible: bool = False
         self._outline_nodes: list[OutlineNode] = []
         self._outline_item_to_node: dict[str, OutlineNode] = {}
+        self._outline_scene_break_token: str | None = None
 
         self._outline_panel = tk.Frame(container, bg=bg_surface, width=250)
         self._outline_panel.pack_propagate(False)
@@ -75,6 +83,27 @@ class OutlinePanelMixin:
             font=("Segoe UI", 9, "bold"),
         )
         self._outline_refresh_btn.pack(side=tk.RIGHT, padx=(0, 4))
+
+        self._outline_set_break_btn = tk.Button(
+            header,
+            text="Set Break",
+            command=self._set_scene_break_from_cursor,
+            bg=bg_overlay,
+            fg=fg_text,
+            activebackground=accent,
+            activeforeground=bg_main,
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=1,
+            cursor="hand2",
+            font=("Segoe UI", 8),
+        )
+        self._outline_set_break_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        ToolTip(
+            self._outline_set_break_btn,
+            "Use the selected text (or current line) as this manuscript's scene break everywhere",
+        )
 
         style = ttk.Style()
         style.configure(
@@ -223,13 +252,47 @@ class OutlinePanelMixin:
             offsets.extend(item[0] for item in getattr(self, "_sticky_hits", []))
         return offsets
 
+    def _set_scene_break_from_cursor(self) -> str | None:
+        """Set the manuscript's single scene break token from selection or current line and rebuild Outline."""
+        if not hasattr(self, "text"):
+            return None
+        token = ""
+        try:
+            if self.text.tag_ranges("sel"):
+                token = self.text.get("sel.first", "sel.last").strip()
+        except tk.TclError:
+            pass
+        if not token:
+            try:
+                ln = int(self.text.index(tk.INSERT).split(".")[0])
+                token = self.text.get(f"{ln}.0", f"{ln}.end").strip()
+            except Exception:
+                token = ""
+        if not token or "\n" in token or len(token) > 30:
+            messagebox.showinfo(
+                "Set Scene Break",
+                "Put the cursor on (or select) a single-line scene break symbol (e.g. :::, - - -, #) first.",
+            )
+            return None
+        self._outline_scene_break_token = token
+        if self.current_file and hasattr(self, "_save_current_project_settings"):
+            self._save_current_project_settings()
+        self._refresh_outline_panel()
+        return token
+
     def _refresh_outline_panel(self) -> list[OutlineNode]:
         """Re-parse the manuscript outline and populate the sidebar tree."""
         if not hasattr(self, "text"):
             return []
         content = self.text.get("1.0", "end-1c")
         heading_lines = self._collect_docx_heading_lines()
-        nodes = parse_manuscript_outline(content, heading_lines=heading_lines)
+        override_tok = getattr(self, "_outline_scene_break_token", None)
+        active_tok = override_tok.strip() if isinstance(override_tok, str) and override_tok.strip() else detect_scene_break_token(content)
+        nodes = parse_manuscript_outline(
+            content,
+            heading_lines=heading_lines,
+            scene_break_token=override_tok,
+        )
         mode_active = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != EDITOR_MODE_OFF
         if mode_active:
             attach_hit_counts(nodes, self._collect_active_mode_hit_offsets())
@@ -264,7 +327,8 @@ class OutlinePanelMixin:
 
         ch_count = sum(1 for n in nodes if n.kind in ("part", "chapter", "heading"))
         sc_count = sum(1 for n in nodes if n.kind == "scene")
-        self._outline_status_label.config(text=f"{ch_count} headings · {sc_count} scene breaks")
+        tok_note = f" ({active_tok})" if active_tok else ""
+        self._outline_status_label.config(text=f"{ch_count} headings · {sc_count} breaks{tok_note}")
         return nodes
 
     def _on_outline_select(self, _event: Any = None) -> None:

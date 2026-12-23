@@ -117,7 +117,9 @@ class OutlineNode:
     source: str = "heuristic"  # "docx_heading" | "markdown" | "chapter_pattern" | "scene_break"
 
 
-_TRIVIAL_PUNCT: frozenset[str] = frozenset({".", ",", "!", "?", ";", ":", '"', "'", "“", "”", "‘", "’", "—", "–"})
+_TRIVIAL_PUNCT: frozenset[str] = frozenset(
+    {".", ",", "!", "?", ";", ":", '"', "'", "“", "”", "‘", "’", "—", "–", "(", ")", "[", "]", "{", "}"}
+)
 
 
 def _is_candidate_scene_break(stripped: str) -> bool:

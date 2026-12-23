@@ -97,3 +97,38 @@ def test_rtf_gui_open_edit_and_save_round_trip(tmp_path):
         assert any(t == "fmt_italic" for _, _, t in reloaded[1].spans)
     finally:
         root.destroy()
+
+
+def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicode(tmp_path):
+    """Adversarial data-integrity tests: trailing blank lines, empty doc, literal braces/backslashes, hyperlinks, emoji."""
+    from docx_subsystem import ParagraphLoadData
+
+    # 1. Trailing blank lines and completely empty document must save & verify cleanly
+    p_blank = str(tmp_path / "trailing_blanks.rtf")
+    sess = RtfSession.create_new()
+    paras = [
+        ParagraphLoadData(text="Line with {braces} and \\backslash\\ inside."),
+        ParagraphLoadData(text="Unicode: \u201csmart\u201d \u2014 caf\u00e9 \u2026 \u65e5\u672c\u8a9e"),
+        ParagraphLoadData(text=""),
+        ParagraphLoadData(text=""),
+    ]
+    sess.save(p_blank, paras)
+    _, reloaded = RtfSession.load(p_blank)
+    assert [p.text for p in reloaded] == [p.text for p in paras]
+
+    # Empty document round-trip
+    p_empty = str(tmp_path / "empty.rtf")
+    RtfSession.create_new().save(p_empty, [ParagraphLoadData(text="")])
+    _, reloaded_empty = RtfSession.load(p_empty)
+    assert [p.text for p in reloaded_empty] == [""]
+
+    # 2. Word/Scrivener HYPERLINK field: visible link text preserved, field instruction URL never leaked into prose
+    hlink_rtf = (
+        r"{\rtf1\ansi\deff0\pard Visit "
+        r"{\field{\*\fldinst {HYPERLINK \"https://example.com\"}}{\fldrslt {\ul Example Site}}}"
+        r" today.}"
+    )
+    h_paras = parse_rtf_to_paragraphs(hlink_rtf)
+    assert h_paras[0].text == "Visit Example Site today."
+    assert "HYPERLINK" not in h_paras[0].text
+    assert any(t == "fmt_underline" for _, _, t in h_paras[0].spans)

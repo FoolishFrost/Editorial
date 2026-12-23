@@ -270,6 +270,7 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
     i = 0
     n = len(raw_rtf)
     skip_chars_after_u = 0
+    saw_trailing_par = False
 
     while i < n:
         ch = raw_rtf[i]
@@ -353,6 +354,7 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
             if nxt == "\r" or nxt == "\n":
                 if not state.skip:
                     _flush_paragraph()
+                    saw_trailing_par = True
                 i += 1
                 continue
             if nxt == "'":
@@ -404,35 +406,57 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
             # Special characters & paragraph breaks
             if word == "par":
                 _flush_paragraph()
+                saw_trailing_par = True
                 continue
             if word == "pard":
                 _reset_para_props()
                 continue
             if word == "tab":
+                saw_trailing_par = False
                 _emit_text("\t", state)
                 continue
             if word == "line":
+                saw_trailing_par = False
                 _emit_text(" ", state)
                 continue
             if word == "emdash":
+                saw_trailing_par = False
                 _emit_text("\u2014", state)
                 continue
             if word == "endash":
+                saw_trailing_par = False
                 _emit_text("\u2013", state)
                 continue
+            if word == "emspace":
+                saw_trailing_par = False
+                _emit_text("\u2003", state)
+                continue
+            if word == "enspace":
+                saw_trailing_par = False
+                _emit_text("\u2002", state)
+                continue
+            if word == "qmspace":
+                saw_trailing_par = False
+                _emit_text("\u2005", state)
+                continue
             if word == "lquote":
+                saw_trailing_par = False
                 _emit_text("\u2018", state)
                 continue
             if word == "rquote":
+                saw_trailing_par = False
                 _emit_text("\u2019", state)
                 continue
             if word == "ldblquote":
+                saw_trailing_par = False
                 _emit_text("\u201c", state)
                 continue
             if word == "rdblquote":
+                saw_trailing_par = False
                 _emit_text("\u201d", state)
                 continue
             if word == "bullet":
+                saw_trailing_par = False
                 _emit_text("\u2022", state)
                 continue
             if word == "page":
@@ -505,10 +529,11 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
             skip_chars_after_u -= 1
             i += 1
             continue
+        saw_trailing_par = False
         _emit_text(ch, state)
         i += 1
 
-    if cur_chars or cur_inline_objs or not paragraphs:
+    if cur_chars or cur_inline_objs or saw_trailing_par or not paragraphs:
         _flush_paragraph()
     return paragraphs
 
@@ -683,6 +708,7 @@ def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData
     with open(tmp_path, "r", encoding="ascii", errors="replace") as fh:
         raw = fh.read()
     reopened = parse_rtf_to_paragraphs(raw)
+    # Strip a single trailing empty paragraph only if Word/external RTF ended with \par}
     if len(reopened) != len(expected_paragraphs):
         raise IOError(
             f"Verification failed: RTF paragraph count mismatch "

@@ -93,7 +93,7 @@ def test_app_incremental_rescan_patches_only_edited_line():
 
         # Multi-paragraph edit: seed baseline, edit BOTH line 1 and line 3, verify both patch together
         app.text.delete("1.0", tk.END)
-        app.text.insert("1.0", "Line one.\nLine two.\nLine three.\n")
+        app.text.insert("1.0", "Line one.\nLine two.\nLine three.")
         app._incremental_coordinator.seed_lines([(1, "Line one."), (2, "Line two."), (3, "Line three.")])
         app.text.delete("1.0", "1.end")
         app.text.insert("1.0", "He ran very fast.")

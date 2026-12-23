@@ -133,12 +133,14 @@ def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicod
     assert "HYPERLINK" not in h_paras[0].text
     assert any(t == "fmt_underline" for _, _, t in h_paras[0].spans)
 
-    # 3. Embedded RTF image ({\pict ...}) and Scrivener inline annotation ({\*\Scrv_annot ...}) survive edit verbatim!
+    # 3. Embedded RTF image ({\pict ...}), Scrivener inline annotation ({\*\Scrv_annot ...}),
+    #    and any other {\*\Scrv_*} internal Scrivener marker survive edit verbatim!
     media_rtf = (
         r"{\rtf1\ansi\deff0\pard Before "
         r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}"
         r" middle "
         r"{\*\Scrv_annot\color={\R=1.0}\text=Check map scale}"
+        r"{\*\Scrv_fn\text=Inline footnote}"
         r" after.}"
     )
     m_path = str(tmp_path / "scriv_media.rtf")
@@ -148,11 +150,13 @@ def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicod
     assert mparas[0].text == "Before  middle  after."
     assert any(m.kind == "image" and "89504e470d0a1a0a" in m.detail for m in mparas[0].inline_objects)
     scriv_m = next(m for m in mparas[0].inline_objects if m.kind == "scriv_note")
-    from rtf_subsystem import extract_scriv_annot_text, update_scriv_annot_text
+    from rtf_subsystem import extract_scriv_annot_text, is_inside_scrivener_package, update_scriv_annot_text
     assert extract_scriv_annot_text(scriv_m.detail) == "Check map scale"
     scriv_m.detail = update_scriv_annot_text(scriv_m.detail, "Map scale verified")
+    assert is_inside_scrivener_package(r"C:\Books\Novel.scriv\Files\Data\ABC\content.rtf") is True
+    assert is_inside_scrivener_package(r"C:\Books\SyncFolder\01_Scene.rtf") is False
 
-    # Edit prose around the preserved image + updated Scrivener annotation and re-save
+    # Edit prose around the preserved image + updated Scrivener annotation + Scrv_fn and re-save
     mparas[0] = ParagraphLoadData(
         text="Before revised middle after.",
         spans=mparas[0].spans,
@@ -162,6 +166,7 @@ def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicod
     saved_raw = open(m_path, "r", encoding="ascii").read()
     assert r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}" in saved_raw
     assert r"{\*\Scrv_annot\color={\R=1.0}\text=Map scale verified}" in saved_raw
+    assert r"{\*\Scrv_fn\text=Inline footnote}" in saved_raw
 
 
 def test_rtf_editable_notes_round_trip_in_gui(tmp_path):

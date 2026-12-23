@@ -12,7 +12,7 @@ from tkinter import ttk
 from typing import Any
 
 from docx_subsystem import DocxSession, ParagraphLoadData
-from rtf_subsystem import RtfSession
+from rtf_subsystem import RtfSession, is_inside_scrivener_package
 from editorial_config import (
     APP_NAME,
     BG_SURFACE,
@@ -165,6 +165,15 @@ class FileIOMixin:
             except Exception as exc:
                 messagebox.showerror("Open Error", f"Could not open Rich Text document:\n{exc}")
                 return
+            if is_inside_scrivener_package(path) and self.root.winfo_viewable():
+                messagebox.showwarning(
+                    "Live Scrivener Project File",
+                    "This .rtf file is inside a live .scriv project package.\n\n"
+                    "Editing files directly inside .scriv/Files/Data while Scrivener is open "
+                    "can cause sync conflicts or stale search indexes.\n\n"
+                    "For safe two-way editing with Scrivener, use Scrivener's\n"
+                    "File → Sync → with External Folder… feature instead.",
+                )
         else:
             try:
                 with open(path, encoding="utf-8") as fh:

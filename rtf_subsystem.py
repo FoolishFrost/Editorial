@@ -371,8 +371,8 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                         last_atn_author = "Editorial"
                         i = next_i
                         continue
-                    if star_dest in _PRESERVE_RAW_GROUPS:
-                        p_kind, p_label = _PRESERVE_RAW_GROUPS[star_dest]
+                    if star_dest in _PRESERVE_RAW_GROUPS or star_dest.lower().startswith("scrv_"):
+                        p_kind, p_label = _PRESERVE_RAW_GROUPS.get(star_dest, ("object", "Scrivener Marker"))
                         inner, next_i = _extract_balanced_group(raw_rtf, i)
                         cur_inline_objs.append(
                             InlineObjectMarker(
@@ -856,6 +856,14 @@ def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData
             f"Verification failed: RTF text integrity mismatch "
             f"(expected {expected_non_ws} chars, got {actual_non_ws})."
         )
+
+
+def is_inside_scrivener_package(path: str) -> bool:
+    """Return True if *path* points inside a live .scriv project folder."""
+    if not path:
+        return False
+    parts = os.path.normpath(path).split(os.sep)
+    return any(part.lower().endswith(".scriv") for part in parts[:-1])
 
 
 class RtfSession:

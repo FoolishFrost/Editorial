@@ -159,3 +159,36 @@ def test_rtf_adversarial_edge_cases_trailing_blanks_braces_hyperlinks_and_unicod
     saved_raw = open(m_path, "r", encoding="ascii").read()
     assert r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}" in saved_raw
     assert r"{\*\Scrv_annot\color={\R=1.0}\text=Check map scale}" in saved_raw
+
+
+def test_rtf_editable_notes_round_trip_in_gui(tmp_path):
+    """Editorial Notes (DocxNote) save as native RTF annotations and reload as editable GUI notes."""
+    p_rtf = str(tmp_path / "annotated.rtf")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        app.text.insert("1.0", "She crossed the narrow bridge at dawn.")
+        # Attach an Editorial Note to "narrow bridge" (cols 16..29)
+        app._attach_note_to_range("1.16", "1.29", "Verify bridge name with Chapter 2", author="Editor")
+        assert app._write(p_rtf) is True
+
+        # Re-open in a clean editor state and verify note loads & is editable
+        app._open_file_path(p_rtf)
+        assert len(app._doc_notes) == 1
+        note_tag, info = next(iter(app._doc_notes.items()))
+        assert info["text"] == "Verify bridge name with Chapter 2"
+        assert info["author"] == "Editor"
+        ranges = [str(r) for r in app.text.tag_ranges(note_tag)]
+        assert ranges == ["1.16", "1.29"]
+
+        # Edit the note text, re-save, and verify updated note persists on disk
+        app._doc_notes[note_tag]["text"] = "Confirmed: Stonebridge"
+        assert app._write(p_rtf) is True
+        _, reloaded = RtfSession.load(p_rtf)
+        assert len(reloaded[0].notes) == 1
+        assert reloaded[0].notes[0].text == "Confirmed: Stonebridge"
+        assert (reloaded[0].notes[0].start, reloaded[0].notes[0].end) == (16, 29)
+    finally:
+        root.destroy()

@@ -11,6 +11,7 @@ from docx_subsystem import (
     COLOR_TAG_PREFIX,
     FONT_TAG_PREFIX,
     SIZE_TAG_PREFIX,
+    DocxNote,
     InlineObjectMarker,
     ParagraphLoadData,
     _backup_original_file,
@@ -204,14 +205,19 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
     paragraphs: list[ParagraphLoadData] = []
     cur_chars: list[str] = []
     cur_spans: list[tuple[int, int, str]] = []
+    cur_notes: list[DocxNote] = []
     cur_inline_objs: list[InlineObjectMarker] = []
+    open_atn_starts: dict[str, int] = {}
+    last_atn_range: tuple[int, int] | None = None
+    last_atn_author: str = "Editorial"
     cur_align: str | None = None
     cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
     fn_counter = 0
 
     def _flush_paragraph() -> None:
-        nonlocal cur_chars, cur_spans, cur_inline_objs, cur_align
+        nonlocal cur_chars, cur_spans, cur_notes, cur_inline_objs, cur_align
         nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
+        nonlocal open_atn_starts, last_atn_range
         txt = "".join(cur_chars)
         norm = _normalize_spans(cur_spans, len(txt))
         paragraphs.append(
@@ -219,6 +225,7 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                 text=txt,
                 spans=norm,
                 align=cur_align,
+                notes=list(cur_notes),
                 inline_objects=list(cur_inline_objs),
                 indent_left_px=cur_li_px,
                 indent_right_px=cur_ri_px,
@@ -229,7 +236,10 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
         )
         cur_chars = []
         cur_spans = []
+        cur_notes = []
         cur_inline_objs = []
+        open_atn_starts = {}
+        last_atn_range = None
 
     def _reset_para_props() -> None:
         nonlocal cur_align, cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
@@ -290,8 +300,58 @@ def parse_rtf_to_paragraphs(raw_rtf: str) -> list[ParagraphLoadData]:
                 # Check for \* ignorable destination or known header table
                 if j + 1 < n and raw_rtf[j + 1] == "*":
                     m_star = re.match(r"\\\*\\([a-zA-Z_]+)", raw_rtf[j:])
-                    if m_star and m_star.group(1) in _PRESERVE_RAW_GROUPS:
-                        p_kind, p_label = _PRESERVE_RAW_GROUPS[m_star.group(1)]
+                    star_dest = m_star.group(1) if m_star else ""
+                    if star_dest == "atrfstart":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        aid = re.sub(r"\\\*\\atrfstart\s*", "", inner).strip() or "0"
+                        open_atn_starts[aid] = len(cur_chars)
+                        i = next_i
+                        continue
+                    if star_dest == "atrfend":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        aid = re.sub(r"\\\*\\atrfend\s*", "", inner).strip() or "0"
+                        a_start = open_atn_starts.pop(aid, max(0, len(cur_chars) - 1))
+                        last_atn_range = (a_start, len(cur_chars))
+                        i = next_i
+                        continue
+                    if star_dest == "atnauthor":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        auth = re.sub(r"\\\*\\atnauthor\s*", "", inner).strip()
+                        last_atn_author = auth or "Editorial"
+                        i = next_i
+                        continue
+                    if star_dest == "annotation":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        body_inner = re.sub(r"^\\\*\\annotation\s*", "", inner.strip())
+                        # Extract readable text from annotation body using mini RTF parse
+                        try:
+                            note_paras = parse_rtf_to_paragraphs("{\\rtf1\\ansi " + body_inner + "}")
+                            note_txt = " ".join(np.text for np in note_paras).strip()
+                        except Exception:
+                            note_txt = re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", body_inner).strip()
+                        if note_txt:
+                            if last_atn_range is not None and last_atn_range[1] > last_atn_range[0]:
+                                ns, ne = last_atn_range
+                            else:
+                                # Fallback for external bare annotations: attach to preceding word
+                                ne = len(cur_chars)
+                                ns = ne
+                                while ns > 0 and cur_chars[ns - 1].isspace():
+                                    ns -= 1
+                                end_w = ns
+                                while ns > 0 and not cur_chars[ns - 1].isspace():
+                                    ns -= 1
+                                ne = end_w if end_w > ns else ne
+                            if ne > ns:
+                                cur_notes.append(
+                                    DocxNote(start=ns, end=ne, text=note_txt, author=last_atn_author)
+                                )
+                        last_atn_range = None
+                        last_atn_author = "Editorial"
+                        i = next_i
+                        continue
+                    if star_dest in _PRESERVE_RAW_GROUPS:
+                        p_kind, p_label = _PRESERVE_RAW_GROUPS[star_dest]
                         inner, next_i = _extract_balanced_group(raw_rtf, i)
                         cur_inline_objs.append(
                             InlineObjectMarker(
@@ -638,6 +698,7 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
     ]
 
     align_map = {"left": "\\ql", "center": "\\qc", "right": "\\qr", "justify": "\\qj"}
+    note_seq = 0
     for idx, p in enumerate(paragraphs):
         p_ctrl = ["\\pard"]
         if p.align in align_map:
@@ -653,27 +714,43 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
         if p.spacing_after_px:
             p_ctrl.append(f"\\sa{p.spacing_after_px * 15}")
 
-        # Preserve inline footnotes, page breaks, and verbatim RTF images/objects/Scrivener annotations
+        # Preserve inline footnotes, page breaks, verbatim RTF images/objects, and editable Editorial Notes
         inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
+        note_starts_at: dict[int, list[int]] = {}
+        note_ends_at: dict[int, list[tuple[int, DocxNote]]] = {}
         extra_cuts: list[int] = []
         for m in p.inline_objects:
             if m.kind in ("footnote", "page_break", "image", "object"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
+        for n_item in p.notes:
+            ns = max(0, min(len(p.text), int(n_item.start)))
+            ne = max(0, min(len(p.text), int(n_item.end)))
+            if ne > ns and (n_item.text or "").strip():
+                note_seq += 1
+                note_starts_at.setdefault(ns, []).append(note_seq)
+                note_ends_at.setdefault(ne, []).append((note_seq, n_item))
+                extra_cuts.append(ns)
+                extra_cuts.append(ne)
 
         def _emit_inline_at(pos: int) -> str:
-            items = inline_by_pos.pop(pos, [])
-            if not items:
-                return ""
             bits: list[str] = []
-            for m in items:
+            for aid, n_item in note_ends_at.pop(pos, []):
+                auth = _escape_rtf_text(n_item.author or "Editorial")
+                ntxt = _escape_rtf_text((n_item.text or "").strip())
+                bits.append(
+                    f"{{\\*\\atrfend {aid}}}{{\\*\\atnid E}}{{\\*\\atnauthor {auth}}}{{\\*\\annotation {ntxt}}}"
+                )
+            for m in inline_by_pos.pop(pos, []):
                 if m.kind == "footnote":
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
                 elif m.kind in ("image", "object") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
                     bits.append(m.detail)
+            for aid in note_starts_at.pop(pos, []):
+                bits.append(f"{{\\*\\atrfstart {aid}}}")
             return "".join(bits)
 
         runs = _split_text_into_styled_runs(p.text, p.spans, extra_cuts=extra_cuts)
@@ -724,8 +801,9 @@ def serialize_paragraphs_to_rtf(paragraphs: list[ParagraphLoadData]) -> str:
             else:
                 run_parts.append(escaped)
 
-        # Emit any remaining inline footnotes/page breaks at end of paragraph
-        for rem_pos in sorted(list(inline_by_pos.keys())):
+        # Emit any remaining inline footnotes/page breaks/note anchors at end of paragraph
+        rem_positions = sorted(set(inline_by_pos.keys()) | set(note_ends_at.keys()) | set(note_starts_at.keys()))
+        for rem_pos in rem_positions:
             tail_bits = _emit_inline_at(rem_pos)
             if tail_bits:
                 run_parts.append(tail_bits)

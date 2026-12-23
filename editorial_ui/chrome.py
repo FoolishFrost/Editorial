@@ -378,6 +378,11 @@ class ChromeMixin:
         tm.add_separator()
         tm.add_command(label="Refresh", command=self._on_filter_refresh_clicked, accelerator="F5")
         self._tools_refresh_index = int(tm.index("end"))
+        tm.add_checkbutton(
+            label="Live Paragraph Analysis (Auto)",
+            variable=self._live_analysis_var,
+            command=self._save_user_settings,
+        )
         tm.add_command(label="Character / POV Names…", command=self.show_pov_names_dialog)
         tm.add_separator()
         tm.add_command(label="Word Count…", command=self._word_count_dialog)

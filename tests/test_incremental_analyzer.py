@@ -1,0 +1,94 @@
+"""Tests for Optional Incremental Background Analysis (#36)."""
+
+import tkinter as tk
+
+from editorial import EditorialApp
+from editorial_config import (
+    EDITOR_MODE_CLICHE,
+    EDITOR_MODE_CONSISTENCY,
+    EDITOR_MODE_CRUTCH,
+    EDITOR_MODE_DTAG,
+    EDITOR_MODE_ECHO,
+    EDITOR_MODE_EMOTION,
+    EDITOR_MODE_FILTER,
+    EDITOR_MODE_PACING,
+    EDITOR_MODE_PASSIVE,
+    EDITOR_MODE_PUNCT,
+    EDITOR_MODE_REDUNDANCY,
+    EDITOR_MODE_STICKY,
+    EDITOR_MODE_WEAK,
+)
+from incremental_analyzer import (
+    PARAGRAPH_LOCAL_MODES,
+    IncrementalScanCoordinator,
+    analyze_single_paragraph,
+    paragraph_hash,
+)
+
+
+def test_paragraph_local_vs_document_wide_modes():
+    assert EDITOR_MODE_FILTER in PARAGRAPH_LOCAL_MODES
+    assert EDITOR_MODE_WEAK in PARAGRAPH_LOCAL_MODES
+    assert EDITOR_MODE_PASSIVE in PARAGRAPH_LOCAL_MODES
+    assert EDITOR_MODE_CLICHE in PARAGRAPH_LOCAL_MODES
+    # Document-wide modes must remain manual F5
+    assert EDITOR_MODE_ECHO not in PARAGRAPH_LOCAL_MODES
+    assert EDITOR_MODE_CONSISTENCY not in PARAGRAPH_LOCAL_MODES
+    assert EDITOR_MODE_PACING not in PARAGRAPH_LOCAL_MODES
+
+
+def test_coordinator_dirty_tracking_and_stale_rejection():
+    coord = IncrementalScanCoordinator()
+    coord.seed_lines([(1, "First line."), (2, "Second line.")])
+    assert coord.find_dirty_lines([(1, "First line."), (2, "Second line.")]) == []
+
+    dirty = coord.find_dirty_lines([(1, "First line."), (2, "Second line edited.")])
+    assert len(dirty) == 1
+    ln, txt, h = dirty[0]
+    assert ln == 2
+    gen = coord.generation
+    assert coord.is_result_fresh(gen, txt, h) is True
+    # Stale if user typed again before worker returned
+    assert coord.is_result_fresh(gen, "Second line edited again.", h) is False
+    # Stale if mode switched / coordinator reset
+    coord.reset()
+    assert coord.is_result_fresh(gen, txt, h) is False
+
+
+def test_analyze_single_paragraph_modes():
+    assert any(t == "filter_red" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_FILTER, "He saw the dark door."))
+    assert any(t == "filter_orange" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_WEAK, "He ran very quickly down the road."))
+    assert any(t == "emotion_hit" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_EMOTION, "She was angry at the rain."))
+    assert any(t == "passive_voice_hit" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_PASSIVE, "The door was opened by the butler."))
+    assert any(t == "cliche_hit" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_CLICHE, "At the end of the day, it was fine."))
+    assert any(t == "redundancy_hit" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_REDUNDANCY, "He nodded his head twice."))
+    assert any(t == "crutch_hit" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_CRUTCH, "He just really nodded."))
+    assert any(t in ("sticky_warn", "sticky_high") for t, _, _ in analyze_single_paragraph(EDITOR_MODE_STICKY, "It was the kind of day that had a lot of things in it for us to do."))
+    assert any(t == "dialogue_tag" for t, _, _ in analyze_single_paragraph(EDITOR_MODE_DTAG, '"Hi," he shouted loudly.'))
+    # Punctuation returns list without raising
+    assert isinstance(analyze_single_paragraph(EDITOR_MODE_PUNCT, '"Hello," she said...'), list)
+
+
+def test_app_incremental_rescan_patches_only_edited_line():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._live_analysis_var.set(True)
+        app._active_editor_mode = EDITOR_MODE_WEAK
+        app._weak_mod_active = True
+
+        app.text.insert("1.0", "He walked very slowly.\nShe spoke quietly.\n")
+        # Patch line 1 synchronously and verify line 1 gets filter_orange while line 2 stays untouched
+        assert app._rescan_paragraph_sync(1) is True
+        ranges = [str(r) for r in app.text.tag_ranges("filter_orange")]
+        assert len(ranges) >= 2
+        assert all(r.startswith("1.") for r in ranges)
+
+        # Edit line 1 to remove the weak modifier and re-scan line 1 -> tag clears cleanly
+        app.text.delete("1.0", "1.end")
+        app.text.insert("1.0", "He walked home.")
+        assert app._rescan_paragraph_sync(1) is True
+        assert app.text.tag_ranges("filter_orange") == ()
+    finally:
+        root.destroy()

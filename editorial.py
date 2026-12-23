@@ -173,6 +173,7 @@ from editorial_ui.outline_panel import OutlinePanelMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
 from editorial_ui.chrome import ChromeMixin
+from incremental_analyzer import IncrementalScanCoordinator
 from theme_manager import THEME_DARK, THEME_SYSTEM, get_theme_manager
 
 
@@ -332,6 +333,9 @@ class EditorialApp(
         self._pov_names_var = tk.StringVar()
         self._active_preset_name: str = ""
         self._style_sheet: dict[str, str] = {}
+        self._live_analysis_var = tk.BooleanVar(value=False)
+        self._incremental_coordinator = IncrementalScanCoordinator()
+        self._incremental_scan_job: str | None = None
         self._pov_names_dialog: tk.Toplevel | None = None
         self._pov_names_edit_var = tk.StringVar()
         self._spellcheck_active: bool = False

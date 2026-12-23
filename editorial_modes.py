@@ -374,6 +374,10 @@ class ModeSubsystem:
         if getattr(self, "_analysis_visible", False) and getattr(self, "_ngram_matches", None):
             self._mark_ngram_stale()
 
+        if getattr(self, "_live_analysis_var", None) and self._live_analysis_var.get():
+            if hasattr(self, "_schedule_incremental_paragraph_scan"):
+                self._schedule_incremental_paragraph_scan()
+
     def _on_filter_refresh_clicked(self) -> None:
         if self._is_editor_processing():
             return

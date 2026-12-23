@@ -58,6 +58,12 @@ from editorial_config import (
     WHITE_FG,
 )
 from editorial_ui._compat import messagebox
+from incremental_analyzer import (
+    MODE_TAGS,
+    PARAGRAPH_LOCAL_MODES,
+    analyze_single_paragraph,
+    paragraph_hash,
+)
 from presets_subsystem import (
     delete_preset,
     export_preset,
@@ -1347,6 +1353,8 @@ class ModeRunnerMixin:
 
         self._mode_wrapper_processing = True
         self._mode_wrapper_run_seq += 1
+        if hasattr(self, "_incremental_coordinator"):
+            self._incremental_coordinator.reset()
         run_id = self._mode_wrapper_run_seq
         self._acquire_ui_lock()
         self._set_editor_progress(2, mode_label)
@@ -2181,6 +2189,9 @@ class ModeRunnerMixin:
         if isinstance(saved_theme, str) and hasattr(self, "_theme_var"):
             self._theme_var.set(saved_theme)
 
+        if "live_incremental_analysis" in data and hasattr(self, "_live_analysis_var"):
+            self._live_analysis_var.set(bool(data["live_incremental_analysis"]))
+
         recent_raw = data.get("recent_files", [])
         if isinstance(recent_raw, list):
             seen_norm: set[str] = set()
@@ -2219,6 +2230,9 @@ class ModeRunnerMixin:
                 "sticky_min_words": int(self._sticky_min_words),
                 "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
                 "highlight_word_confusions": bool(self._highlight_word_confusions),
+                "live_incremental_analysis": bool(
+                    self._live_analysis_var.get() if hasattr(self, "_live_analysis_var") else False
+                ),
                 "theme": self._theme_var.get() if hasattr(self, "_theme_var") else "system",
                 "recent_files": list(self._recent_files[:10]),
             }
@@ -2228,6 +2242,107 @@ class ModeRunnerMixin:
             pass
         if self.current_file:
             self._save_current_project_settings()
+
+    def _collect_incremental_opts(self) -> dict[str, Any]:
+        return {
+            "pov_pronouns": POV_PRONOUN_MAP.get(self._pov_choice.get()),
+            "pov_names": self._get_active_pov_names(),
+            "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
+            "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
+            "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
+            "passive_ignore_dialogue": bool(self._passive_ignore_dialogue_var.get()),
+            "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
+            "redundancy_ignore_dialogue": bool(self._redundancy_ignore_dialogue_var.get()),
+            "crutch_ignore_dialogue": bool(self._crutch_ignore_dialogue_var.get()),
+            "sticky_threshold_pct": int(self._sticky_threshold_pct),
+            "sticky_min_words": int(self._sticky_min_words),
+            "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
+        }
+
+    def _apply_paragraph_spans(
+        self, line_no: int, mode: str, spans: list[tuple[str, int, int]]
+    ) -> None:
+        tags = MODE_TAGS.get(mode, ())
+        line_start = f"{line_no}.0"
+        line_end = f"{line_no}.end"
+        for tag in tags:
+            try:
+                self.text.tag_remove(tag, line_start, line_end)
+            except tk.TclError:
+                pass
+        for tag, col_s, col_e in spans:
+            try:
+                self.text.tag_add(tag, f"{line_no}.{col_s}", f"{line_no}.{col_e}")
+            except tk.TclError:
+                pass
+
+    def _rescan_paragraph_sync(self, line_no: int) -> bool:
+        """Synchronously re-scan a single paragraph/line for the active paragraph-local mode."""
+        mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+        if mode not in PARAGRAPH_LOCAL_MODES:
+            return False
+        try:
+            line_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
+        except tk.TclError:
+            return False
+        opts = self._collect_incremental_opts()
+        spans = analyze_single_paragraph(mode, line_text, opts)
+        self._apply_paragraph_spans(line_no, mode, spans)
+        if hasattr(self, "_incremental_coordinator"):
+            self._incremental_coordinator.mark_scanned(line_no, paragraph_hash(line_text))
+        return True
+
+    def _schedule_incremental_paragraph_scan(self, delay_ms: int = 450) -> None:
+        """Debounced background re-scan of the edited paragraph (opt-in #36)."""
+        if not getattr(self, "_live_analysis_var", None) or not self._live_analysis_var.get():
+            return
+        mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+        if mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
+            return
+        if getattr(self, "_incremental_scan_job", None) is not None:
+            try:
+                self.root.after_cancel(self._incremental_scan_job)
+            except Exception:
+                pass
+            self._incremental_scan_job = None
+
+        def _launch() -> None:
+            self._incremental_scan_job = None
+            cur_mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+            if cur_mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
+                return
+            try:
+                line_no = int(self.text.index(tk.INSERT).split(".")[0])
+                line_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
+            except Exception:
+                return
+            gen = self._incremental_coordinator.generation
+            snap_hash = paragraph_hash(line_text)
+            opts = self._collect_incremental_opts()
+
+            def _worker() -> None:
+                try:
+                    spans = analyze_single_paragraph(cur_mode, line_text, opts)
+                except Exception:
+                    return
+
+                def _apply_if_fresh() -> None:
+                    if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != cur_mode:
+                        return
+                    try:
+                        latest_text = self.text.get(f"{line_no}.0", f"{line_no}.end")
+                    except tk.TclError:
+                        return
+                    if not self._incremental_coordinator.is_result_fresh(gen, latest_text, snap_hash):
+                        return
+                    self._apply_paragraph_spans(line_no, cur_mode, spans)
+                    self._incremental_coordinator.mark_scanned(line_no, snap_hash)
+
+                self._safe_after(0, _apply_if_fresh)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        self._incremental_scan_job = self.root.after(delay_ms, _launch)
 
     def _get_active_pov_names(self) -> set[str]:
         if self._pov_choice.get() == "First Person (I/We)":

@@ -364,3 +364,62 @@ def test_scrivener_inspector_comments_round_trip_and_untitled_previews(tmp_path)
         assert any(n.get("text") == "Editorial Inspector Note!" for n in app._doc_notes.values())
     finally:
         root.destroy()
+
+
+def test_scrivener_bulk_punctuation_and_regex_replace_preserve_dividers_and_autosave(tmp_path, monkeypatch):
+    """Regression test for #43 and #45: Punctuation tools & Regex Replace All preserve Scrivenings dividers,
+    and per-UUID Scrivener autosave snapshots recover buffered multi-scene edits."""
+    scriv_dir, uuids = _create_sample_scriv3_project(tmp_path)
+    s1_1_path = os.path.join(scriv_dir, "Files", "Data", uuids["s1_1"], "content.rtf")
+    open(s1_1_path, "w", encoding="ascii").write(
+        r'{\rtf1\ansi\deff0\pard "Hello,"  she said...   across the harbor.}'
+    )
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        from autosave_subsystem import AutosaveSubsystem
+        app._autosave = AutosaveSubsystem(str(tmp_path / "autosave"))
+        assert app._open_scrivener_project_path(scriv_dir) is True
+        assert len(app._scriv_divider_marks) == 2
+
+        # 1. Run Punctuation bulk tools across entire stitched Scrivenings buffer (no selection)
+        app._convert_to_smart_quotes()
+        app._clean_whitespace()
+        assert len(app._scriv_divider_marks) == 2
+        assert "\u201cHello,\u201d she said" in app.text.get("1.0", "1.end")
+
+        # 2. Run Regex Replace All across stitched Scrivenings buffer
+        monkeypatch.setattr("search_subsystem.messagebox.showinfo", lambda *_a, **_k: None)
+        app._search_subsystem._find_var.set(r"\bharbor\b")
+        app._search_subsystem._replace_var.set("seaport")
+        app._search_subsystem._regex_var.set(True)
+        app._search_subsystem._replace_all()
+        assert len(app._scriv_divider_marks) == 2
+        assert "seaport" in app.text.get("1.0", "1.end")
+
+        # 3. Trigger Scrivener multi-scene autosave (#45) before saving to disk
+        app._perform_autosave()
+        snap = app._autosave.load_scrivener_snapshot(scriv_dir)
+        assert snap is not None
+        assert uuids["s1_1"] in snap["scenes"]
+        assert "seaport" in snap["scenes"][uuids["s1_1"]]
+
+        # 4. Save succeeds cleanly with all dividers intact and clears autosave snapshot
+        assert app.save_scrivener_project() is True
+        assert app._autosave.load_scrivener_snapshot(scriv_dir) is None
+        saved_s1_1 = open(s1_1_path, "r", encoding="ascii").read()
+        assert "seaport" in saved_s1_1
+
+        # 5. Simulated crash recovery restores buffered scene drafts into memory
+        app._autosave.save_scrivener_snapshot(scriv_dir, {uuids["s2_1"]: "Recovered draft text."})
+        assert app._open_scrivener_project_path(scriv_dir) is True
+        loaded_snap = app._autosave.load_scrivener_snapshot(scriv_dir)
+        assert app._apply_scrivener_recovery_snapshot(loaded_snap) == 1
+        assert app._load_scrivener_subtree(uuids["s2_1"]) is True
+        assert "Recovered draft text." in app.text.get("1.0", "end-1c")
+        assert app._has_unsaved_changes() is True
+    finally:
+        root.destroy()

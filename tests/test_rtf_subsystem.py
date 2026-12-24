@@ -242,3 +242,34 @@ def test_scrivener_lock_governor_refuses_open_and_save(tmp_path, monkeypatch):
         assert app.text.get("1.0", "end-1c") == "Original locked prose."
     finally:
         root.destroy()
+
+
+def test_rtf_preserves_web_hyperlinks_and_custom_line_spacing(tmp_path):
+    """Regression test for #45: external web hyperlinks and \\sl/\\slmult line spacing survive RTF round-trip."""
+    sample_rtf = (
+        r'{\rtf1\ansi\deff0'
+        r'\pard\sl360\slmult1 Visit {\field{\*\fldinst HYPERLINK "https://example.com/docs"}{\fldrslt the guide}} now.'
+        r'}'
+    )
+    rtf_path = str(tmp_path / "links_spacing.rtf")
+    with open(rtf_path, "w", encoding="ascii") as fh:
+        fh.write(sample_rtf)
+
+    sess, paras = RtfSession.load(rtf_path)
+    assert len(paras) == 1
+    assert paras[0].line_spacing_twips == 360
+    assert paras[0].line_spacing_mult == 1
+    assert any("https://example.com/docs" in tag for _, _, tag in paras[0].spans)
+
+    # Edit text slightly and re-save
+    paras[0].text = paras[0].text + " Thanks."
+    out_path = str(tmp_path / "links_spacing_saved.rtf")
+    sess.save(out_path, paras)
+    raw_saved = open(out_path, "r", encoding="ascii").read()
+    assert r"\sl360\slmult1" in raw_saved
+    assert 'HYPERLINK "https://example.com/docs"' in raw_saved
+
+    _, reloaded = RtfSession.load(out_path)
+    assert reloaded[0].line_spacing_twips == 360
+    assert reloaded[0].line_spacing_mult == 1
+    assert any("https://example.com/docs" in tag for _, _, tag in reloaded[0].spans)

@@ -498,7 +498,24 @@ class ModeRunnerMixin:
     def _perform_autosave(self) -> None:
         self._autosave_job = None
         try:
-            if hasattr(self, "text") and self.text.edit_modified():
+            proj = getattr(self, "_scrivener_project", None)
+            if proj is not None:
+                dirty_plain: dict[str, str] = {
+                    uid: "\n".join(p.text for p in paras)
+                    for uid, paras in proj._draft_scenes.items()
+                }
+                if hasattr(self, "text") and self.text.edit_modified():
+                    try:
+                        cur_updates = self._collect_scrivener_scenes_from_editor()
+                        for uid, paras in cur_updates.items():
+                            from scrivener_subsystem import _scene_signature
+                            if uid not in proj._baselines or _scene_signature(paras) != proj._baselines[uid]:
+                                dirty_plain[uid] = "\n".join(p.text for p in paras)
+                    except Exception:
+                        pass
+                if dirty_plain:
+                    self._autosave.save_scrivener_snapshot(proj.scriv_dir, dirty_plain)
+            elif hasattr(self, "text") and self.text.edit_modified():
                 content = self.text.get("1.0", "end-1c")
                 if content.strip():
                     self._autosave.save_snapshot(self.current_file, content)
@@ -902,12 +919,15 @@ class ModeRunnerMixin:
     def _run_arch_mode(self) -> None:
         self._reset_arch_tag_styles()
         self._arch_counts = {}
+        ignore_dialogue = bool(
+            getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get()
+        )
 
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
                 progress_cb(100)
                 return []
-            if getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get():
+            if ignore_dialogue:
                 content = self._mask_dialogue_text(content)
             from filter_analyzer import analyze_sentence_architecture
             return analyze_sentence_architecture(content, progress_callback=progress_cb)

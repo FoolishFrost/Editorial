@@ -22,7 +22,14 @@ class SearchSubsystem:
 
     def show_find_dialog(self, show_replace: bool = False) -> None:
         """Construct or focus the Find/Replace TopLevel popup."""
-        from editorial_config import BG, BG_SURFACE, BG_OVERLAY, TEXT, ACCENT
+        from editorial_config import BG as _DEF_BG, BG_SURFACE as _DEF_BG_SURFACE, BG_OVERLAY as _DEF_BG_OVERLAY, TEXT as _DEF_TEXT, ACCENT as _DEF_ACCENT
+
+        pal = self.app._theme_manager.palette if hasattr(self.app, "_theme_manager") else {}
+        BG = pal.get("bg", _DEF_BG)
+        BG_SURFACE = pal.get("bg_surface", _DEF_BG_SURFACE)
+        BG_OVERLAY = pal.get("bg_overlay", _DEF_BG_OVERLAY)
+        TEXT = pal.get("text", _DEF_TEXT)
+        ACCENT = pal.get("accent", _DEF_ACCENT)
 
         if self.dialog and self.dialog.winfo_exists():
             self.dialog.deiconify()
@@ -268,26 +275,48 @@ class SearchSubsystem:
             except regex.error as exc:
                 messagebox.showerror("Regex Error", f"Invalid regular expression:\n{exc}")
                 return
-            all_text = self.app.text.get("1.0", "end-1c")
+            slices = (
+                self.app._split_range_excluding_scrivener_dividers("1.0", "end-1c")
+                if hasattr(self.app, "_split_range_excluding_scrivener_dividers")
+                else [("1.0", "end-1c")]
+            )
+            planned: list[tuple[str, str, str]] = []
             try:
-                new_text, count = pattern.subn(replacement, all_text, timeout=REGEX_TIMEOUT_SECONDS)
+                for sub_s, sub_e in slices:
+                    seg_text = self.app.text.get(sub_s, sub_e)
+                    for m in pattern.finditer(seg_text, timeout=REGEX_TIMEOUT_SECONDS):
+                        ms = self.app.text.index(f"{sub_s}+{m.start()}c")
+                        me = self.app.text.index(f"{sub_s}+{m.end()}c")
+                        planned.append((ms, me, m.expand(replacement)))
             except TimeoutError:
                 self._warn_regex_timeout()
                 return
+            except regex.error as exc:
+                messagebox.showerror("Regex Error", f"Invalid replacement pattern:\n{exc}")
+                return
+            count = len(planned)
             if count:
                 self.app._begin_atomic_text_undo()
-                self.app.text.delete("1.0", "end-1c")
-                self.app.text.insert("1.0", new_text)
+                for ms, me, repl_str in reversed(planned):
+                    self.app._replace_preserving_format(ms, me, repl_str)
                 self.app._end_atomic_text_undo()
         else:
+            div_lines = (
+                self.app._get_scrivener_divider_lines()
+                if hasattr(self.app, "_get_scrivener_divider_lines")
+                else set()
+            )
             matches: list[tuple[str, str]] = []
             start = "1.0"
             while True:
                 idx = self.app.text.search(needle, start, stopindex=tk.END, nocase=not case_sensitive)
                 if not idx:
                     break
-                end = f"{idx}+{len(needle)}c"
-                matches.append((idx, end))
+                end = self.app.text.index(f"{idx}+{len(needle)}c")
+                s_ln = int(idx.split(".")[0])
+                e_ln = int(end.split(".")[0])
+                if not any(s_ln <= d <= e_ln for d in div_lines):
+                    matches.append((idx, end))
                 start = end
             count = len(matches)
             if count:

@@ -45,15 +45,20 @@ class FormattingViewMixin:
         return img
 
     def _build_format_icons(self) -> None:
-        fg = TEXT
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        fg = pal.get("text", TEXT)
+        subtle = pal.get("text_subtle", TEXT_SUBTLE)
+        red_fg = pal.get("red_fg", RED_FG)
+        resolved = getattr(self._theme_manager, "resolved", "dark") if hasattr(self, "_theme_manager") else "dark"
+        note_fg = "#b45309" if resolved in ("light", "sepia") else "#f9e2af"
         hl_swatch_map = {
-            "doc_hl_yellow": "#f9e2af",
-            "doc_hl_cyan":   "#89dceb",
-            "doc_hl_green":  "#a6e3a1",
-            "doc_hl_pink":   "#f5c2e7",
-            "doc_hl_gray":   "#9399b2",
+            "doc_hl_yellow": "#d97706" if resolved in ("light", "sepia") else "#f9e2af",
+            "doc_hl_cyan":   "#0284c7" if resolved in ("light", "sepia") else "#89dceb",
+            "doc_hl_green":  "#15803d" if resolved in ("light", "sepia") else "#a6e3a1",
+            "doc_hl_pink":   "#be185d" if resolved in ("light", "sepia") else "#f5c2e7",
+            "doc_hl_gray":   "#64748b" if resolved in ("light", "sepia") else "#9399b2",
         }
-        swatch = hl_swatch_map.get(self._active_highlight_tag, "#f9e2af")
+        swatch = hl_swatch_map.get(self._active_highlight_tag, hl_swatch_map["doc_hl_yellow"])
 
         self._format_icons["align_left"] = self._make_icon_photo(
             [
@@ -158,7 +163,7 @@ class FormattingViewMixin:
                 "................",
                 "................",
             ],
-            {"#": TEXT_SUBTLE, "X": RED_FG},
+            {"#": subtle, "X": red_fg},
         )
         self._format_icons["note"] = self._make_icon_photo(
             [
@@ -179,12 +184,14 @@ class FormattingViewMixin:
                 "................",
                 "................",
             ],
-            {"#": "#f9e2af"},
+            {"#": note_fg},
         )
         self._update_text_color_icon()
 
     def _update_text_color_icon(self) -> None:
-        swatch = f"#{self._active_text_color_hex}" if self._active_text_color_hex else TEXT
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        fg = pal.get("text", TEXT)
+        swatch = f"#{self._active_text_color_hex}" if self._active_text_color_hex else fg
         self._format_icons["text_color"] = self._make_icon_photo(
             [
                 "................",
@@ -204,10 +211,31 @@ class FormattingViewMixin:
                 ".SSSSSSSSSSSSSS.",
                 "................",
             ],
-            {"#": TEXT, "S": swatch},
+            {"#": fg, "S": swatch},
         )
         if hasattr(self, "_tc_main_btn"):
             self._tc_main_btn.config(image=self._format_icons["text_color"])
+
+    def _refresh_format_bar_icons(self) -> None:
+        """Rebuild format-bar bitmap icons for the active theme palette and rebind them."""
+        self._build_format_icons()
+        btn_icon_map = (
+            ("_tc_main_btn", "text_color"),
+            ("_hl_main_btn", "highlight"),
+            ("_hl_clear_btn", "clear_hl"),
+            ("_align_left_btn", "align_left"),
+            ("_align_center_btn", "align_center"),
+            ("_align_right_btn", "align_right"),
+            ("_note_btn", "note"),
+        )
+        for attr, icon_key in btn_icon_map:
+            btn = getattr(self, attr, None)
+            icon = self._format_icons.get(icon_key)
+            if btn is not None and icon is not None:
+                try:
+                    btn.config(image=icon)
+                except Exception:
+                    pass
 
     def _build_format_bar(self) -> None:
         """Standard word-processor formatting bar shown below the toolbar in Formatted View."""
@@ -347,31 +375,31 @@ class FormattingViewMixin:
         self._hl_picker_btn.pack(side=tk.LEFT, padx=(0, 2))
         ToolTip(self._hl_picker_btn, "Choose highlight color (Yellow, Cyan, Green, Pink, Gray)")
 
-        btn_chl = tk.Button(fbar, image=self._format_icons["clear_hl"], command=self._clear_selection_doc_highlights, **ikw)
-        btn_chl.pack(side=tk.LEFT, padx=2)
-        ToolTip(btn_chl, "Clear highlight from selection")
+        self._hl_clear_btn = tk.Button(fbar, image=self._format_icons["clear_hl"], command=self._clear_selection_doc_highlights, **ikw)
+        self._hl_clear_btn.pack(side=tk.LEFT, padx=2)
+        ToolTip(self._hl_clear_btn, "Clear highlight from selection")
 
         tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
 
         # 4. Paragraph Alignment
-        btn_al = tk.Button(fbar, image=self._format_icons["align_left"], command=lambda: self._set_paragraph_alignment("left"), **ikw)
-        btn_al.pack(side=tk.LEFT, padx=2)
-        ToolTip(btn_al, "Align Left")
+        self._align_left_btn = tk.Button(fbar, image=self._format_icons["align_left"], command=lambda: self._set_paragraph_alignment("left"), **ikw)
+        self._align_left_btn.pack(side=tk.LEFT, padx=2)
+        ToolTip(self._align_left_btn, "Align Left")
 
-        btn_ac = tk.Button(fbar, image=self._format_icons["align_center"], command=lambda: self._set_paragraph_alignment("center"), **ikw)
-        btn_ac.pack(side=tk.LEFT, padx=2)
-        ToolTip(btn_ac, "Align Center (headings / *** scene breaks)")
+        self._align_center_btn = tk.Button(fbar, image=self._format_icons["align_center"], command=lambda: self._set_paragraph_alignment("center"), **ikw)
+        self._align_center_btn.pack(side=tk.LEFT, padx=2)
+        ToolTip(self._align_center_btn, "Align Center (headings / *** scene breaks)")
 
-        btn_ar = tk.Button(fbar, image=self._format_icons["align_right"], command=lambda: self._set_paragraph_alignment("right"), **ikw)
-        btn_ar.pack(side=tk.LEFT, padx=2)
-        ToolTip(btn_ar, "Align Right")
+        self._align_right_btn = tk.Button(fbar, image=self._format_icons["align_right"], command=lambda: self._set_paragraph_alignment("right"), **ikw)
+        self._align_right_btn.pack(side=tk.LEFT, padx=2)
+        ToolTip(self._align_right_btn, "Align Right")
 
         tk.Frame(fbar, bg=BG_OVERLAY, width=1, height=18).pack(side=tk.LEFT, padx=6)
 
         # 5. Notes & Highlight Visibility
-        btn_note = tk.Button(fbar, image=self._format_icons["note"], command=self._add_or_edit_note, **ikw)
-        btn_note.pack(side=tk.LEFT, padx=2)
-        ToolTip(btn_note, "Add or edit a note / Word comment on selected text (Ctrl+Alt+M)")
+        self._note_btn = tk.Button(fbar, image=self._format_icons["note"], command=self._add_or_edit_note, **ikw)
+        self._note_btn.pack(side=tk.LEFT, padx=2)
+        ToolTip(self._note_btn, "Add or edit a note / Word comment on selected text (Ctrl+Alt+M)")
 
         tk.Checkbutton(
             fbar,
@@ -429,6 +457,7 @@ class FormattingViewMixin:
         self._doc_inline_objects: dict[int, list[InlineObjectMarker]] = {}
         self._doc_block_objects: list[BlockObjectMarker] = []
         self._doc_para_layout: dict[int, tuple[int, int, int, int, int, str, int]] = {}
+        self._doc_line_spacing: dict[int, tuple[int, int]] = {}
         self._para_layout_tags: set[str] = set()
         self._embedded_pills: list[tk.Widget] = []
         self._pill_tk_cols: dict[int, list[int]] = {}
@@ -801,11 +830,13 @@ class FormattingViewMixin:
         for hl_tag in DOC_HIGHLIGHT_TO_WD:
             self.text.tag_configure(hl_tag, background=light_palette[hl_tag] if show else "")
             self.text.tag_lower(hl_tag)
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        simple_note_fg = pal.get("accent", ACCENT)
         try:
             self.text.tag_configure(
                 "doc_note",
                 underline=is_formatted,
-                underlinefg="#d97706" if is_formatted else TEXT,
+                underlinefg="#d97706" if is_formatted else simple_note_fg,
             )
         except tk.TclError:
             self.text.tag_configure("doc_note", underline=is_formatted)
@@ -816,11 +847,12 @@ class FormattingViewMixin:
 
     def _toggle_formatted_view(self) -> None:
         is_formatted = bool(self._formatted_view_var.get())
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
         if hasattr(self, "_view_mode_btn"):
             self._view_mode_btn.config(
                 text="Formatted View" if is_formatted else "Simple View",
-                bg=ACCENT if is_formatted else BG_OVERLAY,
-                fg=BG if is_formatted else TEXT,
+                bg=pal.get("accent", ACCENT) if is_formatted else pal.get("bg_overlay", BG_OVERLAY),
+                fg=pal.get("bg", BG) if is_formatted else pal.get("text", TEXT),
             )
         if hasattr(self, "_format_bar"):
             if is_formatted:
@@ -911,6 +943,8 @@ class FormattingViewMixin:
             self._doc_block_objects.clear()
         if hasattr(self, "_doc_para_layout"):
             self._doc_para_layout.clear()
+        if hasattr(self, "_doc_line_spacing"):
+            self._doc_line_spacing.clear()
 
     def _clear_embedded_pills(self) -> None:
         """Remove all window_create() pill widgets without altering text or dirty state."""
@@ -1713,6 +1747,8 @@ class FormattingViewMixin:
                     p.list_marker,
                     p.list_level,
                 )
+            if p.line_spacing_twips or p.line_spacing_mult:
+                self._doc_line_spacing[idx] = (p.line_spacing_twips, p.line_spacing_mult)
         if getattr(self, "_docx_session", None) is not None:
             self._doc_block_objects = list(getattr(self._docx_session, "block_objects", []))
         for tag, flat in by_tag.items():
@@ -1798,10 +1834,12 @@ class FormattingViewMixin:
 
         inline_map = getattr(self, "_doc_inline_objects", {})
         layout_map = getattr(self, "_doc_para_layout", {})
+        spacing_map = getattr(self, "_doc_line_spacing", {})
         out: list[ParagraphLoadData] = []
         for i in range(num_lines):
             ln = i + 1
             lay = layout_map.get(ln)
+            lsp = spacing_map.get(ln)
             out.append(
                 ParagraphLoadData(
                     text=lines[i],
@@ -1814,6 +1852,8 @@ class FormattingViewMixin:
                     indent_first_px=lay[2] if lay else 0,
                     spacing_before_px=lay[3] if lay else 0,
                     spacing_after_px=lay[4] if lay else 0,
+                    line_spacing_twips=lsp[0] if lsp else 0,
+                    line_spacing_mult=lsp[1] if lsp else 0,
                 )
             )
         return out

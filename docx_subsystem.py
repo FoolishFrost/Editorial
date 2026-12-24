@@ -177,6 +177,8 @@ class ParagraphLoadData:
     spacing_after_px: int = 0
     list_marker: str = ""
     list_level: int = 0
+    line_spacing_twips: int = 0
+    line_spacing_mult: int = 0
 
 
 @dataclass

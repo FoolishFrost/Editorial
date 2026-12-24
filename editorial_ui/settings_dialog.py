@@ -114,21 +114,26 @@ class SettingsDialogMixin:
             "Crutch Words": sorted(list(_DEFAULT_CRUTCH_WORDS)),
         }
 
-        # Configure style for TNotebook to match the dark Catppuccin theme
+        # Configure style for TNotebook to match the active theme
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        t_bg_surface = pal.get("bg_surface", BG_SURFACE)
+        t_bg_overlay = pal.get("bg_overlay", BG_OVERLAY)
+        t_text = pal.get("text", TEXT)
+        t_accent = pal.get("accent", ACCENT)
         style = ttk.Style(self.root)
-        style.configure("Settings.TNotebook", background=BG_SURFACE, borderwidth=0)
+        style.configure("Settings.TNotebook", background=t_bg_surface, borderwidth=0)
         style.configure(
             "Settings.TNotebook.Tab",
-            background=BG_OVERLAY,
-            foreground=TEXT,
+            background=t_bg_overlay,
+            foreground=t_text,
             borderwidth=0,
             padding=[12, 6],
             font=("Segoe UI", 9, "bold")
         )
         style.map(
             "Settings.TNotebook.Tab",
-            background=[("selected", BG_SURFACE)],
-            foreground=[("selected", ACCENT)]
+            background=[("selected", t_bg_surface)],
+            foreground=[("selected", t_accent)]
         )
 
         notebook = ttk.Notebook(dlg, style="Settings.TNotebook")
@@ -1174,6 +1179,8 @@ class SettingsDialogMixin:
         dlg.bind("<Escape>", lambda _e: cancel_action())
         dlg.protocol("WM_DELETE_WINDOW", cancel_action)
 
+        if hasattr(self, "_apply_theme_to_toplevel"):
+            self._apply_theme_to_toplevel(dlg)
         self._center_popup(dlg)
 
     def show_pov_names_dialog(self) -> None:

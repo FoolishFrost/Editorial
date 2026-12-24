@@ -67,6 +67,19 @@ def test_live_theme_switching_updates_widgets_and_tags():
                 assert str(m.cget("bg")) == expected_menu["bg"]
                 assert str(m.cget("fg")) == expected_menu["fg"]
                 assert str(m.cget("activebackground")) == expected_menu["activebackground"]
+
+            # Simple View doc_note underline follows active theme accent (#44)
+            assert str(app.text.tag_cget("doc_note", "underlinefg")) == pal["accent"]
+
+            # Format-bar icons are rebuilt per theme (#44)
+            assert app._align_left_btn.cget("image") == str(app._format_icons["align_left"])
+
+        # Find/Replace dialog adopts Light theme palette (#44)
+        app.apply_theme(THEME_LIGHT, persist=False)
+        app._search_subsystem.show_find_dialog(show_replace=True)
+        assert app._search_subsystem.dialog is not None
+        assert str(app._search_subsystem.dialog.cget("bg")) == THEMES[THEME_LIGHT]["bg_surface"]
+        app._search_subsystem._close_find_dialog()
     finally:
         root.destroy()
 

@@ -190,13 +190,15 @@ def _pick_minority_forms(form_spans: dict[str, list[tuple[int, int]]]) -> list[t
 
 
 _DICT_WORDS_CACHE: frozenset[str] | None = None
+_COMMON_DICT_WORDS_CACHE: frozenset[str] | None = None
+_COMMON_ENGLISH_FREQ_THRESHOLD = 25_000
 
 
-def _get_english_dict_words() -> frozenset[str]:
-    """Lazily load standard English words from pyspellchecker's bundled dictionary."""
-    global _DICT_WORDS_CACHE
-    if _DICT_WORDS_CACHE is not None:
-        return _DICT_WORDS_CACHE
+def _load_english_dict_caches() -> tuple[frozenset[str], frozenset[str]]:
+    """Lazily load full and high-frequency common English word sets from pyspellchecker."""
+    global _DICT_WORDS_CACHE, _COMMON_DICT_WORDS_CACHE
+    if _DICT_WORDS_CACHE is not None and _COMMON_DICT_WORDS_CACHE is not None:
+        return _DICT_WORDS_CACHE, _COMMON_DICT_WORDS_CACHE
     try:
         import gzip
         import json
@@ -206,11 +208,27 @@ def _get_english_dict_words() -> frozenset[str]:
             data = json.loads(gzip.decompress(raw).decode("utf-8"))
             if isinstance(data, dict):
                 _DICT_WORDS_CACHE = frozenset(k.lower() for k in data.keys())
-                return _DICT_WORDS_CACHE
+                _COMMON_DICT_WORDS_CACHE = frozenset(
+                    k.lower()
+                    for k, freq in data.items()
+                    if isinstance(freq, (int, float)) and freq >= _COMMON_ENGLISH_FREQ_THRESHOLD
+                )
+                return _DICT_WORDS_CACHE, _COMMON_DICT_WORDS_CACHE
     except Exception:
         pass
     _DICT_WORDS_CACHE = frozenset()
-    return _DICT_WORDS_CACHE
+    _COMMON_DICT_WORDS_CACHE = frozenset()
+    return _DICT_WORDS_CACHE, _COMMON_DICT_WORDS_CACHE
+
+
+def _get_english_dict_words() -> frozenset[str]:
+    """Lazily load standard English words from pyspellchecker's bundled dictionary."""
+    return _load_english_dict_caches()[0]
+
+
+def _get_common_english_words() -> frozenset[str]:
+    """Return high-frequency everyday English words (e.g. 'home', 'time', 'door')."""
+    return _load_english_dict_caches()[1]
 
 
 def _is_edit_distance_one(a: str, b: str) -> bool:
@@ -427,6 +445,7 @@ def analyze_consistency(
     # ------------------------------------------------------------------
     if check_fuzzy_names:
         dict_words = _get_english_dict_words()
+        common_dict_words = _get_common_english_words()
         # Expand user POV names into individual lowercase tokens (len >= 4) so
         # real-world / dictionary-word character names (e.g. "Thomas", "Hope", "Lizz")
         # are guaranteed anchors for near-miss typo detection.
@@ -482,6 +501,8 @@ def analyze_consistency(
             anc_low = anchor.lower()
             for other in sorted(title_only_proper):
                 if other == anchor or other in pov_proper:
+                    continue
+                if other.lower() in common_dict_words:
                     continue
                 if other[0] != anchor[0]:
                     continue

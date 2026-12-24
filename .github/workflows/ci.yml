@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,4 +33,4 @@ jobs:
 
       - name: Run pytest suite
         run: |
-          xvfb-run -a python -m pytest tests/ -q -k "not test_fuzzy_proper_noun_uses_pov_names_without_dictionary_false_positives"
+          xvfb-run -a python -m pytest tests/ -q

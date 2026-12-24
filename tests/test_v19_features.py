@@ -448,26 +448,23 @@ def test_all_15_modes_complete_and_unlock_through_unified_wrapper():
         app.text.insert("1.0", sample)
         for mode in all_modes:
             app.set_editor_mode(mode)
-            state = {"launched": False, "done": False}
+            launched = False
+            done = False
             deadline = time.perf_counter() + 10.0
 
-            def poll() -> None:
+            while time.perf_counter() < deadline:
+                app._drain_ui_callbacks()
+                root.update()
                 lbl = app._lbl_filter.cget("text").lower()
                 if "preparing" not in lbl:
-                    state["launched"] = True
-                if state["launched"] and not app._is_editor_processing() and app._ui_lock_count == 0:
-                    state["done"] = True
-                    root.quit()
-                    return
-                if time.perf_counter() >= deadline:
-                    root.quit()
-                    return
-                root.after(20, poll)
+                    launched = True
+                if launched and not app._is_editor_processing() and app._ui_lock_count == 0:
+                    done = True
+                    break
+                time.sleep(0.02)
 
-            root.after(20, poll)
-            root.mainloop()
-            assert state["launched"], f"Mode {mode} never launched"
-            assert state["done"], f"Mode {mode} did not finish cleanly (proc={app._is_editor_processing()}, lock={app._ui_lock_count})"
+            assert launched, f"Mode {mode} never launched"
+            assert done, f"Mode {mode} did not finish cleanly (proc={app._is_editor_processing()}, lock={app._ui_lock_count})"
             assert str(app.text.cget("state")) == "normal", f"Mode {mode} left text disabled"
 
         app.set_editor_mode(EDITOR_MODE_OFF)

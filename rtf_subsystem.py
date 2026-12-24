@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 from docx_subsystem import (
     COLOR_TAG_PREFIX,
     FONT_TAG_PREFIX,
+    HYPERLINK_TAG_PREFIX,
     SIZE_TAG_PREFIX,
     DocxNote,
     InlineObjectMarker,
@@ -21,9 +22,11 @@ from docx_subsystem import (
     _split_text_into_styled_runs,
     decode_color_tag,
     decode_font_tag,
+    decode_hyperlink_tag,
     decode_size_tag,
     encode_color_tag,
     encode_font_tag,
+    encode_hyperlink_tag,
     encode_size_tag,
 )
 
@@ -428,13 +431,17 @@ def parse_rtf_to_paragraphs(
     last_atn_author: str = "Editorial"
     # Active Scrivener Inspector Comment/Footnote field spans: [(field_stack_depth, comment_id, start_char)]
     active_scriv_cmt_stack: list[tuple[int, str, int]] = []
+    # Active external web hyperlink field spans: [(field_stack_depth, url, start_char)]
+    active_web_link_stack: list[tuple[int, str, int]] = []
     cur_align: str | None = None
     cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
+    cur_sl_twips = cur_sl_mult = 0
     fn_counter = 0
 
     def _flush_paragraph() -> None:
         nonlocal cur_chars, cur_spans, cur_notes, cur_inline_objs, cur_align
         nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
+        nonlocal cur_sl_twips, cur_sl_mult
         nonlocal open_atn_starts, last_atn_range
         txt = "".join(cur_chars)
         txt, adj_spans, adj_notes, adj_inlines, h_lvl = _strip_scriv_inline_tags(
@@ -454,6 +461,8 @@ def parse_rtf_to_paragraphs(
                 indent_first_px=cur_fi_px,
                 spacing_before_px=cur_sb_px,
                 spacing_after_px=cur_sa_px,
+                line_spacing_twips=cur_sl_twips,
+                line_spacing_mult=cur_sl_mult,
             )
         )
         cur_chars = []
@@ -463,11 +472,14 @@ def parse_rtf_to_paragraphs(
         open_atn_starts = {}
         last_atn_range = None
         active_scriv_cmt_stack.clear()
+        active_web_link_stack.clear()
 
     def _reset_para_props() -> None:
         nonlocal cur_align, cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
+        nonlocal cur_sl_twips, cur_sl_mult
         cur_align = None
         cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
+        cur_sl_twips = cur_sl_mult = 0
 
     def _emit_text(ch_str: str, st: _RtfState) -> None:
         if not ch_str or st.skip:
@@ -529,6 +541,10 @@ def parse_rtf_to_paragraphs(
                         m_cmt = re.search(r'scrivcmt://([A-Za-z0-9_-]+)', inner, flags=re.IGNORECASE)
                         if m_cmt:
                             active_scriv_cmt_stack.append((len(stack), m_cmt.group(1), len(cur_chars)))
+                        else:
+                            m_url = re.search(r'HYPERLINK\s+"([^"]+)"', inner, flags=re.IGNORECASE)
+                            if m_url and m_url.group(1).strip():
+                                active_web_link_stack.append((len(stack), m_url.group(1).strip(), len(cur_chars)))
                         i = next_i
                         continue
                     if star_dest == "atrfstart":
@@ -639,6 +655,10 @@ def parse_rtf_to_paragraphs(
                         m_cmt = re.search(r'scrivcmt://([A-Za-z0-9_-]+)', inner, flags=re.IGNORECASE)
                         if m_cmt:
                             active_scriv_cmt_stack.append((len(stack), m_cmt.group(1), len(cur_chars)))
+                        else:
+                            m_url = re.search(r'HYPERLINK\s+"([^"]+)"', inner, flags=re.IGNORECASE)
+                            if m_url and m_url.group(1).strip():
+                                active_web_link_stack.append((len(stack), m_url.group(1).strip(), len(cur_chars)))
                         i = next_i
                         continue
                     if dest in _SKIP_DESTINATIONS:
@@ -669,6 +689,11 @@ def parse_rtf_to_paragraphs(
                             cur_notes.append(
                                 DocxNote(start=cmt_start, end=cmt_end, text=entry.text, author="Scrivener")
                             )
+            while active_web_link_stack and len(stack) < active_web_link_stack[-1][0]:
+                _, link_url, link_start = active_web_link_stack.pop()
+                link_end = len(cur_chars)
+                if link_end > link_start:
+                    cur_spans.append((link_start, link_end, encode_hyperlink_tag(link_url, None)))
             i += 1
             continue
 
@@ -871,6 +896,10 @@ def parse_rtf_to_paragraphs(
                 cur_sb_px = max(0, int(round(param / 15.0)))
             elif word == "sa" and param is not None:
                 cur_sa_px = max(0, int(round(param / 15.0)))
+            elif word == "sl" and param is not None:
+                cur_sl_twips = int(param)
+            elif word == "slmult" and param is not None:
+                cur_sl_mult = int(param)
             continue
 
         # Literal character
@@ -1015,6 +1044,10 @@ def serialize_paragraphs_to_rtf(
             p_ctrl.append(f"\\sb{p.spacing_before_px * 15}")
         if p.spacing_after_px:
             p_ctrl.append(f"\\sa{p.spacing_after_px * 15}")
+        if p.line_spacing_twips:
+            p_ctrl.append(f"\\sl{p.line_spacing_twips}")
+            if p.line_spacing_mult:
+                p_ctrl.append(f"\\slmult{p.line_spacing_mult}")
 
         # Preserve inline footnotes, page breaks, verbatim RTF images/objects, and editable Editorial Notes
         inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
@@ -1149,10 +1182,14 @@ def serialize_paragraphs_to_rtf(
                 r_ctrl.append("\\sub")
 
             escaped = _escape_rtf_text(seg_text)
-            if r_ctrl:
-                run_parts.append("{" + "".join(r_ctrl) + " " + escaped + "}")
-            else:
-                run_parts.append(escaped)
+            run_body = ("{" + "".join(r_ctrl) + " " + escaped + "}") if r_ctrl else escaped
+            hlink_tag = next((t for t in tag_set if t.startswith(HYPERLINK_TAG_PREFIX)), None)
+            if hlink_tag and not open_scriv_fields:
+                h_url, _ = decode_hyperlink_tag(hlink_tag)
+                if h_url:
+                    esc_url = _escape_rtf_text(h_url)
+                    run_body = f'{{\\field{{\\*\\fldinst HYPERLINK "{esc_url}"}}{{\\fldrslt {run_body}}}}}'
+            run_parts.append(run_body)
 
         # Emit any remaining inline footnotes/page breaks/note anchors at end of paragraph
         rem_positions = sorted(

@@ -48,12 +48,47 @@ class ScrivenerBinderMixin:
         self._sync_scrivener_menu_state()
         self._record_recent_file(proj.scriv_dir)
 
+        # Check for a multi-scene crash-recovery snapshot for this Scrivener project
+        recovery = self._autosave.load_scrivener_snapshot(proj.scriv_dir) if hasattr(self, "_autosave") else None
+        if recovery is not None and self.root.winfo_viewable():
+            saved_at = recovery.get("saved_at", "earlier")
+            n_scenes = len(recovery.get("scenes", {}))
+            restore = messagebox.askyesno(
+                "Recover Unsaved Scrivener Changes",
+                f"An auto-saved recovery snapshot ({saved_at}) was found for:\n"
+                f"{proj.project_name} ({n_scenes} scene(s)).\n\n"
+                "Restore the auto-saved drafts into your in-memory buffer?",
+            )
+            if restore:
+                self._apply_scrivener_recovery_snapshot(recovery)
+            else:
+                self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
+
         # Load the entire Draft/Manuscript seamlessly in Scrivenings mode by default
         self._load_scrivener_subtree(proj.draft_root.uuid)
         self._show_outline_panel()
         return True
 
+    def _apply_scrivener_recovery_snapshot(self, recovery: dict[str, Any]) -> int:
+        """Stage plain-text scene drafts from a Scrivener crash-recovery snapshot into memory."""
+        proj = getattr(self, "_scrivener_project", None)
+        if proj is None:
+            return 0
+        scenes_map = recovery.get("scenes", {})
+        if not isinstance(scenes_map, dict):
+            return 0
+        updates: dict[str, list[ParagraphLoadData]] = {}
+        for uid, text_blob in scenes_map.items():
+            if uid in proj.items_by_uuid and isinstance(text_blob, str):
+                updates[uid] = [ParagraphLoadData(text=ln) for ln in text_blob.split("\n")]
+        if updates:
+            proj.stage_scenes(updates)
+        return len(updates)
+
     def _close_scrivener_project_state(self) -> None:
+        proj = getattr(self, "_scrivener_project", None)
+        if proj is not None and hasattr(self, "_autosave"):
+            self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
         self._clear_scrivener_dividers()
         self._scrivener_project = None
         self._scriv_loaded_uuids = []
@@ -409,6 +444,8 @@ class ScrivenerBinderMixin:
             updates = self._collect_scrivener_scenes_from_editor()
             backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
             proj.save_scenes(updates, backup_dir=backup_dir)
+            if hasattr(self, "_autosave"):
+                self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
             self.text.edit_modified(False)
             self._update_title_dirty()
             self._populate_scrivener_binder_tree()
@@ -460,7 +497,11 @@ class ScrivenerBinderMixin:
         try:
             updates = self._collect_scrivener_scenes_from_editor()
             backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
+            old_scriv_dir = proj.scriv_dir
             proj.save_as(dest_abs, scene_updates=updates, backup_dir=backup_dir, overwrite=allow_overwrite)
+            if hasattr(self, "_autosave"):
+                self._autosave.clear_scrivener_snapshot(old_scriv_dir)
+                self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
             self.current_file = proj.scrivx_path
             self.text.edit_modified(False)
             self._record_recent_file(proj.scriv_dir)

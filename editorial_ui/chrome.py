@@ -1311,6 +1311,7 @@ class ChromeMixin:
 
         # Defer first line-number draw until widget is fully rendered
         self.root.after(120, self._redraw_lineno)
+        self._start_ui_callback_pump()
 
         # Initial spellcheck
         self._schedule_spellcheck()
@@ -1692,7 +1693,7 @@ class ChromeMixin:
         except Exception:
             pass
 
-        # Update Scrivener scene divider banners & left sidebar sash
+        # Update Scrivener scene divider banners, format-bar icons, note underline & left sidebar sash
         for div_w in getattr(self, "_scriv_divider_widgets", ()):
             try:
                 div_w.configure(bg=pal["bg_overlay"], fg=pal["text"])
@@ -1701,6 +1702,16 @@ class ChromeMixin:
         if getattr(self, "_outline_sash", None) is not None:
             try:
                 self._outline_sash.configure(bg=pal["bg_overlay"])
+            except Exception:
+                pass
+        if hasattr(self, "_refresh_format_bar_icons"):
+            try:
+                self._refresh_format_bar_icons()
+            except Exception:
+                pass
+        if hasattr(self, "_refresh_doc_highlight_visibility"):
+            try:
+                self._refresh_doc_highlight_visibility()
             except Exception:
                 pass
 
@@ -1812,6 +1823,46 @@ class ChromeMixin:
         if persist:
             self._save_user_settings()
 
+    def _apply_theme_to_toplevel(self, dlg: tk.Toplevel) -> None:
+        """Remap static dark-theme widget colors inside a freshly built Toplevel dialog to the active theme."""
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else THEMES["dark"]
+        color_map = {
+            BG.lower(): pal["bg"],
+            BG_SURFACE.lower(): pal["bg_surface"],
+            BG_OVERLAY.lower(): pal["bg_overlay"],
+            "#11111b": pal["status_bg"],
+            TEXT.lower(): pal["text"],
+            TEXT_SUBTLE.lower(): pal["text_subtle"],
+            ACCENT.lower(): pal["accent"],
+        }
+
+        def _walk_dlg(w: tk.Misc) -> None:
+            for opt in ("bg", "fg", "activebackground", "activeforeground", "selectcolor", "troughcolor", "insertbackground", "selectbackground", "selectforeground"):
+                try:
+                    cur = w.cget(opt)
+                except Exception:
+                    continue
+                if isinstance(cur, str):
+                    mapped = color_map.get(cur.lower())
+                    if mapped is not None:
+                        try:
+                            w.configure(**{opt: mapped})
+                        except Exception:
+                            pass
+            if isinstance(w, tk.Checkbutton):
+                try:
+                    w.configure(selectcolor=pal["bg_overlay"])
+                except Exception:
+                    pass
+            for child in w.winfo_children():
+                _walk_dlg(child)
+
+        try:
+            dlg.configure(bg=pal["bg_surface"])
+            _walk_dlg(dlg)
+        except Exception:
+            pass
+
     def _on_text_configure(self, _event=None) -> None:
         if self._resize_in_progress:
             return
@@ -1899,12 +1950,60 @@ class ChromeMixin:
         self._lbl_words.config(text=f"Words: {words}")
         self._lbl_chars.config(text=f"Chars: {chars}")
 
-    def _safe_after(self, delay_ms: int, callback) -> None:
-        """Schedule a Tk callback safely from any thread, ignoring shutdown races."""
+    def _start_ui_callback_pump(self) -> None:
+        """Pump worker-thread UI callbacks safely on the Tk main thread."""
+        if getattr(self, "_ui_pump_job", None) is not None:
+            return
+        import queue
+        if getattr(self, "_ui_callback_queue", None) is None:
+            self._ui_callback_queue = queue.SimpleQueue()
+
+        def _tick() -> None:
+            self._ui_pump_job = None
+            self._drain_ui_callbacks()
+            try:
+                if self.root.winfo_exists():
+                    self._ui_pump_job = self.root.after(20, _tick)
+            except tk.TclError:
+                pass
+
         try:
-            self.root.after(delay_ms, callback)
-        except (tk.TclError, RuntimeError):
+            self._ui_pump_job = self.root.after(20, _tick)
+        except tk.TclError:
             pass
+
+    def _safe_after(self, delay_ms: int, callback) -> None:
+        """Schedule a Tk callback safely from any thread without touching Tcl from worker threads."""
+        if threading.current_thread() is threading.main_thread():
+            try:
+                self.root.after(delay_ms, callback)
+            except (tk.TclError, RuntimeError):
+                pass
+            return
+        import queue
+        q = getattr(self, "_ui_callback_queue", None)
+        if q is None:
+            q = queue.SimpleQueue()
+            self._ui_callback_queue = q
+        q.put((delay_ms, callback))
+
+    def _drain_ui_callbacks(self) -> None:
+        """Flush any worker-thread callbacks queued for execution on the Tk main thread."""
+        q = getattr(self, "_ui_callback_queue", None)
+        if q is None:
+            return
+        while True:
+            try:
+                delay_ms, cb = q.get_nowait()
+            except Exception:
+                break
+            try:
+                if delay_ms <= 0:
+                    cb()
+                else:
+                    self.root.after(delay_ms, cb)
+            except (tk.TclError, RuntimeError):
+                pass
 
     def _set_title(self, name: str) -> None:
         self._doc_title_name = name

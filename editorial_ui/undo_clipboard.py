@@ -708,34 +708,60 @@ class UndoClipboardMixin:
         self._apply_first_line_indent()
         self._schedule_spellcheck()
 
+    def _split_range_excluding_scrivener_dividers(self, start: str, end: str) -> list[tuple[str, str]]:
+        """Split [start, end) into per-scene sub-ranges that strictly exclude Scrivenings divider lines."""
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        if not self.text.compare(s_idx, "<", e_idx):
+            return []
+        if not getattr(self, "_scriv_divider_marks", None):
+            return [(s_idx, e_idx)]
+        div_lines = sorted(self._get_scrivener_divider_lines())
+        if not div_lines:
+            return [(s_idx, e_idx)]
+
+        s_ln = int(s_idx.split(".")[0])
+        e_ln = int(e_idx.split(".")[0])
+        relevant_divs = [d for d in div_lines if s_ln <= d <= e_ln]
+        if not relevant_divs:
+            return [(s_idx, e_idx)]
+
+        slices: list[tuple[str, str]] = []
+        cur_start = s_idx
+        for d in relevant_divs:
+            cur_ln = int(cur_start.split(".")[0])
+            if d > cur_ln:
+                seg_end = self.text.index(f"{d - 1}.end")
+                if self.text.compare(cur_start, "<", seg_end):
+                    slices.append((cur_start, seg_end))
+            cur_start = self.text.index(f"{d + 1}.0")
+        if self.text.compare(cur_start, "<", e_idx):
+            slices.append((cur_start, e_idx))
+        return slices
+
+    def _apply_bulk_text_transform(self, transform_fn) -> None:
+        """Apply a whole-selection/document transform safely per scene slice (preserving Scrivenings dividers)."""
+        start, end, _ = self._get_text_range()
+        slices = self._split_range_excluding_scrivener_dividers(start, end)
+        for sub_s, sub_e in reversed(slices):
+            seg = self.text.get(sub_s, sub_e)
+            new_seg = transform_fn(seg)
+            if new_seg != seg:
+                self._replace_text_range(sub_s, sub_e, new_seg)
+
     def _convert_to_smart_quotes(self) -> None:
-        start, end, text = self._get_text_range()
-        new_text = formatting_subsystem.convert_to_smart_quotes(text)
-        if new_text != text:
-            self._replace_text_range(start, end, new_text)
+        self._apply_bulk_text_transform(formatting_subsystem.convert_to_smart_quotes)
 
     def _convert_to_straight_quotes(self) -> None:
-        start, end, text = self._get_text_range()
-        new_text = formatting_subsystem.convert_to_straight_quotes(text)
-        if new_text != text:
-            self._replace_text_range(start, end, new_text)
+        self._apply_bulk_text_transform(formatting_subsystem.convert_to_straight_quotes)
 
     def _convert_ellipses_spaced(self) -> None:
         """Convert all ellipsis formats to standard unspaced three-dots (i.e. '...')."""
-        start, end, text = self._get_text_range()
-        new_text = formatting_subsystem.convert_ellipses_spaced(text)
-        if new_text != text:
-            self._replace_text_range(start, end, new_text)
+        self._apply_bulk_text_transform(formatting_subsystem.convert_ellipses_spaced)
 
     def _convert_ellipses_char(self) -> None:
-        start, end, text = self._get_text_range()
-        new_text = formatting_subsystem.convert_ellipses_char(text)
-        if new_text != text:
-            self._replace_text_range(start, end, new_text)
+        self._apply_bulk_text_transform(formatting_subsystem.convert_ellipses_char)
 
     def _clean_whitespace(self) -> None:
-        start, end, text = self._get_text_range()
-        new_text = formatting_subsystem.clean_whitespace(text)
-        if new_text != text:
-            self._replace_text_range(start, end, new_text)
+        self._apply_bulk_text_transform(formatting_subsystem.clean_whitespace)
 

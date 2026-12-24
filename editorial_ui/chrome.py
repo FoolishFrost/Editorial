@@ -1310,14 +1310,39 @@ class ChromeMixin:
             self.text.bind("<Button-3>", self._show_context_menu)
 
         # Defer first line-number draw until widget is fully rendered
-        self.root.after(120, self._redraw_lineno)
+        self._initial_lineno_job = self.root.after(120, self._redraw_lineno)
         self._start_ui_callback_pump()
 
         # Initial spellcheck
         self._schedule_spellcheck()
         # Silent periodic crash-recovery snapshots (60s) & startup recovery check
         self._schedule_autosave()
-        self.root.after(400, self._check_startup_recovery)
+        self._startup_recovery_job = self.root.after(400, self._check_startup_recovery)
+        self.root.bind("<Destroy>", self._on_root_destroy_cleanup, add="+")
+
+    def _on_root_destroy_cleanup(self, event) -> None:
+        """Cancel scheduled Tk after-jobs when the root window is destroyed."""
+        if getattr(event, "widget", None) is not self.root:
+            return
+        for attr in (
+            "_ui_pump_job",
+            "_initial_lineno_job",
+            "_startup_recovery_job",
+            "_autosave_job",
+            "_spellcheck_job",
+            "_echo_focus_refresh_job",
+            "_incremental_scan_job",
+            "_resize_settle_job",
+            "_layout_refresh_job",
+            "_progress_pulse_job",
+        ):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
 
     # ----------------------------------------------------------- status bar

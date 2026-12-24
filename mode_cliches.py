@@ -81,7 +81,7 @@ def _get_cliches_matcher(nlp):
         _CLICHES_PREFILTER_RE = _build_prefilter_regex(clean_phrases)
         for phrase_clean, phrase_doc in zip(
             clean_phrases,
-            nlp.pipe(clean_phrases, batch_size=64, disable=disable_pipes),
+            iter_spacy_docs(nlp, clean_phrases, disable=disable_pipes, batch_size=64),
         ):
             lemmas = [token.lemma_ for token in phrase_doc]
             if not lemmas:

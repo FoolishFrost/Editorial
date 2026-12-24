@@ -133,6 +133,12 @@ class ScrivenerProject:
 
         tree = ET.parse(scrivx_path)
         root = tree.getroot()
+        if (root.attrib.get("MobileStub") or "").strip().lower() == "yes":
+            dev = (root.attrib.get("Device") or "iOS/iPad").strip()
+            raise ValueError(
+                f"This Scrivener project is an unconverted mobile stub (Device='{dev}'). "
+                "Open and save it once in Scrivener desktop before editing it in Editorial."
+            )
         version = (root.attrib.get("Version") or "").strip()
         if version and not version.startswith("2."):
             raise ValueError(
@@ -541,10 +547,13 @@ class ScrivenerProject:
                 did = (doc_el.attrib.get("ID") or "").strip()
                 if did:
                     docs_by_id[did] = doc_el
+            docs_container = root.find("Documents")
+            if docs_container is None:
+                docs_container = root
             for uid, plain in updated_texts.items():
                 doc_el = docs_by_id.get(uid)
                 if doc_el is None:
-                    doc_el = ET.SubElement(root, "Document", {"ID": uid})
+                    doc_el = ET.SubElement(docs_container, "Document", {"ID": uid})
                     item = self.items_by_uuid.get(uid)
                     if item and not item.is_untitled:
                         t_el = ET.SubElement(doc_el, "Title")

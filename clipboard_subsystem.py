@@ -148,14 +148,27 @@ def _rgb_to_highlight_tag(rgb: tuple[int, int, int]) -> str | None:
         return None
     if r <= 20 and g <= 20 and b <= 20:
         return None
-    best_tag = "doc_hl_yellow"
-    best_dist = 10**9
-    for tag, (pr, pg, pb) in _HIGHLIGHT_PALETTE.items():
-        d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
-        if d < best_dist:
-            best_dist = d
-            best_tag = tag
-    return best_tag
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    delta = mx - mn
+    if delta < 35:
+        # Ignore very light neutral off-white container backgrounds (e.g. #f0f0f0)
+        if mn >= 232:
+            return None
+        return "doc_hl_gray"
+    if mx == r:
+        hue = (60.0 * ((g - b) / delta)) % 360.0
+    elif mx == g:
+        hue = (60.0 * ((b - r) / delta) + 120.0) % 360.0
+    else:
+        hue = (60.0 * ((r - g) / delta) + 240.0) % 360.0
+    if 15.0 <= hue < 85.0:
+        return "doc_hl_yellow"
+    if 85.0 <= hue < 160.0:
+        return "doc_hl_green"
+    if 160.0 <= hue < 260.0:
+        return "doc_hl_cyan"
+    return "doc_hl_pink"
 
 
 def _rgb_to_text_color_tag(rgb: tuple[int, int, int]) -> str | None:

@@ -219,15 +219,29 @@ def update_scriv_annot_text(raw_group: str, new_text: str) -> str:
 
 
 def _nearest_highlight_tag(rgb: tuple[int, int, int]) -> str:
+    """Classify an RGB highlight color by saturation + hue so pastel Scrivener/Word highlighters
+    (e.g. Scrivener default yellow #FFFA91) never collapse to doc_hl_gray (SCRIV-BUG-A)."""
     r, g, b = rgb
-    best_tag = "doc_hl_yellow"
-    best_dist = 10**9
-    for tag, (hr, hg, hb) in _HL_RGB_MAP.items():
-        d = (r - hr) ** 2 + (g - hg) ** 2 + (b - hb) ** 2
-        if d < best_dist:
-            best_dist = d
-            best_tag = tag
-    return best_tag
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    delta = mx - mn
+    # Only truly achromatic / low-saturation shades map to gray
+    if delta < 35:
+        return "doc_hl_gray"
+    # Compute HSV hue angle in degrees [0, 360)
+    if mx == r:
+        hue = (60.0 * ((g - b) / delta)) % 360.0
+    elif mx == g:
+        hue = (60.0 * ((b - r) / delta) + 120.0) % 360.0
+    else:
+        hue = (60.0 * ((r - g) / delta) + 240.0) % 360.0
+    if 15.0 <= hue < 85.0:
+        return "doc_hl_yellow"
+    if 85.0 <= hue < 160.0:
+        return "doc_hl_green"
+    if 160.0 <= hue < 260.0:
+        return "doc_hl_cyan"
+    return "doc_hl_pink"
 
 
 def _hex_to_rgb(hex_rgb: str) -> tuple[int, int, int]:
@@ -240,12 +254,60 @@ def _hex_to_rgb(hex_rgb: str) -> tuple[int, int, int]:
         return (0, 0, 0)
 
 
+_POSTSCRIPT_FONT_MAP: dict[str, str] = {
+    "couriernewpsmt": "Courier New",
+    "couriernew": "Courier New",
+    "timesnewromanpsmt": "Times New Roman",
+    "timesnewroman": "Times New Roman",
+    "arialmt": "Arial",
+    "sitkatext": "Sitka Text",
+    "sitkasmall": "Sitka Small",
+    "sitkasubheading": "Sitka Subheading",
+    "sitkaheading": "Sitka Heading",
+    "sitkadisplay": "Sitka Display",
+    "sitkabanner": "Sitka Banner",
+    "segoeui": "Segoe UI",
+    "helveticaneue": "Helvetica Neue",
+    "bookantiqua": "Book Antiqua",
+    "palatinolinotype": "Palatino Linotype",
+    "lucidagrande": "Lucida Grande",
+    "lucidasans": "Lucida Sans",
+    "comicsansms": "Comic Sans MS",
+    "trebuchetms": "Trebuchet MS",
+    "centurygothic": "Century Gothic",
+}
+
+_PS_STYLE_SUFFIX_RE = re.compile(
+    r"(?:-?(?:BoldItalic|BoldOblique|BoldMT|ItalicMT|BoldItalicMT|Regular|Roman|Bold|Italic|Oblique|Light|Medium|Semibold|Black))+$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_rtf_font_name(raw_name: str) -> str:
+    """Normalize Scrivener 3 / Qt PostScript font names back to clean family names (SCRIV-BUG-B)."""
+    name = raw_name.strip()
+    if not name:
+        return name
+    low_compact = re.sub(r"[\s_-]+", "", name).lower()
+    if low_compact in _POSTSCRIPT_FONT_MAP:
+        return _POSTSCRIPT_FONT_MAP[low_compact]
+    # Strip PostScript style/MT suffixes (e.g. "Georgia-BoldItalic" -> "Georgia", "TimesNewRomanPS-BoldMT" -> "Times New Roman")
+    stripped = _PS_STYLE_SUFFIX_RE.sub("", name).strip()
+    stripped = re.sub(r"(?:PSMT|PS|MT)$", "", stripped).strip("-_ ")
+    if stripped:
+        low_s = re.sub(r"[\s_-]+", "", stripped).lower()
+        if low_s in _POSTSCRIPT_FONT_MAP:
+            return _POSTSCRIPT_FONT_MAP[low_s]
+        return stripped
+    return name
+
+
 def _parse_fonttbl(group_text: str) -> dict[int, str]:
     fonts: dict[int, str] = {}
     for fnum, rest in re.findall(r"\\f(\d+)([^{};]*);", group_text):
         cleaned = re.sub(r"\\[a-zA-Z]+-?\d*\s?", "", rest).strip()
         if cleaned:
-            fonts[int(fnum)] = cleaned
+            fonts[int(fnum)] = _normalize_rtf_font_name(cleaned)
     return fonts
 
 

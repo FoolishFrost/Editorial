@@ -101,7 +101,10 @@ Step 4: Update Wiki Manual
 - Clone or refresh the GitHub Wiki repo before editing:
   - git clone https://github.com/FoolishFrost/Editorial.wiki.git <temp-folder>
   - If the folder already exists, pull latest changes before editing.
-- Update user manual pages in the wiki repo.
+- Run the single-source-of-truth Wiki sync script from offline Help:
+  - .\.venv\Scripts\python.exe scripts\sync_help_to_wiki.py <temp-folder>
+  - This regenerates all 16 dedicated Analysis Tool pages, all 7 Menu Reference pages, Formatting-and-Word-Documents.md, _Sidebar.md, and Home.md tool links directly from help/*.html.
+- Update public-facing Wiki pages (`Home.md`, `Installation-and-Upgrading.md`, `Release-Notes.md`, `Troubleshooting.md`) for current release version links and notes.
 - Ensure these pages exist and are reviewed every release:
   - Home
   - Installation and Upgrading
@@ -177,5 +180,6 @@ Related
 -------
 - PUBLICATION_CHECKLIST.md: Mandatory forward-facing release checklist & lessons learned
 - scripts/verify_release_ready.py: Automated pre-publish release gate
+- scripts/sync_help_to_wiki.py: Single-source-of-truth offline Help -> GitHub Wiki generator
 - BUILD.md: Build and packaging rules
 - PACKAGING.md: Packaging notes and prerequisites

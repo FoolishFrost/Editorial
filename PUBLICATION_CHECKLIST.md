@@ -89,7 +89,8 @@ Execute these phases **in order**. Do not skip ahead to building or tagging unti
   - [ ] `Editorial-X.Y.Z-portable.zip`
   - [ ] `SHA256SUMS.txt`
 - [ ] Update & push the GitHub Wiki (`https://github.com/FoolishFrost/Editorial.wiki.git` in a temporary clone):
-  - [ ] Sync version links, asset names, features, screenshots (`https://raw.githubusercontent.com/FoolishFrost/Editorial/main/help/img/...`), and troubleshooting across `Home`, `Installation-and-Upgrading`, `Formatting-and-Word-Documents`, all `*Menu-Reference` pages, `Release-Notes`, and `Troubleshooting`.
+  - [ ] Run `.\.venv\Scripts\python.exe scripts\sync_help_to_wiki.py <temp-wiki-folder>` so all 16 dedicated Analysis Tool pages, all 7 Menu Reference pages, `Formatting-and-Word-Documents.md`, `_Sidebar.md`, and `Home.md` tool links stay 1-to-1 with `help/*.html`.
+  - [ ] Sync release version links, asset filenames, and release notes in `Home.md`, `Installation-and-Upgrading.md`, `Release-Notes.md`, and `Troubleshooting.md`.
   - [ ] Commit (`wiki: update for vX.Y.Z`), push to Wiki remote, and **delete the temporary Wiki clone**.
 
 ### Phase F — Final Public-Facing Audit

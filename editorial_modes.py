@@ -486,15 +486,25 @@ class ModeSubsystem:
             self._text_locked_prev_state = "normal"
 
         if not self._ui_menu_locked:
+            locked_entries: list[tuple[tk.Menu, int, str]] = []
             for menu in getattr(self, "_menus", []):
                 try:
                     end = menu.index("end")
-                    if end is None:
-                        continue
-                    for idx in range(end + 1):
-                        menu.entryconfig(idx, state="disabled")
                 except Exception:
                     continue
+                if end is None:
+                    continue
+                for idx in range(end + 1):
+                    try:
+                        if menu.type(idx) in ("separator", "tearoff"):
+                            continue
+                        prev_state = str(menu.entrycget(idx, "state"))
+                        locked_entries.append((menu, idx, prev_state))
+                        if prev_state != "disabled":
+                            menu.entryconfig(idx, state="disabled")
+                    except Exception:
+                        continue
+            self._ui_locked_menu_entries = locked_entries
             self._ui_menu_locked = True
 
     def _release_ui_lock(self) -> None:
@@ -519,15 +529,12 @@ class ModeSubsystem:
             pass
 
         if self._ui_menu_locked:
-            for menu in getattr(self, "_menus", []):
+            for menu, idx, prev_state in getattr(self, "_ui_locked_menu_entries", []):
                 try:
-                    end = menu.index("end")
-                    if end is None:
-                        continue
-                    for idx in range(end + 1):
-                        menu.entryconfig(idx, state="normal")
+                    menu.entryconfig(idx, state=prev_state)
                 except Exception:
                     continue
+            self._ui_locked_menu_entries = []
             self._ui_menu_locked = False
 
     def _run_filter(self) -> None:

@@ -67,9 +67,9 @@ def build_diagnostic_summary(
     _prog(15)
     filter_hits = analyze_filter_words(text, pov_character_names=pov_names or set(), active_pov_pronouns=active_pov_pronouns)
     _prog(25)
-    emotion_hits = analyze_emotion_words(text)
+    emotion_hits = analyze_emotion_words(text, pov_names=pov_names or set())
     passive_hits = analyze_passive_voice(text)
-    weak_hits = analyze_weak_modifiers(text)
+    weak_hits = analyze_weak_modifiers(text, pov_names=pov_names or set())
     _prog(40)
     sticky_hits = analyze_sticky_sentences(
         text,
@@ -129,9 +129,9 @@ def build_diagnostic_summary(
                 ("Weak Modifiers", len(weak_hits)),
             ],
             "Rhythm & Repetition": [
-                ("Sticky Sentences", len(sticky_hits)),
+                ("Sticky Sentences", len(sticky_hits.get("hits", [])) if isinstance(sticky_hits, dict) else len(sticky_hits)),
                 ("Crutch Words", len(crutch_hits)),
-                ("Proximity Echo Radar", len(echo_hits)),
+                ("Proximity Echo Radar", len(echo_hits.get("ranges", [])) if isinstance(echo_hits, dict) else len(echo_hits)),
                 ("Cliches", len(cliche_hits)),
                 ("Redundancies", len(redundancy_hits)),
             ],

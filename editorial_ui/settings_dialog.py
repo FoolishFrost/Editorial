@@ -905,6 +905,21 @@ class SettingsDialogMixin:
                 temp_mode_lists["POV Names"] = sorted(
                     [n.strip() for n in self._pov_names_var.get().split(",") if n.strip()]
                 )
+                # Refresh all 6 mode wordlists so 'Save and Close' won't revert the loaded preset (BUG-10)
+                from mode_filter_words import FILTER_LEMMAS as _fl
+                from mode_cliches import CLICHES_LIST as _cl
+                from mode_redundancies import REDUNDANCIES_LIST as _rl
+                from mode_emotion_catcher import EMOTION_WORDS as _ew
+                from mode_sticky_sentences import GLUE_WORDS as _gw
+                from mode_crutch_words import CRUTCH_WORDS_LIST as _cw
+                temp_mode_lists["Filter Words"] = sorted(list(_fl))
+                temp_mode_lists["Cliches"] = sorted(list(_cl))
+                temp_mode_lists["Redundancies"] = sorted(list(_rl))
+                temp_mode_lists["Emotion Catcher"] = sorted(list(_ew))
+                temp_mode_lists["Sticky Glue Words"] = sorted(list(_gw))
+                temp_mode_lists["Crutch Words"] = sorted(list(_cw))
+                update_listbox()
+                update_lists_listbox()
                 active_preset_var.set(f"Active Preset: {self._active_preset_name}")
                 preset_status_var.set(f"Loaded preset '{name}' and refreshed active mode.")
             else:
@@ -1061,46 +1076,6 @@ class SettingsDialogMixin:
             self._spellcheck_subsystem.save_custom_dictionary()
             self._spellcheck_subsystem.reinit_spellchecker()
             self._highlight_word_confusions = bool(temp_highlight_confusions.get())
-            if self._spellcheck_active:
-                self._run_spellchecker()
-
-            # 3. Apply POV choice
-            new_pov = temp_pov_choice.get()
-            self._pov_choice.set(new_pov)
-            self._on_pov_changed()
-
-            # 4. Apply Echo range & ignore POV
-            new_echo = temp_echo_range.get()
-            self._on_echo_range_changed(new_echo)
-            self._echo_slider_var.set(new_echo)
-            self._echo_ignore_pov_var.set(bool(temp_echo_ignore_pov.get()))
-
-            # 5. Apply Pacing limit
-            new_pacing = temp_pacing_limit.get()
-            self._on_pacing_limit_changed(new_pacing)
-            self._pacing_slider_var.set(new_pacing)
-
-            # 6. Apply Sentence Architecture, Consistency, and Sticky Sentences settings
-            new_arch_ignore = temp_arch_ignore_dialogue.get()
-            self._arch_ignore_dialogue_var.set(new_arch_ignore)
-            self._on_arch_ignore_dialogue_changed()
-
-            self._consistency_check_cap_var.set(bool(temp_consistency_check_cap.get()))
-            self._consistency_check_fuzzy_var.set(bool(temp_consistency_check_fuzzy.get()))
-            self._cliche_ignore_dialogue_var.set(bool(temp_cliche_ignore_dialogue.get()))
-            self._redundancy_ignore_dialogue_var.set(bool(temp_redundancy_ignore_dialogue.get()))
-            self._crutch_ignore_dialogue_var.set(bool(temp_crutch_ignore_dialogue.get()))
-
-            new_sticky_pct = max(40, min(75, int(temp_sticky_threshold.get())))
-            self._sticky_threshold_pct = new_sticky_pct
-            self._sticky_slider_var.set(new_sticky_pct)
-            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
-                self._sticky_slider_label.config(text=f"Glue \u2265 {new_sticky_pct}%")
-
-            new_sticky_mw = max(6, min(25, int(temp_sticky_min_words.get())))
-            self._sticky_min_words = new_sticky_mw
-            self._sticky_min_words_var.set(new_sticky_mw)
-            self._sticky_ignore_dialogue_var.set(bool(temp_sticky_ignore_dialogue.get()))
 
             # Helper to save items to writable user list files
             def save_list_file(filename: str, items: list[str]) -> None:
@@ -1110,7 +1085,7 @@ class SettingsDialogMixin:
                     for item in items:
                         fh.write(f"{item}\n")
 
-            # 7. Apply and save customizable lists
+            # 3. Apply and reload all customizable lists BEFORE triggering any mode scan (BUG-11)
             save_list_file("filter_words.txt", temp_mode_lists["Filter Words"])
             from mode_filter_words import reload_filter_words
             reload_filter_words()
@@ -1134,7 +1109,41 @@ class SettingsDialogMixin:
             save_list_file("crutch_words.txt", temp_mode_lists["Crutch Words"])
             reload_crutch_words()
 
-            self._run_active_mode_immediately()
+            # 4. Update all mode settings state variables without premature competing rescans
+            self._pov_choice.set(temp_pov_choice.get())
+
+            new_echo = max(5, min(60, int(temp_echo_range.get())))
+            self._echo_focus_window_words = new_echo
+            self._echo_slider_var.set(new_echo)
+            self._echo_ignore_pov_var.set(bool(temp_echo_ignore_pov.get()))
+
+            new_pacing = max(12, min(40, int(temp_pacing_limit.get())))
+            self._pacing_long_words = new_pacing
+            self._pacing_slider_var.set(new_pacing)
+
+            self._arch_ignore_dialogue_var.set(bool(temp_arch_ignore_dialogue.get()))
+            self._consistency_check_cap_var.set(bool(temp_consistency_check_cap.get()))
+            self._consistency_check_fuzzy_var.set(bool(temp_consistency_check_fuzzy.get()))
+            self._cliche_ignore_dialogue_var.set(bool(temp_cliche_ignore_dialogue.get()))
+            self._redundancy_ignore_dialogue_var.set(bool(temp_redundancy_ignore_dialogue.get()))
+            self._crutch_ignore_dialogue_var.set(bool(temp_crutch_ignore_dialogue.get()))
+
+            new_sticky_pct = max(40, min(75, int(temp_sticky_threshold.get())))
+            self._sticky_threshold_pct = new_sticky_pct
+            self._sticky_slider_var.set(new_sticky_pct)
+            if hasattr(self, "_sticky_slider_label") and self._sticky_slider_label:
+                self._sticky_slider_label.config(text=f"Glue \u2265 {new_sticky_pct}%")
+
+            new_sticky_mw = max(6, min(25, int(temp_sticky_min_words.get())))
+            self._sticky_min_words = new_sticky_mw
+            self._sticky_min_words_var.set(new_sticky_mw)
+            self._sticky_ignore_dialogue_var.set(bool(temp_sticky_ignore_dialogue.get()))
+
+            # 5. Trigger a single clean rescan now that all lists and settings are updated
+            if self._spellcheck_active:
+                self._run_spellchecker()
+            else:
+                self._run_active_mode_immediately()
 
             # Save to configuration JSON
             self._save_user_settings()

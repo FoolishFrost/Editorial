@@ -190,9 +190,17 @@ class FileIOMixin:
                 )
         else:
             try:
-                with open(path, encoding="utf-8") as fh:
-                    content = fh.read()
-            except OSError as exc:
+                content = None
+                for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+                    try:
+                        with open(path, encoding=enc) as fh:
+                            content = fh.read()
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                if content is None:
+                    raise UnicodeDecodeError("utf-8", b"", 0, 1, "Could not decode text file")
+            except (OSError, UnicodeDecodeError) as exc:
                 messagebox.showerror("Open Error", str(exc))
                 return
 

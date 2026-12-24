@@ -870,6 +870,15 @@ class ModeRunnerMixin:
         self._dialogue_tag_hits = []
         self._dialogue_tag_hit_fracs = []
 
+    def _get_active_arch_styles(self) -> list[tuple[str, str, str]]:
+        """Return active theme's Sentence Architecture (tag, bg, fg) tuples (BUG-08)."""
+        tm = getattr(self, "_theme_manager", None)
+        if tm is not None and isinstance(getattr(tm, "palette", None), dict):
+            pal_arch = tm.palette.get("arch")
+            if pal_arch:
+                return [(str(t), str(bg), str(fg)) for t, bg, fg in pal_arch]
+        return [(t[0], t[1], t[2]) for t in ARCH_TAG_STYLES if not t[0].endswith("_stacked")]
+
     def _reset_arch_tag_styles(self) -> None:
         self._arch_visible = {
             "arch_subject_first": True,
@@ -879,48 +888,34 @@ class ModeRunnerMixin:
             "arch_simultaneous_setup": True,
             "arch_fragment": True,
         }
-        for tag_tuple in ARCH_TAG_STYLES:
-            tag_name, bg, fg = tag_tuple[:3]
-            self.text.tag_configure(
-                tag_name,
-                background=bg,
-                foreground=fg,
-                relief="flat",
-                borderwidth=0,
-            )
-            if len(tag_tuple) > 3 and tag_tuple[3]:
+        for base_tag, bg, fg in self._get_active_arch_styles():
+            for tag_name in (base_tag, f"{base_tag}_stacked"):
                 self.text.tag_configure(
                     tag_name,
-                    relief="solid",
-                    borderwidth=1,
+                    background=bg,
+                    foreground=fg,
+                    relief="flat",
+                    borderwidth=0,
                 )
 
     def _toggle_arch_tag(self, base_tag: str) -> None:
         self._arch_visible[base_tag] = not self._arch_visible[base_tag]
-        
-        # Reconfigure tag colors in Tkinter text widget
-        # Find colors from ARCH_TAG_STYLES
         normal_bg = ""
         normal_fg = ""
-        stacked_bg = ""
-        stacked_fg = ""
-        
-        for name, bg, fg, stacked in ARCH_TAG_STYLES:
+        for name, bg, fg in self._get_active_arch_styles():
             if name == base_tag:
                 normal_bg = bg
                 normal_fg = fg
-            elif name == base_tag + "_stacked":
-                stacked_bg = bg
-                stacked_fg = fg
-                
+                break
+
         is_visible = self._arch_visible[base_tag]
         if is_visible:
             self.text.tag_configure(base_tag, background=normal_bg, foreground=normal_fg, relief="flat", borderwidth=0)
-            self.text.tag_configure(base_tag + "_stacked", background=stacked_bg, foreground=stacked_fg, relief="solid", borderwidth=1)
+            self.text.tag_configure(base_tag + "_stacked", background=normal_bg, foreground=normal_fg, relief="solid", borderwidth=1)
         else:
             self.text.tag_configure(base_tag, background="", foreground="", relief="flat", borderwidth=0)
             self.text.tag_configure(base_tag + "_stacked", background="", foreground="", relief="flat", borderwidth=0)
-            
+
         self._update_status_legend()
 
     def _clear_arch_highlights(self) -> None:
@@ -2312,7 +2307,9 @@ class ModeRunnerMixin:
     def _collect_incremental_opts(self) -> dict[str, Any]:
         return {
             "pov_pronouns": POV_PRONOUN_MAP.get(self._pov_choice.get()),
-            "pov_names": self._get_active_pov_names(),
+            "pov_names": self._get_all_pov_names(),
+            "filter_pov_names": self._get_active_pov_names(),
+            "mode_ignore_subsystem": getattr(self, "_mode_ignore_subsystem", None),
             "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
             "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
             "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
@@ -2448,15 +2445,35 @@ class ModeRunnerMixin:
                 def _apply_if_fresh() -> None:
                     if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != cur_mode:
                         return
+                    all_applied = True
                     for ln, snap_hash, spans in batch_results:
                         try:
                             latest_text = self.text.get(f"{ln}.0", f"{ln}.end")
                         except tk.TclError:
                             continue
                         if not self._incremental_coordinator.is_result_fresh(gen, latest_text, snap_hash):
+                            all_applied = False
                             continue
                         self._apply_paragraph_spans(ln, cur_mode, spans)
                         self._incremental_coordinator.mark_scanned(ln, snap_hash)
+                    if all_applied and batch_results and not getattr(self, "_incremental_dirty_lines", None):
+                        # Clear stale Refresh state once live incremental pass is up-to-date (BUG-13)
+                        for flag in (
+                            "_filter_update_needed",
+                            "_weak_update_needed",
+                            "_punct_update_needed",
+                            "_dialogue_tag_update_needed",
+                            "_emotion_update_needed",
+                            "_cliche_update_needed",
+                            "_redundancy_update_needed",
+                            "_passive_voice_update_needed",
+                            "_sticky_update_needed",
+                            "_crutch_update_needed",
+                        ):
+                            if hasattr(self, flag):
+                                setattr(self, flag, False)
+                        if hasattr(self, "_hide_filter_refresh_button"):
+                            self._hide_filter_refresh_button()
 
                 self._safe_after(0, _apply_if_fresh)
 

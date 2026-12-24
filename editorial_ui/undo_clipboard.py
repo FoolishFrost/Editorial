@@ -268,6 +268,36 @@ class UndoClipboardMixin:
                 except Exception:
                     pass
 
+    def _apply_bulk_edits_snapshot(self, payload: dict[str, Any], *, use_after: bool) -> None:
+        """Replay or reverse a surgical bulk_edits entry in O(num_edits) without Tk TextUndo slowdown."""
+        edits = payload["edits"]
+        spans = payload["after_tags"] if use_after else payload["before_tags"]
+        was_undo = bool(self.text.cget("undo"))
+        if was_undo:
+            self.text.configure(undo=False)
+        try:
+            for abs_ln, orig_c0, orig_c1, new_c0, new_c1, old_str, new_str in reversed(edits):
+                if use_after:
+                    if orig_c1 > orig_c0:
+                        self.text.delete(f"{abs_ln}.{orig_c0}", f"{abs_ln}.{orig_c1}")
+                    if new_str:
+                        self.text.insert(f"{abs_ln}.{orig_c0}", new_str)
+                else:
+                    if new_c1 > new_c0:
+                        self.text.delete(f"{abs_ln}.{new_c0}", f"{abs_ln}.{new_c1}")
+                    if old_str:
+                        self.text.insert(f"{abs_ln}.{new_c0}", old_str)
+            if spans:
+                self._restore_text_edit_tags(
+                    {"patch_only": True, "before_tags": spans, "after_tags": spans},
+                    use_after=use_after,
+                )
+        finally:
+            if was_undo:
+                self.text.configure(undo=True)
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
     def _undo(self) -> None:
         self._in_undo_redo = True
         self._text_undo_mode = None
@@ -283,6 +313,11 @@ class UndoClipboardMixin:
                 if kind == "note":
                     self._apply_note_snapshot(payload, use_after=False)
                     self._redo_timeline.append(("note", payload))
+                    changed = True
+                    return
+                if kind == "bulk_edits":
+                    self._apply_bulk_edits_snapshot(payload, use_after=False)
+                    self._redo_timeline.append(("bulk_edits", payload))
                     changed = True
                     return
                 try:
@@ -320,6 +355,11 @@ class UndoClipboardMixin:
                 if kind == "note":
                     self._apply_note_snapshot(payload, use_after=True)
                     self._undo_timeline.append(("note", payload))
+                    changed = True
+                    return
+                if kind == "bulk_edits":
+                    self._apply_bulk_edits_snapshot(payload, use_after=True)
+                    self._undo_timeline.append(("bulk_edits", payload))
                     changed = True
                     return
                 try:
@@ -674,15 +714,39 @@ class UndoClipboardMixin:
         )
 
     def _restore_text_edit_tags(self, payload: dict[str, Any], *, use_after: bool) -> None:
+        spans = payload["after_tags"] if use_after else payload["before_tags"]
+        if payload.get("patch_only"):
+            by_tag: dict[str, list[str]] = {}
+            dyn_tags: set[str] = set()
+            for tag, seg_s, seg_e in spans:
+                if (
+                    tag.startswith(FONT_TAG_PREFIX)
+                    or tag.startswith(SIZE_TAG_PREFIX)
+                    or tag.startswith(COLOR_TAG_PREFIX)
+                    or tag.startswith(HYPERLINK_TAG_PREFIX)
+                ):
+                    dyn_tags.add(tag)
+                by_tag.setdefault(tag, []).extend((seg_s, seg_e))
+            for tag in dyn_tags:
+                self._configure_dynamic_format_tag(tag)
+            for tag, flat in by_tag.items():
+                for i in range(0, len(flat), 4000):
+                    try:
+                        self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
+                    except tk.TclError:
+                        pass
+            return
+
         start = payload["start"]
         end = payload["after_end"] if use_after else payload["before_end"]
-        spans = payload["after_tags"] if use_after else payload["before_tags"]
         all_tags = self._all_document_format_tags()
         for tag in all_tags:
             try:
                 self.text.tag_remove(tag, start, end)
             except tk.TclError:
                 pass
+        by_tag_full: dict[str, list[str]] = {}
+        dyn_tags_full: set[str] = set()
         for tag, seg_s, seg_e in spans:
             if (
                 tag.startswith(FONT_TAG_PREFIX)
@@ -690,14 +754,113 @@ class UndoClipboardMixin:
                 or tag.startswith(COLOR_TAG_PREFIX)
                 or tag.startswith(HYPERLINK_TAG_PREFIX)
             ):
-                self._configure_dynamic_format_tag(tag)
-            try:
-                self.text.tag_add(tag, seg_s, seg_e)
-            except tk.TclError:
-                pass
+                dyn_tags_full.add(tag)
+            by_tag_full.setdefault(tag, []).extend((seg_s, seg_e))
+        for tag in dyn_tags_full:
+            self._configure_dynamic_format_tag(tag)
+        for tag, flat in by_tag_full.items():
+            for i in range(0, len(flat), 4000):
+                try:
+                    self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
+                except tk.TclError:
+                    pass
         self._sync_bold_italic_combo(start, end)
         self._sync_visual_fonts(start, end)
         self._refresh_doc_highlight_visibility()
+
+    @staticmethod
+    def _diff_small_strings(
+        a: str,
+        b: str,
+        a_off: int,
+        b_off: int,
+        out: list[tuple[str, int, int, int, int]],
+    ) -> None:
+        """Append character-level opcodes for (a, b) with common prefix/suffix trimmed in O(len)."""
+        import difflib
+
+        la, lb = len(a), len(b)
+        lim = min(la, lb)
+        p = 0
+        while p < lim and a[p] == b[p]:
+            p += 1
+        if p:
+            out.append(("equal", a_off, a_off + p, b_off, b_off + p))
+        s = 0
+        rem = lim - p
+        while s < rem and a[la - 1 - s] == b[lb - 1 - s]:
+            s += 1
+        a_mid = a[p : la - s]
+        b_mid = b[p : lb - s]
+        if a_mid and b_mid:
+            if len(a_mid) <= 1024 and len(b_mid) <= 1024:
+                sm = difflib.SequenceMatcher(None, a_mid, b_mid, autojunk=False)
+                for op, i1, i2, j1, j2 in sm.get_opcodes():
+                    out.append((op, a_off + p + i1, a_off + p + i2, b_off + p + j1, b_off + p + j2))
+            else:
+                out.append(("replace", a_off + p, a_off + la - s, b_off + p, b_off + lb - s))
+        elif a_mid:
+            out.append(("delete", a_off + p, a_off + la - s, b_off + p, b_off + p))
+        elif b_mid:
+            out.append(("insert", a_off + p, a_off + p, b_off + p, b_off + lb - s))
+        if s:
+            out.append(("equal", a_off + la - s, a_off + la, b_off + lb - s, b_off + lb))
+
+    @classmethod
+    def _compute_fast_opcodes(
+        cls, old_text: str, new_text: str
+    ) -> list[tuple[str, int, int, int, int]]:
+        """Line-aware O(N) diff avoiding quadratic whole-document SequenceMatcher freezes."""
+        import difflib
+
+        if old_text == new_text:
+            return [("equal", 0, len(old_text), 0, len(new_text))]
+        old_lines = old_text.split("\n")
+        new_lines = new_text.split("\n")
+        raw_ops: list[tuple[str, int, int, int, int]] = []
+
+        if len(old_lines) == len(new_lines):
+            oa = 0
+            ob = 0
+            last_idx = len(old_lines) - 1
+            for idx, (ol, nl) in enumerate(zip(old_lines, new_lines)):
+                has_nl = 1 if idx < last_idx else 0
+                if ol == nl:
+                    raw_ops.append(("equal", oa, oa + len(ol) + has_nl, ob, ob + len(nl) + has_nl))
+                else:
+                    cls._diff_small_strings(ol, nl, oa, ob, raw_ops)
+                    if has_nl:
+                        raw_ops.append(("equal", oa + len(ol), oa + len(ol) + 1, ob + len(nl), ob + len(nl) + 1))
+                oa += len(ol) + has_nl
+                ob += len(nl) + has_nl
+        else:
+            old_starts = [0]
+            for ol in old_lines[:-1]:
+                old_starts.append(old_starts[-1] + len(ol) + 1)
+            old_starts.append(len(old_text))
+            new_starts = [0]
+            for nl in new_lines[:-1]:
+                new_starts.append(new_starts[-1] + len(nl) + 1)
+            new_starts.append(len(new_text))
+
+            sm_lines = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+            for op, i1, i2, j1, j2 in sm_lines.get_opcodes():
+                o0, o1 = old_starts[i1], old_starts[i2]
+                n0, n1 = new_starts[j1], new_starts[j2]
+                if op == "replace":
+                    cls._diff_small_strings(old_text[o0:o1], new_text[n0:n1], o0, n0, raw_ops)
+                else:
+                    raw_ops.append((op, o0, o1, n0, n1))
+
+        # Coalesce adjacent equal runs so bisect lookups stay tiny
+        merged: list[tuple[str, int, int, int, int]] = []
+        for op in raw_ops:
+            if op[0] == "equal" and merged and merged[-1][0] == "equal" and merged[-1][2] == op[1] and merged[-1][4] == op[3]:
+                prev = merged[-1]
+                merged[-1] = ("equal", prev[1], op[2], prev[3], op[4])
+            else:
+                merged.append(op)
+        return merged
 
     def _replace_text_range(self, start: str, end: str, new_text: str) -> None:
         """Replaces text in the given range, preserving formatting tags & full undo/redo."""
@@ -720,19 +883,34 @@ class UndoClipboardMixin:
         self.text.insert(s_idx, new_text)
         self._end_atomic_text_undo()
 
-        new_end = self.text.index(f"{s_idx}+{len(new_text)}c")
+        base_ln, base_col = (int(x) for x in s_idx.split("."))
+        new_lines = new_text.split("\n")
+        new_line_starts = [0]
+        for nl in new_lines[:-1]:
+            new_line_starts.append(new_line_starts[-1] + len(nl) + 1)
+
+        def _new_off_to_idx(pos: int) -> str:
+            li = bisect.bisect_right(new_line_starts, pos) - 1
+            col = pos - new_line_starts[li]
+            if li == 0:
+                col += base_col
+            return f"{base_ln + li}.{col}"
+
+        new_end = _new_off_to_idx(len(new_text))
         if before_tags and len(new_text) == len(old_text):
+            by_tag_eq: dict[str, list[str]] = {}
             for tag, seg_s, seg_e in before_tags:
-                try:
-                    self.text.tag_add(tag, seg_s, seg_e)
-                except tk.TclError:
-                    pass
+                by_tag_eq.setdefault(tag, []).extend((seg_s, seg_e))
+            for tag, flat in by_tag_eq.items():
+                for i in range(0, len(flat), 4000):
+                    try:
+                        self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
+                    except tk.TclError:
+                        pass
             self._sync_bold_italic_combo(s_idx, new_end)
             self._sync_visual_fonts(s_idx, new_end)
         elif before_tags and old_text and new_text:
             # Remap inline/paragraph format spans across length-changing bulk transforms (BUG-21)
-            import difflib
-            base_ln, base_col = (int(x) for x in s_idx.split("."))
             old_lines = old_text.split("\n")
             old_line_starts = [0]
             for ol in old_lines[:-1]:
@@ -749,11 +927,16 @@ class UndoClipboardMixin:
                     return max(0, min(len(old_text), col - base_col))
                 return max(0, min(len(old_text), old_line_starts[rel_ln] + col))
 
-            sm = difflib.SequenceMatcher(None, old_text, new_text, autojunk=False)
-            opcodes = sm.get_opcodes()
+            opcodes = self._compute_fast_opcodes(old_text, new_text)
+            op_i1s = [op[1] for op in opcodes]
 
             def _map_pos(pos: int, is_end: bool) -> int:
-                for op, i1, i2, j1, j2 in opcodes:
+                k = bisect.bisect_right(op_i1s, pos) - 1
+                if k < 0:
+                    k = 0
+                # Check k (and adjacent if zero-width insert sits at pos)
+                for idx_k in range(max(0, k - 1), min(len(opcodes), k + 3)):
+                    op, i1, i2, j1, j2 = opcodes[idx_k]
                     if op == "equal" and i1 <= pos <= i2:
                         return j1 + (pos - i1)
                     if op == "replace" and i1 <= pos <= i2:
@@ -766,16 +949,18 @@ class UndoClipboardMixin:
                         return j1
                 return len(new_text)
 
+            by_tag_remap: dict[str, list[str]] = {}
             for tag, seg_s, seg_e in before_tags:
                 o0 = _idx_to_off(seg_s)
                 o1 = _idx_to_off(seg_e)
                 n0 = _map_pos(o0, is_end=False)
                 n1 = _map_pos(o1, is_end=True)
                 if n1 > n0:
+                    by_tag_remap.setdefault(tag, []).extend((_new_off_to_idx(n0), _new_off_to_idx(n1)))
+            for tag, flat in by_tag_remap.items():
+                for i in range(0, len(flat), 4000):
                     try:
-                        ns = self.text.index(f"{s_idx}+{n0}c")
-                        ne = self.text.index(f"{s_idx}+{n1}c")
-                        self.text.tag_add(tag, ns, ne)
+                        self.text.tk.call(self.text._w, "tag", "add", tag, *flat[i : i + 4000])
                     except tk.TclError:
                         pass
             self._sync_bold_italic_combo(s_idx, new_end)
@@ -840,14 +1025,170 @@ class UndoClipboardMixin:
         return slices
 
     def _apply_bulk_text_transform(self, transform_fn) -> None:
-        """Apply a whole-selection/document transform safely per scene slice (preserving Scrivenings dividers)."""
+        """Apply a whole-selection/document transform safely per scene slice (preserving Scrivenings dividers).
+
+        Uses surgical minimal-span patching in a single atomic undo block for line-preserving
+        transforms (Clean Whitespace, Smart/Straight Quotes, Standardize Ellipses) so full-novel
+        manuscripts complete in milliseconds instead of re-diffing and re-tagging entire scenes.
+        """
         start, end, _ = self._get_text_range()
         slices = self._split_range_excluding_scrivener_dividers(start, end)
-        for sub_s, sub_e in reversed(slices):
+        if not slices:
+            return
+
+        changed_slices: list[tuple[str, str, str, str]] = []
+        all_line_preserving = True
+        for sub_s, sub_e in slices:
             seg = self.text.get(sub_s, sub_e)
             new_seg = transform_fn(seg)
             if new_seg != seg:
+                changed_slices.append((sub_s, sub_e, seg, new_seg))
+                if seg.count("\n") != new_seg.count("\n"):
+                    all_line_preserving = False
+
+        if not changed_slices:
+            return
+
+        if not all_line_preserving:
+            for sub_s, sub_e, _seg, new_seg in reversed(changed_slices):
                 self._replace_text_range(sub_s, sub_e, new_seg)
+            return
+
+        # Fast surgical path: collect only changed character spans per changed line
+        # Each edit: (abs_ln, orig_c0, orig_c1, new_c0, new_c1, old_str, new_str)
+        edits: list[tuple[int, int, int, int, int, str, str]] = []
+        for sub_s, _sub_e, seg, new_seg in changed_slices:
+            base_ln, base_col = (int(x) for x in sub_s.split("."))
+            old_lines = seg.split("\n")
+            new_lines = new_seg.split("\n")
+            for li, (ol, nl) in enumerate(zip(old_lines, new_lines)):
+                if ol == nl:
+                    continue
+                abs_ln = base_ln + li
+                col_off = base_col if li == 0 else 0
+                line_ops: list[tuple[str, int, int, int, int]] = []
+                self._diff_small_strings(ol, nl, 0, 0, line_ops)
+                for op, i1, i2, j1, j2 in line_ops:
+                    if op == "equal":
+                        continue
+                    edits.append(
+                        (abs_ln, col_off + i1, col_off + i2, col_off + j1, col_off + j2, ol[i1:i2], nl[j1:j2])
+                    )
+
+        if not edits:
+            return
+
+        try:
+            had_sel = bool(self.text.tag_ranges(tk.SEL))
+        except tk.TclError:
+            had_sel = False
+        cursor_pos = self.text.index(tk.INSERT)
+        y_scroll = self.text.yview()[0]
+
+        if had_sel:
+            self.text.mark_set("_bulk_sel_start", start)
+            self.text.mark_gravity("_bulk_sel_start", tk.LEFT)
+            self.text.mark_set("_bulk_sel_end", end)
+            self.text.mark_gravity("_bulk_sel_end", tk.RIGHT)
+
+        preserve_tags_set = (
+            set(self._all_document_format_tags())
+            | set(getattr(self, "_vis_font_tags", {}).keys())
+            | {"first_line_indent", "doc_note"}
+            | set(getattr(self, "_doc_notes", {}).keys())
+        )
+        before_patch_tags: list[tuple[str, str, str]] = []
+        after_patch_tags: list[tuple[str, str, str]] = []
+
+        was_undo = bool(self.text.cget("undo"))
+        if was_undo:
+            self.text.configure(undo=False)
+        try:
+            for abs_ln, orig_c0, orig_c1, new_c0, new_c1, _old_str, repl in reversed(edits):
+                es = f"{abs_ln}.{orig_c0}"
+                ee = f"{abs_ln}.{orig_c1}"
+                kept_tags: tuple[str, ...] = ()
+                if orig_c1 > orig_c0:
+                    t0 = tuple(t for t in self.text.tag_names(es) if t in preserve_tags_set)
+                    kept_tags = t0
+                    if orig_c1 - orig_c0 == 1:
+                        for tag in t0:
+                            before_patch_tags.append((tag, es, ee))
+                    else:
+                        # Capture exact per-character tag runs across small multi-char edits
+                        active_runs: dict[str, int] = {}
+                        for col in range(orig_c0, orig_c1):
+                            ctags = {t for t in self.text.tag_names(f"{abs_ln}.{col}") if t in preserve_tags_set}
+                            for tag in list(active_runs.keys()):
+                                if tag not in ctags:
+                                    before_patch_tags.append(
+                                        (tag, f"{abs_ln}.{active_runs.pop(tag)}", f"{abs_ln}.{col}")
+                                    )
+                            for tag in ctags:
+                                if tag not in active_runs:
+                                    active_runs[tag] = col
+                        for tag, start_c in active_runs.items():
+                            before_patch_tags.append((tag, f"{abs_ln}.{start_c}", ee))
+                elif orig_c0 > 0:
+                    kept_tags = tuple(
+                        t for t in self.text.tag_names(f"{abs_ln}.{orig_c0 - 1}") if t in preserve_tags_set
+                    )
+
+                if orig_c1 > orig_c0:
+                    self.text.delete(es, ee)
+                if repl:
+                    self.text.insert(es, repl, kept_tags)
+                    new_s = f"{abs_ln}.{new_c0}"
+                    new_e = f"{abs_ln}.{new_c1}"
+                    for tag in kept_tags:
+                        after_patch_tags.append((tag, new_s, new_e))
+        finally:
+            if was_undo:
+                self.text.configure(undo=True)
+
+        if not self._in_undo_redo:
+            self._text_undo_mode = None
+            try:
+                self.text.edit_separator()
+            except tk.TclError:
+                pass
+            self._undo_timeline.append(
+                (
+                    "bulk_edits",
+                    {
+                        "edits": edits,
+                        "before_tags": before_patch_tags,
+                        "after_tags": after_patch_tags,
+                    },
+                )
+            )
+            self._redo_timeline.clear()
+        self.text.edit_modified(True)
+        self._update_title_dirty()
+
+        if had_sel:
+            try:
+                sel_s = self.text.index("_bulk_sel_start")
+                sel_e = self.text.index("_bulk_sel_end")
+                self.text.tag_remove(tk.SEL, "1.0", tk.END)
+                self.text.tag_add(tk.SEL, sel_s, sel_e)
+                self.text.mark_set(tk.INSERT, sel_e)
+            except tk.TclError:
+                pass
+            finally:
+                for mk in ("_bulk_sel_start", "_bulk_sel_end"):
+                    try:
+                        self.text.mark_unset(mk)
+                    except tk.TclError:
+                        pass
+        else:
+            self.text.mark_set(tk.INSERT, cursor_pos)
+
+        self.text.yview_moveto(y_scroll)
+        self._update_status()
+        self._mark_active_mode_needs_update()
+        self._apply_first_line_indent()
+        self._schedule_spellcheck()
 
     def _convert_to_smart_quotes(self) -> None:
         self._apply_bulk_text_transform(formatting_subsystem.convert_to_smart_quotes)

@@ -42,7 +42,13 @@ def _make_untitled_preview(text: str, max_len: int = 36) -> str:
 
 
 def _scene_signature(paragraphs: list[ParagraphLoadData]) -> tuple:
-    return tuple(_paragraph_signature(p.text, p.spans, p.align, p.notes) for p in paragraphs)
+    return tuple(
+        (
+            _paragraph_signature(p.text, p.spans, p.align, p.notes),
+            tuple((int(m.offset), m.kind, m.label, m.detail, m.ref_id) for m in p.inline_objects),
+        )
+        for p in paragraphs
+    )
 
 
 def _resolve_scriv_paths(path: str) -> tuple[str, str]:

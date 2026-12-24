@@ -208,7 +208,9 @@ class FileIOMixin:
             if restore:
                 content = str(recovery["content"])
                 restored_from_autosave = True
-                rich_paragraphs = None  # recovered plain text supersedes loaded runs
+                from autosave_subsystem import deserialize_paragraphs_from_autosave
+                restored_rich = deserialize_paragraphs_from_autosave(recovery.get("paragraphs"))
+                rich_paragraphs = restored_rich if restored_rich is not None else None
             else:
                 self._autosave.clear_snapshot(path)
 

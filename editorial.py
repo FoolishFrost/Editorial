@@ -215,6 +215,8 @@ class EditorialApp(
         self._active_text_color_hex: str = "C0392B"
         self._doc_notes: dict[str, dict[str, str]] = {}
         self._doc_note_seq: int = 0
+        self._doc_inline_obj_marks: list[tuple[str, Any, bool]] = []
+        self._doc_para_meta_marks: list[tuple[str, tuple | None, tuple | None]] = []
         self._format_icons: dict[str, tk.PhotoImage] = {}
         self._dynamic_fmt_fonts: dict[tuple[str, int, str, str], tkfont.Font] = {}
         self._dynamic_fmt_tags: set[str] = set()

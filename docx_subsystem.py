@@ -688,7 +688,22 @@ def _rebuild_paragraph_xml(
             if cid is not None:
                 removed_comment_ids.add(str(cid))
         if _run_has_preserved_non_text(r_child):
-            preserved_inline.append((scan_pos, copy.deepcopy(r_child)))
+            # Advance scan_pos by any text inside this mixed run and strip text-producing
+            # nodes from the preserved copy so rebuild never duplicates text (BUG-02).
+            orig_pos = scan_pos
+            preserved_copy = copy.deepcopy(r_child)
+            for sub in list(preserved_copy):
+                if sub.tag == qn("w:t"):
+                    if sub.text:
+                        scan_pos += len(sub.text)
+                    preserved_copy.remove(sub)
+                elif sub.tag in (qn("w:tab"), qn("w:cr")):
+                    scan_pos += 1
+                    preserved_copy.remove(sub)
+                elif sub.tag == qn("w:br") and (sub.get(qn("w:type")) or "").lower() not in ("page", "column"):
+                    scan_pos += 1
+                    preserved_copy.remove(sub)
+            preserved_inline.append((orig_pos, preserved_copy))
             return
         for sub in r_child:
             if sub.tag == qn("w:br") and (sub.get(qn("w:type")) or "").lower() in ("page", "column"):
@@ -926,6 +941,28 @@ def _backup_original_file(source_path: str, backup_dir: str, max_backups: int = 
     return dest
 
 
+def _extract_paragraph_verify_text(para: Any) -> str:
+    """Extract paragraph text using the same XML walk as DocxSession.load() (including <w:ins>)."""
+    parts: list[str] = []
+
+    def _walk(container: Any) -> None:
+        for child in container:
+            if child.tag == qn("w:pPr"):
+                continue
+            elif child.tag in (qn("w:hyperlink"), qn("w:ins")):
+                _walk(child)
+            elif child.tag == qn("w:r"):
+                rtext = _sanitize_paragraph_text(Run(child, para).text or "")
+                if rtext:
+                    parts.append(rtext)
+
+    _walk(para._p)
+    full = "".join(parts)
+    if not full and para.text:
+        full = _sanitize_paragraph_text(para.text)
+    return full
+
+
 def _verify_saved_docx(tmp_path: str, expected_paragraphs: list[ParagraphLoadData]) -> None:
     """Strict post-save verification: valid ZIP, valid word/document.xml, paragraph & char integrity."""
     if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
@@ -944,7 +981,7 @@ def _verify_saved_docx(tmp_path: str, expected_paragraphs: list[ParagraphLoadDat
             f"(expected {len(expected_paragraphs)}, got {len(reopened.paragraphs)})."
         )
     expected_non_ws = sum(len("".join(p.text.split())) for p in expected_paragraphs)
-    actual_non_ws = sum(len("".join(p.text.split())) for p in reopened.paragraphs)
+    actual_non_ws = sum(len("".join(_extract_paragraph_verify_text(p).split())) for p in reopened.paragraphs)
     if expected_non_ws != actual_non_ws:
         raise IOError(
             f"Verification failed: text integrity mismatch "

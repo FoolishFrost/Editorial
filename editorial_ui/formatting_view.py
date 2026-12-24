@@ -945,6 +945,103 @@ class FormattingViewMixin:
             self._doc_para_layout.clear()
         if hasattr(self, "_doc_line_spacing"):
             self._doc_line_spacing.clear()
+        self._clear_doc_metadata_marks()
+
+    def _clear_doc_metadata_marks(self) -> None:
+        """Unset Tk marks anchoring inline objects and paragraph layout/spacing (BUG-03)."""
+        for mname, _m, _pin in list(getattr(self, "_doc_inline_obj_marks", [])):
+            try:
+                self.text.mark_unset(mname)
+            except tk.TclError:
+                pass
+        for mname, _lay, _lsp in list(getattr(self, "_doc_para_meta_marks", [])):
+            try:
+                self.text.mark_unset(mname)
+            except tk.TclError:
+                pass
+        self._doc_inline_obj_marks: list[tuple[str, InlineObjectMarker, bool]] = []
+        self._doc_para_meta_marks: list[tuple[str, tuple | None, tuple | None]] = []
+
+    def _get_live_pill_cols_map(self) -> dict[int, list[int]]:
+        """Compute current Tk column indices of all embedded pills dynamically."""
+        pills = getattr(self, "_embedded_pills", None)
+        if not pills:
+            return getattr(self, "_pill_tk_cols", {})
+        by_line: dict[int, list[int]] = {}
+        for w in pills:
+            try:
+                w_idx = str(self.text.index(w))
+                w_ln, w_col = (int(x) for x in w_idx.split("."))
+                by_line.setdefault(w_ln, []).append(w_col)
+            except Exception:
+                continue
+        for ln in by_line:
+            by_line[ln].sort()
+        return by_line
+
+    def _resolve_live_doc_metadata(
+        self,
+        lines: list[str] | None = None,
+        *,
+        copy_markers: bool = False,
+    ) -> tuple[dict[int, list[InlineObjectMarker]], dict[int, tuple], dict[int, tuple]]:
+        """Resolve Tk-mark-anchored inline objects and paragraph metadata to live 1-based lines (BUG-03)."""
+        inline_marks = getattr(self, "_doc_inline_obj_marks", None)
+        para_marks = getattr(self, "_doc_para_meta_marks", None)
+        if not inline_marks and not para_marks:
+            return (
+                dict(getattr(self, "_doc_inline_objects", {})),
+                dict(getattr(self, "_doc_para_layout", {})),
+                dict(getattr(self, "_doc_line_spacing", {})),
+            )
+
+        pill_cols = self._get_live_pill_cols_map()
+        num_lines = len(lines) if lines is not None else None
+        inline_map: dict[int, list[InlineObjectMarker]] = {}
+        for mname, marker, pin_start in (inline_marks or []):
+            try:
+                idx_str = str(self.text.index(mname))
+                cur_ln, cur_tk_col = (int(x) for x in idx_str.split("."))
+            except Exception:
+                continue
+            if num_lines is not None and not (1 <= cur_ln <= num_lines):
+                continue
+            if pin_start:
+                new_off = 0
+            else:
+                cols = pill_cols.get(cur_ln)
+                shift = sum(1 for c in cols if c < cur_tk_col) if cols else 0
+                new_off = max(0, cur_tk_col - shift)
+                if lines is not None:
+                    new_off = min(new_off, len(lines[cur_ln - 1]))
+            if copy_markers:
+                resolved_m = InlineObjectMarker(
+                    offset=new_off,
+                    kind=marker.kind,
+                    label=marker.label,
+                    detail=marker.detail,
+                    ref_id=marker.ref_id,
+                )
+            else:
+                marker.offset = new_off
+                resolved_m = marker
+            inline_map.setdefault(cur_ln, []).append(resolved_m)
+
+        layout_map: dict[int, tuple] = {}
+        spacing_map: dict[int, tuple] = {}
+        for pmname, lay, lsp in (para_marks or []):
+            try:
+                cur_ln = int(str(self.text.index(pmname)).split(".")[0])
+            except Exception:
+                continue
+            if num_lines is not None and not (1 <= cur_ln <= num_lines):
+                continue
+            if lay is not None and cur_ln not in layout_map:
+                layout_map[cur_ln] = lay
+            if lsp is not None and cur_ln not in spacing_map:
+                spacing_map[cur_ln] = lsp
+
+        return inline_map, layout_map, spacing_map
 
     def _clear_embedded_pills(self) -> None:
         """Remove all window_create() pill widgets without altering text or dirty state."""
@@ -982,17 +1079,17 @@ class FormattingViewMixin:
         if hasattr(self, "_para_layout_tags"):
             self._para_layout_tags.clear()
 
-    def _tk_col_to_text_col(self, line_no: int, tk_col: int) -> int:
+    def _tk_col_to_text_col(self, line_no: int, tk_col: int, _pill_map: dict[int, list[int]] | None = None) -> int:
         """Convert a Tk column index to a plain-text character offset (zero overhead if no pills)."""
-        cols = getattr(self, "_pill_tk_cols", {}).get(line_no)
+        cols = (_pill_map if _pill_map is not None else self._get_live_pill_cols_map()).get(line_no)
         if not cols:
             return tk_col
         shift = sum(1 for c in cols if c < tk_col)
         return max(0, tk_col - shift)
 
-    def _text_col_to_tk_col(self, line_no: int, text_col: int) -> int:
+    def _text_col_to_tk_col(self, line_no: int, text_col: int, _pill_map: dict[int, list[int]] | None = None) -> int:
         """Convert a plain-text character offset to a Tk column index on lines with pills."""
-        cols = getattr(self, "_pill_tk_cols", {}).get(line_no)
+        cols = (_pill_map if _pill_map is not None else self._get_live_pill_cols_map()).get(line_no)
         if not cols:
             return text_col
         tk_col = text_col
@@ -1198,8 +1295,10 @@ class FormattingViewMixin:
                 pass
             return
 
+        live_inline, live_layout, _live_spacing = self._resolve_live_doc_metadata()
+
         # 1. Apply per-paragraph indents & spacing in Formatted View only
-        for ln, (l_px, r_px, f_px, b_px, a_px, l_marker, l_lvl) in self._doc_para_layout.items():
+        for ln, (l_px, r_px, f_px, b_px, a_px, l_marker, l_lvl) in live_layout.items():
             base_left = l_px + (24 * (l_lvl + 1) if l_marker else 0)
             lm1 = max(0, base_left + f_px) if not l_marker else max(0, base_left - 16)
             lm2 = max(0, base_left)
@@ -1218,10 +1317,10 @@ class FormattingViewMixin:
 
         # 2. Insert atomic window_create() pills per line (sorted right-to-left so offsets stay exact!)
         pills_by_line: dict[int, list[tuple[int, str, str, InlineObjectMarker | None]]] = {}
-        for ln, (_l, _r, _f, _b, _a, l_marker, _lvl) in self._doc_para_layout.items():
+        for ln, (_l, _r, _f, _b, _a, l_marker, _lvl) in live_layout.items():
             if l_marker:
                 pills_by_line.setdefault(ln, []).append((0, f"{l_marker} ", "list_marker", None))
-        for ln, markers in self._doc_inline_objects.items():
+        for ln, markers in live_inline.items():
             for m in markers:
                 if m.kind in ("scriv_tag", "scriv_fn_start", "scriv_fn_end"):
                     continue
@@ -1671,6 +1770,7 @@ class FormattingViewMixin:
             self._remove_note_by_tag(existing)
 
     def _apply_docx_paragraphs_to_editor(self, paragraphs: list[ParagraphLoadData]) -> None:
+        self._clear_doc_metadata_marks()
         clean_lines = [
             p.text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
             for p in paragraphs
@@ -1730,6 +1830,16 @@ class FormattingViewMixin:
                 self._attach_note_to_range(f"{idx}.{note.start}", f"{idx}.{note.end}", note.text, author=note.author)
             if p.inline_objects:
                 self._doc_inline_objects[idx] = list(p.inline_objects)
+                line_len = len(clean_lines[idx - 1])
+                for m in p.inline_objects:
+                    seq = len(self._doc_inline_obj_marks)
+                    mname = f"doc_iobj_{seq}"
+                    off = max(0, min(line_len, int(m.offset)))
+                    self.text.mark_set(mname, f"{idx}.{off}")
+                    self.text.mark_gravity(mname, tk.RIGHT)
+                    pin_start = m.kind == "scriv_tag" and int(m.offset) == 0
+                    self._doc_inline_obj_marks.append((mname, m, pin_start))
+            lay_tuple: tuple | None = None
             if (
                 p.indent_left_px
                 or p.indent_right_px
@@ -1738,7 +1848,7 @@ class FormattingViewMixin:
                 or p.spacing_after_px
                 or p.list_marker
             ):
-                self._doc_para_layout[idx] = (
+                lay_tuple = (
                     p.indent_left_px,
                     p.indent_right_px,
                     p.indent_first_px,
@@ -1747,8 +1857,17 @@ class FormattingViewMixin:
                     p.list_marker,
                     p.list_level,
                 )
+                self._doc_para_layout[idx] = lay_tuple
+            lsp_tuple: tuple | None = None
             if p.line_spacing_twips or p.line_spacing_mult:
-                self._doc_line_spacing[idx] = (p.line_spacing_twips, p.line_spacing_mult)
+                lsp_tuple = (p.line_spacing_twips, p.line_spacing_mult)
+                self._doc_line_spacing[idx] = lsp_tuple
+            if lay_tuple is not None or lsp_tuple is not None:
+                pseq = len(self._doc_para_meta_marks)
+                pmname = f"doc_pmeta_{pseq}"
+                self.text.mark_set(pmname, f"{idx}.0")
+                self.text.mark_gravity(pmname, tk.RIGHT)
+                self._doc_para_meta_marks.append((pmname, lay_tuple, lsp_tuple))
         if getattr(self, "_docx_session", None) is not None:
             self._doc_block_objects = list(getattr(self._docx_session, "block_objects", []))
         for tag, flat in by_tag.items():
@@ -1777,6 +1896,7 @@ class FormattingViewMixin:
         per_line_align: list[str | None] = [None] * num_lines
         per_line_notes: list[list[DocxNote]] = [[] for _ in range(num_lines)]
 
+        live_pill_map = self._get_live_pill_cols_map()
         all_inline_tags = list(INLINE_FORMAT_TAGS) + sorted(self._dynamic_fmt_tags)
         for tag in all_inline_tags:
             try:
@@ -1789,8 +1909,8 @@ class FormattingViewMixin:
                 for ln in range(max(1, s_ln), min(num_lines, e_ln) + 1):
                     raw_c0 = s_col if ln == s_ln else 0
                     raw_c1 = e_col if ln == e_ln else len(lines[ln - 1])
-                    c0 = self._tk_col_to_text_col(ln, raw_c0)
-                    c1 = self._tk_col_to_text_col(ln, raw_c1) if ln == e_ln else len(lines[ln - 1])
+                    c0 = self._tk_col_to_text_col(ln, raw_c0, live_pill_map)
+                    c1 = self._tk_col_to_text_col(ln, raw_c1, live_pill_map) if ln == e_ln else len(lines[ln - 1])
                     if c1 > c0:
                         per_line_spans[ln - 1].append((c0, c1, tag))
 
@@ -1825,16 +1945,16 @@ class FormattingViewMixin:
                 s_ln, s_col = (int(x) for x in str(raw[i]).split("."))
                 e_ln, e_col = (int(x) for x in str(raw[i + 1]).split("."))
                 for ln in range(max(1, s_ln), min(num_lines, e_ln) + 1):
-                    c0 = s_col if ln == s_ln else 0
-                    c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    raw_c0 = s_col if ln == s_ln else 0
+                    raw_c1 = e_col if ln == e_ln else len(lines[ln - 1])
+                    c0 = self._tk_col_to_text_col(ln, raw_c0, live_pill_map)
+                    c1 = self._tk_col_to_text_col(ln, raw_c1, live_pill_map) if ln == e_ln else len(lines[ln - 1])
                     if c1 > c0:
                         per_line_notes[ln - 1].append(
                             DocxNote(start=c0, end=c1, text=note_txt, author=note_author)
                         )
 
-        inline_map = getattr(self, "_doc_inline_objects", {})
-        layout_map = getattr(self, "_doc_para_layout", {})
-        spacing_map = getattr(self, "_doc_line_spacing", {})
+        inline_map, layout_map, spacing_map = self._resolve_live_doc_metadata(lines, copy_markers=True)
         out: list[ParagraphLoadData] = []
         for i in range(num_lines):
             ln = i + 1

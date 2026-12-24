@@ -504,6 +504,10 @@ class ModeRunnerMixin:
                     uid: "\n".join(p.text for p in paras)
                     for uid, paras in proj._draft_scenes.items()
                 }
+                dirty_rich: dict[str, list[Any]] = {
+                    uid: list(paras)
+                    for uid, paras in proj._draft_scenes.items()
+                }
                 if hasattr(self, "text") and self.text.edit_modified():
                     try:
                         cur_updates = self._collect_scrivener_scenes_from_editor()
@@ -511,14 +515,23 @@ class ModeRunnerMixin:
                             from scrivener_subsystem import _scene_signature
                             if uid not in proj._baselines or _scene_signature(paras) != proj._baselines[uid]:
                                 dirty_plain[uid] = "\n".join(p.text for p in paras)
+                                dirty_rich[uid] = list(paras)
                     except Exception:
                         pass
                 if dirty_plain:
-                    self._autosave.save_scrivener_snapshot(proj.scriv_dir, dirty_plain)
+                    self._autosave.save_scrivener_snapshot(
+                        proj.scriv_dir, dirty_plain, rich_scenes=dirty_rich
+                    )
             elif hasattr(self, "text") and self.text.edit_modified():
                 content = self.text.get("1.0", "end-1c")
                 if content.strip():
-                    self._autosave.save_snapshot(self.current_file, content)
+                    rich_paras = None
+                    if self._docx_session is not None or self._rtf_session is not None:
+                        try:
+                            rich_paras = self._collect_paragraphs_from_editor()
+                        except Exception:
+                            rich_paras = None
+                    self._autosave.save_snapshot(self.current_file, content, paragraphs=rich_paras)
         except Exception:
             pass
         self._schedule_autosave()

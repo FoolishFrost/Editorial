@@ -916,6 +916,22 @@ def parse_rtf_to_paragraphs(
     return paragraphs
 
 
+def _sanitize_raw_rtf_ascii(raw: str) -> str:
+    """Ensure raw preserved RTF payloads contain only strict ASCII bytes (BUG-06)."""
+    if raw.isascii():
+        return raw
+    out: list[str] = []
+    for ch in raw:
+        code = ord(ch)
+        if code <= 127:
+            out.append(ch)
+        elif code <= 255:
+            out.append(f"\\'{code:02x}")
+        else:
+            out.append(_escape_rtf_text(ch))
+    return "".join(out)
+
+
 def _escape_rtf_text(text: str) -> str:
     out: list[str] = []
     for ch in text:
@@ -1018,7 +1034,7 @@ def serialize_paragraphs_to_rtf(
             elif tag in _HL_RGB_MAP:
                 _reg_color(_HL_RGB_MAP[tag])
 
-    fonttbl_parts = [f"{{\\f{idx}\\fnil {fam};}}" for idx, fam in enumerate(fonts)]
+    fonttbl_parts = [f"{{\\f{idx}\\fnil {_escape_rtf_text(fam)};}}" for idx, fam in enumerate(fonts)]
     colortbl_parts = [";"] + [f"\\red{r}\\green{g}\\blue{b};" for r, g, b in colors]
 
     lines: list[str] = [
@@ -1128,9 +1144,9 @@ def serialize_paragraphs_to_rtf(
                 elif m.kind == "page_break":
                     bits.append("\\page ")
                 elif m.kind == "scriv_tag" and m.detail:
-                    bits.append(m.detail)
+                    bits.append(_sanitize_raw_rtf_ascii(m.detail))
                 elif m.kind in ("image", "object", "scriv_note") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
-                    bits.append(m.detail)
+                    bits.append(_sanitize_raw_rtf_ascii(m.detail))
             for aid in note_starts_at.pop(pos, []):
                 bits.append(f"{{\\*\\atrfstart {aid}}}")
             opening_cid = scriv_field_starts.pop(pos, None)

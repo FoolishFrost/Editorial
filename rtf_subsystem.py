@@ -1252,7 +1252,12 @@ def get_scrivener_package_dir(path: str) -> str | None:
 
 def is_inside_scrivener_package(path: str) -> bool:
     """Return True if *path* points inside a live .scriv project folder."""
-    return get_scrivener_package_dir(path) is not None
+    if get_scrivener_package_dir(path) is not None:
+        return True
+    if not path:
+        return False
+    parts = re.split(r"[\\/]+", path)
+    return any(part.lower().endswith(".scriv") for part in parts[:-1])
 
 
 def is_scrivener_project_locked(path: str) -> bool:

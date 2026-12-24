@@ -38,7 +38,8 @@ def _light_stem(word: str) -> str:
         if len(base) >= 4 and base[-1] == base[-2] and base[-1] not in "lsz":
             return base[:-1]
         return base
-    if word.endswith("es") and len(word) > 5 and word[-3] in ("s", "x", "z", "h"):
+    # Only strip 'es' for true -sses/-shes/-ches/-xes/-zes plurals, keeping final 'e' on -se words (BUG-28)
+    if word.endswith(("sses", "shes", "ches", "xes", "zes")) and len(word) > 5:
         return word[:-2]
     if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) >= 5:
         return word[:-1]

@@ -1004,18 +1004,55 @@ class ContextMenuMixin:
         self._request_density_redraw()
 
     def _replace_preserving_format(self, start: str, end: str, new_text: str) -> None:
-        """Replace text in [start, end) while preserving any inline format & doc highlight tags."""
+        """Replace text in [start, end) while preserving inline format tags & undo/redo tag snapshots (BUG-21)."""
+        s_idx = self.text.index(start)
+        e_idx = self.text.index(end)
+        all_tags = self._all_document_format_tags() if hasattr(self, "_all_document_format_tags") else []
+        before_tags = (
+            self._snapshot_tags_in_range(s_idx, e_idx, all_tags)
+            if all_tags and hasattr(self, "_snapshot_tags_in_range")
+            else []
+        )
         preserved_tags = [
-            t for t in self.text.tag_names(start)
+            t for t in self.text.tag_names(s_idx)
             if is_inline_format_tag(t) or t == "fmt_bold_italic" or t.startswith("vis_font_")
         ]
-        self.text.delete(start, end)
-        self.text.insert(start, new_text)
+        self.text.delete(s_idx, e_idx)
+        self.text.insert(s_idx, new_text)
+        new_end = self.text.index(f"{s_idx}+{len(new_text)}c")
         if preserved_tags and new_text:
-            new_end = f"{start} + {len(new_text)}c"
             for t in preserved_tags:
-                self.text.tag_add(t, start, new_end)
-            self._sync_visual_fonts(start, new_end)
+                self.text.tag_add(t, s_idx, new_end)
+            self._sync_bold_italic_combo(s_idx, new_end)
+            self._sync_visual_fonts(s_idx, new_end)
+        after_tags = (
+            self._snapshot_tags_in_range(s_idx, new_end, all_tags)
+            if all_tags and hasattr(self, "_snapshot_tags_in_range")
+            else []
+        )
+        if (before_tags or after_tags) and getattr(self, "_undo_timeline", None) and self._undo_timeline[-1][0] == "text":
+            prev_payload = self._undo_timeline[-1][1]
+            if prev_payload is None:
+                self._undo_timeline[-1] = (
+                    "text",
+                    {
+                        "start": s_idx,
+                        "before_end": e_idx,
+                        "after_end": new_end,
+                        "before_tags": before_tags,
+                        "after_tags": after_tags,
+                    },
+                )
+            elif isinstance(prev_payload, dict) and "before_tags" in prev_payload:
+                # Merge multiple replacements in a single atomic Replace All undo step
+                if self.text.compare(s_idx, "<", prev_payload["start"]):
+                    prev_payload["start"] = s_idx
+                if self.text.compare(e_idx, ">", prev_payload["before_end"]):
+                    prev_payload["before_end"] = e_idx
+                if self.text.compare(new_end, ">", prev_payload["after_end"]):
+                    prev_payload["after_end"] = new_end
+                prev_payload["before_tags"].extend(before_tags)
+                prev_payload["after_tags"].extend(after_tags)
 
     def _apply_suggestion(self, start: str, end: str, new_text: str) -> None:
         try:

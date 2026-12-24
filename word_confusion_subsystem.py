@@ -208,7 +208,10 @@ class WordConfusionSubsystem:
             for r in raw_rules:
                 if not isinstance(r, dict) or "pattern" not in r or "suggest" not in r:
                     continue
-                compiled = re.compile(r["pattern"], re.IGNORECASE)
+                try:
+                    compiled = re.compile(r["pattern"], re.IGNORECASE)
+                except re.error:
+                    continue
                 entry = dict(r)
                 entry["re"] = compiled
                 self.confusion_rules.append(entry)
@@ -443,15 +446,14 @@ class WordConfusionSubsystem:
             # 1. their / there / they're
             # ----------------------------------------------------------------
             if word_lower == "their" and nxt is not None:
-                if nxt.text.lower() in ("is", "was", "are", "were", "seems", "seemed", "appears", "appeared", "must", "might", "should", "will", "would", "could"):
+                if nxt.text.lower() in ("is", "was", "are", "were"):
                     # "their was a noise" → "there"
-                    if nxt.text.lower() in ("is", "was", "are", "were"):
-                        self._add_spacy_hit(
-                            candidates, content, norm_content, t_start, t_end,
-                            "there",
-                            "'There' introduces existential clauses ('there was...'); 'their' is possessive.",
-                            "spacy_their_existential",
-                        )
+                    self._add_spacy_hit(
+                        candidates, content, norm_content, t_start, t_end,
+                        "there",
+                        "'There' introduces existential clauses ('there was...'); 'their' is possessive.",
+                        "spacy_their_existential",
+                    )
                 elif nxt.tag_ == "VBG" and nxt.dep_ not in ("pcomp", "amod", "compound"):
                     # Avoid flagging gerund/participle modifiers like "their booming voice"
                     nxt2 = self._immediate_next_word(doc, nxt.i)
@@ -597,7 +599,8 @@ class WordConfusionSubsystem:
             # 5. then / than
             # ----------------------------------------------------------------
             elif word_lower == "then":
-                if prv is not None and prv.tag_ in ("JJR", "RBR"):
+                # Require a following comparison word so sentence-final temporal "better then." is not flagged (BUG-29)
+                if prv is not None and prv.tag_ in ("JJR", "RBR") and nxt is not None:
                     self._add_spacy_hit(
                         candidates, content, norm_content, t_start, t_end,
                         "than",
@@ -648,7 +651,10 @@ class WordConfusionSubsystem:
             # 8. breath / breathe
             # ----------------------------------------------------------------
             elif word_lower == "breath":
-                if prv is not None and prv.text.lower() in ("to", "can", "could", "will", "would", "must", "should", "don't", "can't", "couldn't", "won't", "wouldn't", "didn't", "barely", "hardly"):
+                # spaCy splits contractions like "can't" into "ca" + "n't", so match "n't" directly (BUG-29)
+                if prv is not None and prv.text.lower() in (
+                    "to", "can", "could", "will", "would", "must", "should", "n't", "barely", "hardly"
+                ):
                     # Avoid "out of breath" / "short of breath" (prv is "of", not in list)
                     # Avoid "to breath" only when "breath" is clearly verb (nxt not a noun)
                     if nxt is None or nxt.pos_ not in ("NOUN", "PROPN"):

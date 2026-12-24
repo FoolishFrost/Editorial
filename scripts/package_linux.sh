@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-2.3.0}"
+VERSION="${1:-$(python3 -c 'import editorial_config; print(editorial_config.APP_VERSION)')}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -19,10 +19,17 @@ python3 -m PyInstaller \
   --name Editorial \
   --add-data "assets:assets" \
   --add-data "help:help" \
+  --add-data "cliches.txt:." \
+  --add-data "redundancies.txt:." \
+  --add-data "word_confusions.json:." \
   --add-data "${SPACY_MODEL_DIR}:en_core_web_sm" \
   --add-data "${SPELL_RES_DIR}:spellchecker/resources" \
+  --collect-all docx \
   --hidden-import en_core_web_sm \
+  --hidden-import regex._regex \
   editorial.py
+
+cp -f cliches.txt redundancies.txt word_confusions.json dist/Editorial/
 
 ARCHIVE="release/Editorial-${VERSION}-linux-x86_64.tar.gz"
 tar -C dist -czf "$ARCHIVE" Editorial

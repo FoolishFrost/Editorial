@@ -286,13 +286,26 @@ class ModeSubsystem:
             return
         if self._filter_refresh_btn.winfo_manager():
             return
+        # Anchor Refresh after the last packed control of the active mode (BUG-37)
         anchor = self._mode_combo
-        if self.filter_active and hasattr(self, "_pov_combo") and self._pov_combo.winfo_manager():
-            anchor = self._pov_combo
-        elif self._echo_active and hasattr(self, "_echo_slider") and self._echo_slider.winfo_manager():
-            anchor = self._echo_slider
-        elif self._pacing_active and hasattr(self, "_pacing_slider") and self._pacing_slider.winfo_manager():
-            anchor = self._pacing_slider
+        candidates: list[str] = []
+        if self.filter_active:
+            candidates = ["_pov_combo", "_ignore_dialogue_check"]
+        elif self._echo_active:
+            candidates = ["_echo_ignore_pov_check", "_echo_range_spin", "_echo_slider"]
+        elif self._pacing_active:
+            candidates = ["_pacing_limit_spin", "_pacing_slider"]
+        elif getattr(self, "_sticky_active", False):
+            candidates = ["_sticky_min_words_spin", "_sticky_slider"]
+        elif getattr(self, "_consistency_active", False):
+            candidates = ["_consistency_clear_focus_btn", "_consistency_fuzzy_check", "_consistency_cap_check"]
+        elif getattr(self, "_ignore_dialogue_check", None) is not None and self._ignore_dialogue_check.winfo_manager():
+            candidates = ["_ignore_dialogue_check"]
+        for attr in candidates:
+            w = getattr(self, attr, None)
+            if w is not None and w.winfo_manager():
+                anchor = w
+                break
         self._filter_refresh_btn.pack(side=tk.LEFT, padx=(2, 8), after=anchor)
 
     def _hide_filter_refresh_button(self) -> None:
@@ -486,15 +499,25 @@ class ModeSubsystem:
             self._text_locked_prev_state = "normal"
 
         if not self._ui_menu_locked:
+            locked_entries: list[tuple[tk.Menu, int, str]] = []
             for menu in getattr(self, "_menus", []):
                 try:
                     end = menu.index("end")
-                    if end is None:
-                        continue
-                    for idx in range(end + 1):
-                        menu.entryconfig(idx, state="disabled")
                 except Exception:
                     continue
+                if end is None:
+                    continue
+                for idx in range(end + 1):
+                    try:
+                        if menu.type(idx) in ("separator", "tearoff"):
+                            continue
+                        prev_state = str(menu.entrycget(idx, "state"))
+                        locked_entries.append((menu, idx, prev_state))
+                        if prev_state != "disabled":
+                            menu.entryconfig(idx, state="disabled")
+                    except Exception:
+                        continue
+            self._ui_locked_menu_entries = locked_entries
             self._ui_menu_locked = True
 
     def _release_ui_lock(self) -> None:
@@ -519,15 +542,12 @@ class ModeSubsystem:
             pass
 
         if self._ui_menu_locked:
-            for menu in getattr(self, "_menus", []):
+            for menu, idx, prev_state in getattr(self, "_ui_locked_menu_entries", []):
                 try:
-                    end = menu.index("end")
-                    if end is None:
-                        continue
-                    for idx in range(end + 1):
-                        menu.entryconfig(idx, state="normal")
+                    menu.entryconfig(idx, state=prev_state)
                 except Exception:
                     continue
+            self._ui_locked_menu_entries = []
             self._ui_menu_locked = False
 
     def _run_filter(self) -> None:

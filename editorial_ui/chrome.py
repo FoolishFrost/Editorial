@@ -1310,14 +1310,39 @@ class ChromeMixin:
             self.text.bind("<Button-3>", self._show_context_menu)
 
         # Defer first line-number draw until widget is fully rendered
-        self.root.after(120, self._redraw_lineno)
+        self._initial_lineno_job = self.root.after(120, self._redraw_lineno)
         self._start_ui_callback_pump()
 
         # Initial spellcheck
         self._schedule_spellcheck()
         # Silent periodic crash-recovery snapshots (60s) & startup recovery check
         self._schedule_autosave()
-        self.root.after(400, self._check_startup_recovery)
+        self._startup_recovery_job = self.root.after(400, self._check_startup_recovery)
+        self.root.bind("<Destroy>", self._on_root_destroy_cleanup, add="+")
+
+    def _on_root_destroy_cleanup(self, event) -> None:
+        """Cancel scheduled Tk after-jobs when the root window is destroyed."""
+        if getattr(event, "widget", None) is not self.root:
+            return
+        for attr in (
+            "_ui_pump_job",
+            "_initial_lineno_job",
+            "_startup_recovery_job",
+            "_autosave_job",
+            "_spellcheck_job",
+            "_echo_focus_refresh_job",
+            "_incremental_scan_job",
+            "_resize_settle_job",
+            "_layout_refresh_job",
+            "_progress_pulse_job",
+        ):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
 
     # ----------------------------------------------------------- status bar
@@ -1726,36 +1751,35 @@ class ChromeMixin:
                     selectbackground=pal["sel_bg"],
                     selectforeground=pal["sel_fg"],
                 )
-            # Re-theme all 15 analysis mode tags
+            # Re-theme all 15 analysis mode tags (BUG-08: exact active tag names + find_match fg)
             tag_styles = {
                 "filter_red": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
-                "filter_yellow": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
-                "weak_mod": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "filter_purple": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
+                "filter_orange": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "filter_blue": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
+                "filter_white": dict(foreground=pal["white_fg"], background=pal["white_bg"]),
                 "punct_quote": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
                 "punct_dash": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
                 "punct_ellipsis": dict(foreground=pal["white_fg"], background=pal["white_bg"]),
                 "punct_loud": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
-                "dtag_said_adverb": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
-                "dtag_action_verb": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
-                "dtag_missing_comma": dict(foreground=pal["purple_fg"], background=pal["purple_bg"]),
-                "dtag_period_before_tag": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
-                "dtag_cap_error": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
-                "dtag_inverted": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
+                "dialogue_tag": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
                 "emotion_hit": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
                 "echo_hit": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
+                "echo_focus": dict(foreground=pal["blue_fg"], background=pal["blue_bg"], underline=1),
+                "echo_focus_cursor": dict(foreground=pal["bg"], background=pal["accent"], underline=1),
                 "cliche_hit": dict(foreground=pal["cliche_fg"], background=pal["cliche_bg"]),
                 "redundancy_hit": dict(foreground=pal["redundancy_fg"], background=pal["redundancy_bg"]),
-                "passive_hit": dict(foreground=pal["passive_fg"], background=pal["passive_bg"]),
+                "passive_voice_hit": dict(foreground=pal["passive_fg"], background=pal["passive_bg"]),
                 "crutch_hit": dict(foreground=pal["crutch_fg"], background=pal["crutch_bg"]),
-                "sticky_mild": dict(foreground=pal["sticky_mild_fg"], background=pal["sticky_mild_bg"]),
-                "sticky_heavy": dict(foreground=pal["sticky_heavy_fg"], background=pal["sticky_heavy_bg"]),
+                "sticky_warn": dict(foreground=pal["sticky_mild_fg"], background=pal["sticky_mild_bg"]),
+                "sticky_high": dict(foreground=pal["sticky_heavy_fg"], background=pal["sticky_heavy_bg"]),
                 "consistency_hit": dict(foreground=pal["cons_min_fg"], background=pal["cons_min_bg"]),
                 "consistency_focus_majority": dict(foreground=pal["cons_maj_fg"], background=pal["cons_maj_bg"]),
                 "consistency_focus_minority": dict(foreground=pal["cons_min_fg"], background=pal["cons_min_bg"]),
                 "misspelled": dict(underline=True, underlinefg=pal["spell_fg"], foreground=pal["spell_fg"]),
                 "word_confusion": dict(underline=True, underlinefg=pal["conf_fg"], foreground=pal["conf_fg"]),
                 "ngram_hit": dict(foreground=pal["ngram_fg"], background=pal["ngram_bg"]),
-                "find_match": dict(background=pal["find_bg"]),
+                "find_match": dict(background=pal["find_bg"], foreground=pal["text"]),
             }
             for tname, cfg_kw in tag_styles.items():
                 try:
@@ -2125,12 +2149,24 @@ class ChromeMixin:
                 pady=1,
             ).pack(side=tk.LEFT, padx=(4, 0))
 
-    def _word_count_dialog(self) -> None:
-        content = self.text.get("1.0", "end-1c")
+    def _compute_word_count_stats(self, content: str) -> tuple[int, int, int, int]:
+        """Return (words, chars, sentences, paragraphs) accurately for single-newline docs & ellipses (BUG-37)."""
         words = len(content.split()) if content.strip() else 0
         chars = len(content)
-        paras = len([p for p in content.split("\n\n") if p.strip()])
-        sents = sum(content.count(c) for c in ".!?")
+        non_empty_paras = [p for p in content.split("\n") if p.strip()]
+        paras = len(non_empty_paras)
+        from mode_rhythm_pacing import iter_sentence_spans
+        sents = sum(
+            1
+            for p in non_empty_paras
+            for s, e in iter_sentence_spans(p)
+            if p[s:e].strip()
+        )
+        return words, chars, sents, paras
+
+    def _word_count_dialog(self) -> None:
+        content = self.text.get("1.0", "end-1c")
+        words, chars, sents, paras = self._compute_word_count_stats(content)
         messagebox.showinfo(
             "Word Count",
             f"Words:       {words}\n"
@@ -2148,7 +2184,7 @@ class ChromeMixin:
         if getattr(sys, 'frozen', False):
             base_dir = os.path.dirname(sys.executable)
         else:
-            base_dir = os.path.dirname(os.path.abspath(__file__))
+            base_dir = _SCRIPT_DIR
 
         filename_map = {
             "": "index.html",
@@ -2414,7 +2450,7 @@ class ChromeMixin:
         return lat > cur
 
     def _get_git_metadata(self) -> tuple[str | None, str | None]:
-        repo_dir = os.path.dirname(os.path.abspath(__file__))
+        repo_dir = _SCRIPT_DIR
         if not os.path.isdir(os.path.join(repo_dir, ".git")):
             return None, None
 

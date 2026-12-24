@@ -504,6 +504,10 @@ class ModeRunnerMixin:
                     uid: "\n".join(p.text for p in paras)
                     for uid, paras in proj._draft_scenes.items()
                 }
+                dirty_rich: dict[str, list[Any]] = {
+                    uid: list(paras)
+                    for uid, paras in proj._draft_scenes.items()
+                }
                 if hasattr(self, "text") and self.text.edit_modified():
                     try:
                         cur_updates = self._collect_scrivener_scenes_from_editor()
@@ -511,14 +515,23 @@ class ModeRunnerMixin:
                             from scrivener_subsystem import _scene_signature
                             if uid not in proj._baselines or _scene_signature(paras) != proj._baselines[uid]:
                                 dirty_plain[uid] = "\n".join(p.text for p in paras)
+                                dirty_rich[uid] = list(paras)
                     except Exception:
                         pass
                 if dirty_plain:
-                    self._autosave.save_scrivener_snapshot(proj.scriv_dir, dirty_plain)
+                    self._autosave.save_scrivener_snapshot(
+                        proj.scriv_dir, dirty_plain, rich_scenes=dirty_rich
+                    )
             elif hasattr(self, "text") and self.text.edit_modified():
                 content = self.text.get("1.0", "end-1c")
                 if content.strip():
-                    self._autosave.save_snapshot(self.current_file, content)
+                    rich_paras = None
+                    if self._docx_session is not None or self._rtf_session is not None:
+                        try:
+                            rich_paras = self._collect_paragraphs_from_editor()
+                        except Exception:
+                            rich_paras = None
+                    self._autosave.save_snapshot(self.current_file, content, paragraphs=rich_paras)
         except Exception:
             pass
         self._schedule_autosave()
@@ -857,6 +870,15 @@ class ModeRunnerMixin:
         self._dialogue_tag_hits = []
         self._dialogue_tag_hit_fracs = []
 
+    def _get_active_arch_styles(self) -> list[tuple[str, str, str]]:
+        """Return active theme's Sentence Architecture (tag, bg, fg) tuples (BUG-08)."""
+        tm = getattr(self, "_theme_manager", None)
+        if tm is not None and isinstance(getattr(tm, "palette", None), dict):
+            pal_arch = tm.palette.get("arch")
+            if pal_arch:
+                return [(str(t), str(bg), str(fg)) for t, bg, fg in pal_arch]
+        return [(t[0], t[1], t[2]) for t in ARCH_TAG_STYLES if not t[0].endswith("_stacked")]
+
     def _reset_arch_tag_styles(self) -> None:
         self._arch_visible = {
             "arch_subject_first": True,
@@ -866,48 +888,34 @@ class ModeRunnerMixin:
             "arch_simultaneous_setup": True,
             "arch_fragment": True,
         }
-        for tag_tuple in ARCH_TAG_STYLES:
-            tag_name, bg, fg = tag_tuple[:3]
-            self.text.tag_configure(
-                tag_name,
-                background=bg,
-                foreground=fg,
-                relief="flat",
-                borderwidth=0,
-            )
-            if len(tag_tuple) > 3 and tag_tuple[3]:
+        for base_tag, bg, fg in self._get_active_arch_styles():
+            for tag_name in (base_tag, f"{base_tag}_stacked"):
                 self.text.tag_configure(
                     tag_name,
-                    relief="solid",
-                    borderwidth=1,
+                    background=bg,
+                    foreground=fg,
+                    relief="flat",
+                    borderwidth=0,
                 )
 
     def _toggle_arch_tag(self, base_tag: str) -> None:
         self._arch_visible[base_tag] = not self._arch_visible[base_tag]
-        
-        # Reconfigure tag colors in Tkinter text widget
-        # Find colors from ARCH_TAG_STYLES
         normal_bg = ""
         normal_fg = ""
-        stacked_bg = ""
-        stacked_fg = ""
-        
-        for name, bg, fg, stacked in ARCH_TAG_STYLES:
+        for name, bg, fg in self._get_active_arch_styles():
             if name == base_tag:
                 normal_bg = bg
                 normal_fg = fg
-            elif name == base_tag + "_stacked":
-                stacked_bg = bg
-                stacked_fg = fg
-                
+                break
+
         is_visible = self._arch_visible[base_tag]
         if is_visible:
             self.text.tag_configure(base_tag, background=normal_bg, foreground=normal_fg, relief="flat", borderwidth=0)
-            self.text.tag_configure(base_tag + "_stacked", background=stacked_bg, foreground=stacked_fg, relief="solid", borderwidth=1)
+            self.text.tag_configure(base_tag + "_stacked", background=normal_bg, foreground=normal_fg, relief="solid", borderwidth=1)
         else:
             self.text.tag_configure(base_tag, background="", foreground="", relief="flat", borderwidth=0)
             self.text.tag_configure(base_tag + "_stacked", background="", foreground="", relief="flat", borderwidth=0)
-            
+
         self._update_status_legend()
 
     def _clear_arch_highlights(self) -> None:
@@ -1802,6 +1810,28 @@ class ModeRunnerMixin:
             total_chars = max(1, self._text_char_length())
             current_text = self.text.get("1.0", "end-1c")
             line_starts = self._build_line_starts(current_text)
+            # Track wrapped display-line positions so Pacing Lane aligns with text.yview() (BUG-34)
+            try:
+                disp_res = self.text.count("1.0", "end-1c", "displaylines")
+                total_disp_lines = max(1, int(disp_res[0])) if disp_res else 0
+            except Exception:
+                total_disp_lines = 0
+            prev_disp_idx = "1.0"
+            prev_disp_val = 0
+
+            def _idx_to_disp_frac(tk_idx: str, fallback_off: int) -> float:
+                nonlocal prev_disp_idx, prev_disp_val
+                if total_disp_lines <= 0:
+                    return max(0.0, min(0.999999, fallback_off / total_chars))
+                if tk_idx != prev_disp_idx:
+                    try:
+                        d_res = self.text.count(prev_disp_idx, tk_idx, "displaylines")
+                        delta = int(d_res[0]) if d_res else 0
+                        prev_disp_val = max(0, prev_disp_val + delta)
+                        prev_disp_idx = tk_idx
+                    except Exception:
+                        return max(0.0, min(0.999999, fallback_off / total_chars))
+                return max(0.0, min(0.999999, prev_disp_val / total_disp_lines))
 
             def run_chunk() -> None:
                 nonlocal idx, step, very_short_count, long_count
@@ -1816,14 +1846,16 @@ class ModeRunnerMixin:
                         continue
                     start, stop = norm
                     tag = self._pacing_tag_from_heat(heat)
-                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(start, line_starts))
-                    by_tag[tag].append(self._offset_to_tk_index(stop, line_starts))
+                    s_tk = self._offset_to_tk_index(start, line_starts)
+                    e_tk = self._offset_to_tk_index(stop, line_starts)
+                    by_tag.setdefault(tag, []).append(s_tk)
+                    by_tag[tag].append(e_tk)
                     if wc <= self._pacing_short_words:
                         very_short_count += 1
                     elif wc >= self._pacing_long_words:
                         long_count += 1
-                    start_frac = max(0.0, min(0.999999, start / total_chars))
-                    stop_frac = max(start_frac, min(0.999999, stop / total_chars))
+                    start_frac = _idx_to_disp_frac(s_tk, start)
+                    stop_frac = max(start_frac, _idx_to_disp_frac(e_tk, stop))
                     self._pacing_heat_spans.append((start_frac, stop_frac, heat))
                 for tag, flat in by_tag.items():
                     self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
@@ -2299,7 +2331,9 @@ class ModeRunnerMixin:
     def _collect_incremental_opts(self) -> dict[str, Any]:
         return {
             "pov_pronouns": POV_PRONOUN_MAP.get(self._pov_choice.get()),
-            "pov_names": self._get_active_pov_names(),
+            "pov_names": self._get_all_pov_names(),
+            "filter_pov_names": self._get_active_pov_names(),
+            "mode_ignore_subsystem": getattr(self, "_mode_ignore_subsystem", None),
             "filter_ignore_dialogue": bool(self._filter_ignore_dialogue_var.get()),
             "weak_ignore_dialogue": bool(self._weak_ignore_dialogue_var.get()),
             "emotion_ignore_dialogue": bool(self._emotion_ignore_dialogue_var.get()),
@@ -2435,15 +2469,35 @@ class ModeRunnerMixin:
                 def _apply_if_fresh() -> None:
                     if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != cur_mode:
                         return
+                    all_applied = True
                     for ln, snap_hash, spans in batch_results:
                         try:
                             latest_text = self.text.get(f"{ln}.0", f"{ln}.end")
                         except tk.TclError:
                             continue
                         if not self._incremental_coordinator.is_result_fresh(gen, latest_text, snap_hash):
+                            all_applied = False
                             continue
                         self._apply_paragraph_spans(ln, cur_mode, spans)
                         self._incremental_coordinator.mark_scanned(ln, snap_hash)
+                    if all_applied and batch_results and not getattr(self, "_incremental_dirty_lines", None):
+                        # Clear stale Refresh state once live incremental pass is up-to-date (BUG-13)
+                        for flag in (
+                            "_filter_update_needed",
+                            "_weak_update_needed",
+                            "_punct_update_needed",
+                            "_dialogue_tag_update_needed",
+                            "_emotion_update_needed",
+                            "_cliche_update_needed",
+                            "_redundancy_update_needed",
+                            "_passive_voice_update_needed",
+                            "_sticky_update_needed",
+                            "_crutch_update_needed",
+                        ):
+                            if hasattr(self, flag):
+                                setattr(self, flag, False)
+                        if hasattr(self, "_hide_filter_refresh_button"):
+                            self._hide_filter_refresh_button()
 
                 self._safe_after(0, _apply_if_fresh)
 

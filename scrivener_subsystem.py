@@ -42,7 +42,27 @@ def _make_untitled_preview(text: str, max_len: int = 36) -> str:
 
 
 def _scene_signature(paragraphs: list[ParagraphLoadData]) -> tuple:
-    return tuple(_paragraph_signature(p.text, p.spans, p.align, p.notes) for p in paragraphs)
+    return tuple(
+        (
+            _paragraph_signature(p.text, p.spans, p.align, p.notes),
+            tuple((int(m.offset), m.kind, m.label, m.detail, m.ref_id) for m in p.inline_objects),
+        )
+        for p in paragraphs
+    )
+
+
+def _safe_data_rtf_path(data_root: str, uid: str) -> str | None:
+    """Resolve Files/Data/<uid>/content.rtf strictly inside *data_root*, rejecting path traversal (BUG-36)."""
+    if not uid or "/" in uid or "\\" in uid or ".." in uid or os.path.isabs(uid):
+        return None
+    abs_root = os.path.abspath(data_root)
+    cand = os.path.abspath(os.path.join(abs_root, uid, "content.rtf"))
+    try:
+        if os.path.commonpath([abs_root, cand]) != abs_root:
+            return None
+    except ValueError:
+        return None
+    return cand
 
 
 def _resolve_scriv_paths(path: str) -> tuple[str, str]:
@@ -55,6 +75,31 @@ def _resolve_scriv_paths(path: str) -> tuple[str, str]:
         if scrivx_files:
             return abs_p, os.path.join(abs_p, sorted(scrivx_files)[0])
     raise ValueError(f"Not a valid Scrivener project (.scriv / .scrivx): {path}")
+
+
+class ScrivenerConflictError(RuntimeError):
+    """Raised when one or more dirty Scrivener scenes changed on disk after Editorial loaded them."""
+
+    def __init__(self, conflicting_uuids: list[str], conflicting_titles: list[str]) -> None:
+        self.conflicting_uuids = list(conflicting_uuids)
+        self.conflicting_titles = list(conflicting_titles)
+        sample = ", ".join(conflicting_titles[:5])
+        if len(conflicting_titles) > 5:
+            sample += f" (+{len(conflicting_titles) - 5} more)"
+        super().__init__(
+            f"External changes detected on disk for {len(conflicting_uuids)} scene(s): {sample}. "
+            "Another app (Scrivener) or cloud sync modified these files since Editorial opened them."
+        )
+
+
+def _stat_sig(path: str | None) -> tuple[int, int] | None:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        st = os.stat(path)
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
 
 
 class ScrivenerProject:
@@ -77,6 +122,7 @@ class ScrivenerProject:
         self.top_items: list[ScrivenerBinderItem] = list(top_items) if top_items is not None else [draft_root]
         self._sessions: dict[str, RtfSession] = {}
         self._baselines: dict[str, tuple] = {}
+        self._disk_stats: dict[str, tuple[int, int] | None] = {}
         self._draft_scenes: dict[str, list[ParagraphLoadData]] = {}
 
     def is_locked(self) -> bool:
@@ -113,6 +159,12 @@ class ScrivenerProject:
 
         tree = ET.parse(scrivx_path)
         root = tree.getroot()
+        if (root.attrib.get("MobileStub") or "").strip().lower() == "yes":
+            dev = (root.attrib.get("Device") or "iOS/iPad").strip()
+            raise ValueError(
+                f"This Scrivener project is an unconverted mobile stub (Device='{dev}'). "
+                "Open and save it once in Scrivener desktop before editing it in Editorial."
+            )
         version = (root.attrib.get("Version") or "").strip()
         if version and not version.startswith("2."):
             raise ValueError(
@@ -152,7 +204,7 @@ class ScrivenerProject:
                 if inc_el is not None and (inc_el.text or "").strip().lower() in ("no", "false", "0"):
                     inc = False
 
-            cand_rtf = os.path.join(data_root, uid, "content.rtf") if uid else None
+            cand_rtf = _safe_data_rtf_path(data_root, uid)
             rtf_path = cand_rtf if (cand_rtf and os.path.isfile(cand_rtf)) else None
             wc = indexed_words.get(uid, 0)
             preview_source = indexed_texts.get(uid, "")
@@ -248,6 +300,7 @@ class ScrivenerProject:
                 disk_paras = [ParagraphLoadData(text="")]
             self._sessions[uuid] = sess
             self._baselines[uuid] = _scene_signature(disk_paras)
+            self._disk_stats[uuid] = _stat_sig(item.rtf_path)
             if uuid not in self._draft_scenes:
                 item.word_count = sum(len(p.text.split()) for p in disk_paras)
                 return disk_paras
@@ -285,10 +338,34 @@ class ScrivenerProject:
                 self._draft_scenes[uid] = copy.deepcopy(paras)
         return set(self._draft_scenes.keys())
 
+    def find_externally_modified_scenes(
+        self,
+        scene_updates: dict[str, list[ParagraphLoadData]] | None = None,
+    ) -> list[str]:
+        """Return dirty scene UUIDs whose on-disk content.rtf changed since Editorial loaded/saved them."""
+        candidate_uids: set[str] = set(self._draft_scenes.keys())
+        if scene_updates:
+            for uid, paras in scene_updates.items():
+                if uid in self._baselines and _scene_signature(paras) != self._baselines[uid]:
+                    candidate_uids.add(uid)
+        conflicts: list[str] = []
+        for uid in sorted(candidate_uids):
+            if uid not in self._disk_stats:
+                continue
+            item = self.items_by_uuid.get(uid)
+            if item is None:
+                continue
+            cur_stat = _stat_sig(item.rtf_path)
+            if cur_stat != self._disk_stats[uid]:
+                conflicts.append(uid)
+        return conflicts
+
     def save_scenes(
         self,
         scene_updates: dict[str, list[ParagraphLoadData]] | None = None,
         backup_dir: str | None = None,
+        *,
+        force_overwrite: bool = False,
     ) -> list[str]:
         """Save all modified scenes (staged + current updates) atomically and sync search.indexes."""
         if self.is_locked():
@@ -299,6 +376,15 @@ class ScrivenerProject:
 
         if scene_updates:
             self.stage_scenes(scene_updates)
+
+        if not force_overwrite:
+            conflicts = self.find_externally_modified_scenes()
+            if conflicts:
+                titles = [
+                    self.items_by_uuid[u].title if u in self.items_by_uuid else u
+                    for u in conflicts
+                ]
+                raise ScrivenerConflictError(conflicts, titles)
 
         saved_uuids: list[str] = []
         plain_texts_for_index: dict[str, str] = {}
@@ -316,15 +402,23 @@ class ScrivenerProject:
                 self._draft_scenes.pop(uid, None)
                 continue
 
-            target_rtf = item.rtf_path or os.path.join(data_root, uid, "content.rtf")
+            target_rtf = item.rtf_path or _safe_data_rtf_path(data_root, uid)
+            if not target_rtf:
+                continue
             os.makedirs(os.path.dirname(target_rtf), exist_ok=True)
             sess = self._sessions.get(uid) or RtfSession(source_path=target_rtf if os.path.isfile(target_rtf) else None)
-            proj_backup_dir = os.path.join(backup_dir, self.project_name) if backup_dir else None
+            proj_backup_dir = os.path.join(backup_dir, self.project_name, uid) if backup_dir else None
             sess.save(target_rtf, paras, backup_dir=proj_backup_dir, scrivener_mode=True)
+            if proj_backup_dir:
+                comments_src = os.path.join(os.path.dirname(target_rtf), "content.comments")
+                if os.path.isfile(comments_src):
+                    from docx_subsystem import _backup_original_file
+                    _backup_original_file(comments_src, proj_backup_dir)
 
             item.rtf_path = target_rtf
             self._sessions[uid] = sess
             self._baselines[uid] = new_sig
+            self._disk_stats[uid] = _stat_sig(target_rtf)
             self._draft_scenes.pop(uid, None)
             plain_txt = "\n".join(p.text for p in paras)
             item.word_count = len(plain_txt.split())
@@ -416,7 +510,9 @@ class ScrivenerProject:
                 item = self.items_by_uuid.get(uid)
                 if item is None:
                     continue
-                target_rtf = os.path.join(stage_data_root, uid, "content.rtf")
+                target_rtf = _safe_data_rtf_path(stage_data_root, uid)
+                if not target_rtf:
+                    continue
                 os.makedirs(os.path.dirname(target_rtf), exist_ok=True)
                 orig_sess = self._sessions.get(uid)
                 sess = copy.deepcopy(orig_sess) if orig_sess is not None else RtfSession(
@@ -448,7 +544,18 @@ class ScrivenerProject:
                     os.replace(old_backup_dir, dest_abs)
                 raise
             if old_backup_dir and os.path.exists(old_backup_dir):
-                shutil.rmtree(old_backup_dir, ignore_errors=True)
+                if backup_dir:
+                    try:
+                        os.makedirs(backup_dir, exist_ok=True)
+                        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        b_dest = os.path.join(backup_dir, f"{new_proj_name}_{stamp}.scriv.bak")
+                        if os.path.exists(b_dest):
+                            shutil.rmtree(b_dest, ignore_errors=True)
+                        shutil.move(old_backup_dir, b_dest)
+                    except Exception:
+                        shutil.rmtree(old_backup_dir, ignore_errors=True)
+                else:
+                    shutil.rmtree(old_backup_dir, ignore_errors=True)
         except Exception:
             if os.path.exists(stage_dir):
                 shutil.rmtree(stage_dir, ignore_errors=True)
@@ -467,10 +574,13 @@ class ScrivenerProject:
                 item.rtf_path = cand
             if uid in self._sessions:
                 self._sessions[uid].source_path = cand if os.path.isfile(cand) else self._sessions[uid].source_path
+            if uid in self._disk_stats:
+                self._disk_stats[uid] = _stat_sig(item.rtf_path)
         for uid, sess in staged_sessions.items():
             new_rtf = os.path.join(new_data_root, uid, "content.rtf")
             sess.source_path = new_rtf
             self._sessions[uid] = sess
+            self._disk_stats[uid] = _stat_sig(new_rtf)
             self._baselines[uid] = staged_sigs[uid]
             item = self.items_by_uuid.get(uid)
             if item is not None:
@@ -501,10 +611,13 @@ class ScrivenerProject:
                 did = (doc_el.attrib.get("ID") or "").strip()
                 if did:
                     docs_by_id[did] = doc_el
+            docs_container = root.find("Documents")
+            if docs_container is None:
+                docs_container = root
             for uid, plain in updated_texts.items():
                 doc_el = docs_by_id.get(uid)
                 if doc_el is None:
-                    doc_el = ET.SubElement(root, "Document", {"ID": uid})
+                    doc_el = ET.SubElement(docs_container, "Document", {"ID": uid})
                     item = self.items_by_uuid.get(uid)
                     if item and not item.is_untitled:
                         t_el = ET.SubElement(doc_el, "Title")

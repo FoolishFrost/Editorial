@@ -21,6 +21,7 @@ class ModeIgnoreSubsystem:
             "emotion_catcher": set(),
             "dialogue_tags": set(),
             "passive_voice": set(),
+            "crutch_words": set(),
         }
         self.load_ignores()
 

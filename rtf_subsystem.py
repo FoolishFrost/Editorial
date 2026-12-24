@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
@@ -54,8 +55,6 @@ _SKIP_DESTINATIONS: frozenset[str] = frozenset(
         "footerl",
         "footerr",
         "footerf",
-        "listtable",
-        "listoverridetable",
         "revtbl",
         "rsidtbl",
         "generator",
@@ -70,6 +69,7 @@ _SKIP_DESTINATIONS: frozenset[str] = frozenset(
         "cocoartf",
         "bkmkstart",
         "bkmkend",
+        "nisusfilename",
     }
 )
 
@@ -219,15 +219,29 @@ def update_scriv_annot_text(raw_group: str, new_text: str) -> str:
 
 
 def _nearest_highlight_tag(rgb: tuple[int, int, int]) -> str:
+    """Classify an RGB highlight color by saturation + hue so pastel Scrivener/Word highlighters
+    (e.g. Scrivener default yellow #FFFA91) never collapse to doc_hl_gray (SCRIV-BUG-A)."""
     r, g, b = rgb
-    best_tag = "doc_hl_yellow"
-    best_dist = 10**9
-    for tag, (hr, hg, hb) in _HL_RGB_MAP.items():
-        d = (r - hr) ** 2 + (g - hg) ** 2 + (b - hb) ** 2
-        if d < best_dist:
-            best_dist = d
-            best_tag = tag
-    return best_tag
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    delta = mx - mn
+    # Only truly achromatic / low-saturation shades map to gray
+    if delta < 35:
+        return "doc_hl_gray"
+    # Compute HSV hue angle in degrees [0, 360)
+    if mx == r:
+        hue = (60.0 * ((g - b) / delta)) % 360.0
+    elif mx == g:
+        hue = (60.0 * ((b - r) / delta) + 120.0) % 360.0
+    else:
+        hue = (60.0 * ((r - g) / delta) + 240.0) % 360.0
+    if 15.0 <= hue < 85.0:
+        return "doc_hl_yellow"
+    if 85.0 <= hue < 160.0:
+        return "doc_hl_green"
+    if 160.0 <= hue < 260.0:
+        return "doc_hl_cyan"
+    return "doc_hl_pink"
 
 
 def _hex_to_rgb(hex_rgb: str) -> tuple[int, int, int]:
@@ -240,12 +254,60 @@ def _hex_to_rgb(hex_rgb: str) -> tuple[int, int, int]:
         return (0, 0, 0)
 
 
+_POSTSCRIPT_FONT_MAP: dict[str, str] = {
+    "couriernewpsmt": "Courier New",
+    "couriernew": "Courier New",
+    "timesnewromanpsmt": "Times New Roman",
+    "timesnewroman": "Times New Roman",
+    "arialmt": "Arial",
+    "sitkatext": "Sitka Text",
+    "sitkasmall": "Sitka Small",
+    "sitkasubheading": "Sitka Subheading",
+    "sitkaheading": "Sitka Heading",
+    "sitkadisplay": "Sitka Display",
+    "sitkabanner": "Sitka Banner",
+    "segoeui": "Segoe UI",
+    "helveticaneue": "Helvetica Neue",
+    "bookantiqua": "Book Antiqua",
+    "palatinolinotype": "Palatino Linotype",
+    "lucidagrande": "Lucida Grande",
+    "lucidasans": "Lucida Sans",
+    "comicsansms": "Comic Sans MS",
+    "trebuchetms": "Trebuchet MS",
+    "centurygothic": "Century Gothic",
+}
+
+_PS_STYLE_SUFFIX_RE = re.compile(
+    r"(?:-?(?:BoldItalic|BoldOblique|BoldMT|ItalicMT|BoldItalicMT|Regular|Roman|Bold|Italic|Oblique|Light|Medium|Semibold|Black))+$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_rtf_font_name(raw_name: str) -> str:
+    """Normalize Scrivener 3 / Qt PostScript font names back to clean family names (SCRIV-BUG-B)."""
+    name = raw_name.strip()
+    if not name:
+        return name
+    low_compact = re.sub(r"[\s_-]+", "", name).lower()
+    if low_compact in _POSTSCRIPT_FONT_MAP:
+        return _POSTSCRIPT_FONT_MAP[low_compact]
+    # Strip PostScript style/MT suffixes (e.g. "Georgia-BoldItalic" -> "Georgia", "TimesNewRomanPS-BoldMT" -> "Times New Roman")
+    stripped = _PS_STYLE_SUFFIX_RE.sub("", name).strip()
+    stripped = re.sub(r"(?:PSMT|PS|MT)$", "", stripped).strip("-_ ")
+    if stripped:
+        low_s = re.sub(r"[\s_-]+", "", stripped).lower()
+        if low_s in _POSTSCRIPT_FONT_MAP:
+            return _POSTSCRIPT_FONT_MAP[low_s]
+        return stripped
+    return name
+
+
 def _parse_fonttbl(group_text: str) -> dict[int, str]:
     fonts: dict[int, str] = {}
     for fnum, rest in re.findall(r"\\f(\d+)([^{};]*);", group_text):
         cleaned = re.sub(r"\\[a-zA-Z]+-?\d*\s?", "", rest).strip()
         if cleaned:
-            fonts[int(fnum)] = cleaned
+            fonts[int(fnum)] = _normalize_rtf_font_name(cleaned)
     return fonts
 
 
@@ -324,6 +386,214 @@ def _extract_balanced_group(src: str, start_brace: int) -> tuple[str, int]:
                 return src[start_brace + 1 : i], i + 1
         i += 1
     return src[start_brace + 1 :], n
+
+
+_RTF_REF_CTRL_RE = re.compile(r"\\(f|af|cf|cb|highlight)(\d+)(?![a-zA-Z0-9])")
+
+
+def _build_rtf_ref_meta(
+    raw_snippet: str,
+    font_table: dict[int, str],
+    color_table: dict[int, tuple[int, int, int] | None],
+) -> str:
+    """Record referenced source font/color IDs as compact JSON for lossless remapping on save."""
+    if not raw_snippet:
+        return ""
+    f_map: dict[str, str] = {}
+    c_map: dict[str, list[int]] = {}
+    for kind, num_s in _RTF_REF_CTRL_RE.findall(raw_snippet):
+        num = int(num_s)
+        if kind in ("f", "af"):
+            if num in font_table and num_s not in f_map:
+                f_map[num_s] = font_table[num]
+        else:
+            rgb = color_table.get(num)
+            if rgb is not None and num_s not in c_map:
+                c_map[num_s] = [int(rgb[0]), int(rgb[1]), int(rgb[2])]
+    if not f_map and not c_map:
+        return ""
+    payload: dict[str, Any] = {}
+    if f_map:
+        payload["f"] = f_map
+    if c_map:
+        payload["c"] = c_map
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def _preregister_rtf_ref_meta(meta_json: str, reg_font, reg_color) -> None:
+    if not meta_json or not meta_json.startswith("{"):
+        return
+    try:
+        data = json.loads(meta_json)
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    for fam in (data.get("f") or {}).values():
+        if isinstance(fam, str) and fam:
+            reg_font(fam)
+    for rgb in (data.get("c") or {}).values():
+        if isinstance(rgb, list) and len(rgb) == 3:
+            reg_color((int(rgb[0]), int(rgb[1]), int(rgb[2])))
+
+
+def _remap_rtf_snippet_refs(raw_snippet: str, meta_json: str, reg_font, reg_color) -> str:
+    """Remap \\fN, \\afN, \\cfN, \\cbN, \\highlightN inside a preserved raw RTF snippet."""
+    if not raw_snippet or not meta_json or not meta_json.startswith("{"):
+        return raw_snippet
+    try:
+        data = json.loads(meta_json)
+    except Exception:
+        return raw_snippet
+    if not isinstance(data, dict):
+        return raw_snippet
+    f_map = data.get("f") or {}
+    c_map = data.get("c") or {}
+    if not f_map and not c_map:
+        return raw_snippet
+
+    def _repl(m: re.Match) -> str:
+        kind, num_s = m.group(1), m.group(2)
+        if kind in ("f", "af"):
+            fam = f_map.get(num_s)
+            if isinstance(fam, str) and fam:
+                return f"\\{kind}{reg_font(fam)}"
+        else:
+            rgb = c_map.get(num_s)
+            if isinstance(rgb, list) and len(rgb) == 3:
+                return f"\\{kind}{reg_color((int(rgb[0]), int(rgb[1]), int(rgb[2])))}"
+        return m.group(0)
+
+    return _RTF_REF_CTRL_RE.sub(_repl, raw_snippet)
+
+
+def _extract_rtf_table_block(raw_rtf: str, start_idx: int) -> tuple[str, int, int, int]:
+    """Extract one or more consecutive RTF table rows (\\trowd ... \\row) verbatim.
+
+    Returns (raw_table_rtf, next_index, row_count, max_col_count).
+    """
+    n = len(raw_rtf)
+    i = start_idx
+    rel_depth = 0
+    row_count = 0
+    max_cols = 0
+    cur_row_cells = 0
+    last_row_end = start_idx
+
+    while i < n:
+        ch = raw_rtf[i]
+        if ch == "{":
+            rel_depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            if rel_depth == 0:
+                break
+            rel_depth -= 1
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = raw_rtf[i + 1]
+            if nxt in ("\\", "{", "}", "~", "-", "_", "\r", "\n", "*"):
+                i += 2
+                continue
+            if nxt == "'":
+                i += 4
+                continue
+            m_cw = re.match(r"([a-zA-Z]+)(-?\d+)?", raw_rtf[i + 1 :])
+            if not m_cw:
+                i += 2
+                continue
+            cw = m_cw.group(1)
+            i = i + 1 + m_cw.end()
+            if i < n and raw_rtf[i] == " ":
+                i += 1
+            if cw == "cell":
+                cur_row_cells += 1
+            elif cw == "row":
+                row_count += 1
+                if cur_row_cells > max_cols:
+                    max_cols = cur_row_cells
+                cur_row_cells = 0
+                # Close any row-trailer group opened inside this row (e.g. \cell{\trowd...\row})
+                while rel_depth > 0 and i < n:
+                    if raw_rtf[i] == "\\":
+                        i += 2
+                        continue
+                    if raw_rtf[i] == "{":
+                        rel_depth += 1
+                    elif raw_rtf[i] == "}":
+                        rel_depth -= 1
+                    i += 1
+                # Consume an optional immediately-following \pard reset
+                j = i
+                while j < n and raw_rtf[j] in " \t":
+                    j += 1
+                if raw_rtf[j : j + 5] == "\\pard" and (j + 5 >= n or not raw_rtf[j + 5].isalpha()):
+                    j += 5
+                    if j < n and raw_rtf[j] == " ":
+                        j += 1
+                    i = j
+                last_row_end = i
+                # Peek ahead: if another consecutive \trowd starts immediately, merge into the same table token
+                k = i
+                while k < n and raw_rtf[k] in " \t\r\n":
+                    k += 1
+                if raw_rtf[k : k + 6] == "\\trowd" and (k + 6 >= n or not raw_rtf[k + 6].isalpha()):
+                    i = k
+                    continue
+                break
+            continue
+        i += 1
+
+    if row_count == 0 or last_row_end <= start_idx:
+        return "", start_idx, 0, 0
+    return raw_rtf[start_idx:last_row_end], last_row_end, row_count, max_cols
+
+
+def extract_rtf_table_preview(raw_table_rtf: str, max_rows: int = 12) -> str:
+    """Render a compact, read-only plain-text preview of a preserved RTF table token."""
+    if not raw_table_rtf:
+        return "(Empty RTF table)"
+    row_chunks = re.split(r"\\row(?![a-zA-Z])", raw_table_rtf)
+    preview_lines: list[str] = []
+    for r_chunk in row_chunks:
+        if "\\cell" not in r_chunk:
+            continue
+        cells_raw = re.split(r"\\cell(?![a-zA-Z])", r_chunk)
+        cell_texts: list[str] = []
+        for c_raw in cells_raw[:-1]:
+            # Strip leading \trowd...\cellx... setup before first \pard / \intbl
+            idx_intbl = c_raw.find("\\intbl")
+            body = c_raw[idx_intbl:] if idx_intbl != -1 else c_raw
+            try:
+                paras = parse_rtf_to_paragraphs("{\\rtf1\\ansi " + body + "}")
+                txt = " / ".join(p.text.strip() for p in paras if p.text.strip())
+            except Exception:
+                txt = re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", body).strip()
+            cell_texts.append(txt or "—")
+        if cell_texts:
+            preview_lines.append(" | ".join(cell_texts))
+        if len(preview_lines) >= max_rows:
+            break
+    if not preview_lines:
+        return "(RTF table preserved verbatim)"
+    if len(row_chunks) - 1 > max_rows:
+        preview_lines.append(f"… ({len(row_chunks) - 1 - max_rows} more row(s))")
+    return "\n".join(preview_lines)
+
+
+def _extract_listtext_marker(inner_group: str) -> str:
+    """Extract a clean visible bullet/number marker from a {\\listtext ...} RTF group."""
+    body = re.sub(r"^\\(?:\\\*)?listtext\b\s*", "", inner_group.strip())
+    try:
+        paras = parse_rtf_to_paragraphs("{\\rtf1\\ansi " + body + "}")
+        txt = "".join(p.text for p in paras).replace("\t", " ").strip()
+    except Exception:
+        txt = re.sub(r"\\[a-zA-Z]+-?\d*\s?|[{}]", "", body).replace("\t", " ").strip()
+    return txt or "\u2022"
 
 
 # Scrivener 3 inline style/heading markers embedded inside content.rtf text:
@@ -436,16 +706,46 @@ def parse_rtf_to_paragraphs(
     cur_align: str | None = None
     cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
     cur_sl_twips = cur_sl_mult = 0
+    cur_ls: int | None = None
+    cur_ilvl: int = 0
+    cur_listtext_raw: str | None = None
+    cur_listtext_marker: str = ""
+    doc_rtf_headers: list[tuple[str, str]] = []
     fn_counter = 0
 
     def _flush_paragraph() -> None:
         nonlocal cur_chars, cur_spans, cur_notes, cur_inline_objs, cur_align
         nonlocal cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
         nonlocal cur_sl_twips, cur_sl_mult
+        nonlocal cur_listtext_raw, cur_listtext_marker
         nonlocal open_atn_starts, last_atn_range
         txt = "".join(cur_chars)
+        inlines_copy = list(cur_inline_objs)
+        p_list_marker = ""
+        p_list_level = 0
+        if cur_ls is not None or cur_listtext_raw is not None:
+            lp_bits: list[str] = []
+            if cur_ls is not None:
+                lp_bits.append(f"\\ls{cur_ls}")
+            if cur_ilvl:
+                lp_bits.append(f"\\ilvl{cur_ilvl}")
+            if cur_listtext_raw:
+                lp_bits.append(cur_listtext_raw)
+            raw_lp = "".join(lp_bits)
+            inlines_copy.insert(
+                0,
+                InlineObjectMarker(
+                    offset=0,
+                    kind="rtf_list_prefix",
+                    label="",
+                    detail=raw_lp,
+                    ref_id=_build_rtf_ref_meta(raw_lp, font_table, color_table),
+                ),
+            )
+            p_list_marker = cur_listtext_marker or "\u2022"
+            p_list_level = cur_ilvl
         txt, adj_spans, adj_notes, adj_inlines, h_lvl = _strip_scriv_inline_tags(
-            txt, cur_spans, cur_notes, list(cur_inline_objs)
+            txt, cur_spans, cur_notes, inlines_copy
         )
         norm = _normalize_spans(adj_spans, len(txt))
         paragraphs.append(
@@ -461,6 +761,8 @@ def parse_rtf_to_paragraphs(
                 indent_first_px=cur_fi_px,
                 spacing_before_px=cur_sb_px,
                 spacing_after_px=cur_sa_px,
+                list_marker=p_list_marker,
+                list_level=p_list_level,
                 line_spacing_twips=cur_sl_twips,
                 line_spacing_mult=cur_sl_mult,
             )
@@ -469,6 +771,8 @@ def parse_rtf_to_paragraphs(
         cur_spans = []
         cur_notes = []
         cur_inline_objs = []
+        cur_listtext_raw = None
+        cur_listtext_marker = ""
         open_atn_starts = {}
         last_atn_range = None
         active_scriv_cmt_stack.clear()
@@ -476,10 +780,14 @@ def parse_rtf_to_paragraphs(
 
     def _reset_para_props() -> None:
         nonlocal cur_align, cur_li_px, cur_ri_px, cur_fi_px, cur_sb_px, cur_sa_px
-        nonlocal cur_sl_twips, cur_sl_mult
+        nonlocal cur_sl_twips, cur_sl_mult, cur_ls, cur_ilvl, cur_listtext_raw, cur_listtext_marker
         cur_align = None
         cur_li_px = cur_ri_px = cur_fi_px = cur_sb_px = cur_sa_px = 0
         cur_sl_twips = cur_sl_mult = 0
+        cur_ls = None
+        cur_ilvl = 0
+        cur_listtext_raw = None
+        cur_listtext_marker = ""
 
     def _emit_text(ch_str: str, st: _RtfState) -> None:
         if not ch_str or st.skip:
@@ -523,6 +831,7 @@ def parse_rtf_to_paragraphs(
     n = len(raw_rtf)
     skip_chars_after_u = 0
     saw_trailing_par = False
+    pending_high_surrogate: int | None = None
 
     while i < n:
         ch = raw_rtf[i]
@@ -596,20 +905,52 @@ def parse_rtf_to_paragraphs(
                         last_atn_author = "Editorial"
                         i = next_i
                         continue
+                    if star_dest in ("listtable", "listoverridetable"):
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        raw_grp = "{" + inner + "}"
+                        doc_rtf_headers.append(
+                            (raw_grp, _build_rtf_ref_meta(raw_grp, font_table, color_table))
+                        )
+                        i = next_i
+                        continue
+                    if star_dest == "listtext":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        cur_listtext_raw = "{" + inner + "}"
+                        cur_listtext_marker = _extract_listtext_marker(inner)
+                        i = next_i
+                        continue
                     if star_dest in _PRESERVE_RAW_GROUPS or star_dest.lower().startswith("scrv_"):
                         p_kind, p_label = _PRESERVE_RAW_GROUPS.get(star_dest, ("object", "Scrivener Marker"))
                         inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        raw_grp = "{" + inner + "}"
+                        meta_ref = "" if p_kind == "image" else _build_rtf_ref_meta(raw_grp, font_table, color_table)
                         cur_inline_objs.append(
                             InlineObjectMarker(
                                 offset=len(cur_chars),
                                 kind=p_kind,
                                 label=p_label,
-                                detail="{" + inner + "}",
+                                detail=raw_grp,
+                                ref_id=meta_ref,
                             )
                         )
                         i = next_i
                         continue
-                    _, i = _extract_balanced_group(raw_rtf, i)
+                    if star_dest in _SKIP_DESTINATIONS or not star_dest:
+                        _, i = _extract_balanced_group(raw_rtf, i)
+                        continue
+                    # Preserve unknown inline {\*\...} destinations verbatim as opaque tokens
+                    inner, next_i = _extract_balanced_group(raw_rtf, i)
+                    raw_grp = "{" + inner + "}"
+                    cur_inline_objs.append(
+                        InlineObjectMarker(
+                            offset=len(cur_chars),
+                            kind="rtf_raw",
+                            label="",
+                            detail=raw_grp,
+                            ref_id=_build_rtf_ref_meta(raw_grp, font_table, color_table),
+                        )
+                    )
+                    i = next_i
                     continue
                 m_dest = re.match(r"\\([a-zA-Z_]+)", raw_rtf[j:])
                 if m_dest:
@@ -621,6 +962,20 @@ def parse_rtf_to_paragraphs(
                     if dest == "colortbl":
                         inner, i = _extract_balanced_group(raw_rtf, i)
                         color_table.update(_parse_colortbl(inner))
+                        continue
+                    if dest in ("listtable", "listoverridetable"):
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        raw_grp = "{" + inner + "}"
+                        doc_rtf_headers.append(
+                            (raw_grp, _build_rtf_ref_meta(raw_grp, font_table, color_table))
+                        )
+                        i = next_i
+                        continue
+                    if dest == "listtext":
+                        inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        cur_listtext_raw = "{" + inner + "}"
+                        cur_listtext_marker = _extract_listtext_marker(inner)
+                        i = next_i
                         continue
                     if dest == "footnote":
                         inner, i = _extract_balanced_group(raw_rtf, i)
@@ -640,12 +995,15 @@ def parse_rtf_to_paragraphs(
                     if dest in _PRESERVE_RAW_GROUPS:
                         p_kind, p_label = _PRESERVE_RAW_GROUPS[dest]
                         inner, next_i = _extract_balanced_group(raw_rtf, i)
+                        raw_grp = "{" + inner + "}"
+                        meta_ref = "" if p_kind == "image" else _build_rtf_ref_meta(raw_grp, font_table, color_table)
                         cur_inline_objs.append(
                             InlineObjectMarker(
                                 offset=len(cur_chars),
                                 kind=p_kind,
                                 label=p_label,
-                                detail="{" + inner + "}",
+                                detail=raw_grp,
+                                ref_id=meta_ref,
                             )
                         )
                         i = next_i
@@ -693,7 +1051,7 @@ def parse_rtf_to_paragraphs(
                 _, link_url, link_start = active_web_link_stack.pop()
                 link_end = len(cur_chars)
                 if link_end > link_start:
-                    cur_spans.append((link_start, link_end, encode_hyperlink_tag(link_url, None)))
+                    cur_spans.append((link_start, link_end, encode_hyperlink_tag(link_url, None, url=link_url)))
             i += 1
             continue
 
@@ -702,6 +1060,7 @@ def parse_rtf_to_paragraphs(
             continue
 
         if ch == "\\":
+            ctrl_start = i
             i += 1
             if i >= n:
                 break
@@ -764,13 +1123,25 @@ def parse_rtf_to_paragraphs(
             if state.skip:
                 continue
 
-            # Handle Unicode \uN
+            # Handle Unicode \uN (recombine UTF-16 surrogate pairs so astral chars like emoji stay valid UTF-8, BUG-31)
             if word == "u" and param is not None:
                 codepoint = param if param >= 0 else param + 65536
-                try:
-                    _emit_text(chr(codepoint), state)
-                except ValueError:
-                    pass
+                if 0xD800 <= codepoint <= 0xDBFF:
+                    pending_high_surrogate = codepoint
+                elif 0xDC00 <= codepoint <= 0xDFFF:
+                    if pending_high_surrogate is not None:
+                        combined = 0x10000 + ((pending_high_surrogate - 0xD800) << 10) + (codepoint - 0xDC00)
+                        pending_high_surrogate = None
+                        try:
+                            _emit_text(chr(combined), state)
+                        except ValueError:
+                            pass
+                else:
+                    pending_high_surrogate = None
+                    try:
+                        _emit_text(chr(codepoint), state)
+                    except ValueError:
+                        pass
                 skip_chars_after_u = state.uc
                 continue
             if word == "uc" and param is not None:
@@ -778,6 +1149,26 @@ def parse_rtf_to_paragraphs(
                 continue
 
             # Special characters & paragraph breaks
+            if word == "trowd" and len(stack) <= 2:
+                tbl_raw, tbl_next, n_rows, n_cols = _extract_rtf_table_block(raw_rtf, ctrl_start)
+                if tbl_raw:
+                    if cur_chars or cur_inline_objs:
+                        _flush_paragraph()
+                    _reset_para_props()
+                    tbl_lbl = f"Table ({n_rows}\u00d7{n_cols})" if (n_rows and n_cols) else "Table"
+                    cur_inline_objs.append(
+                        InlineObjectMarker(
+                            offset=0,
+                            kind="table",
+                            label=tbl_lbl,
+                            detail=tbl_raw,
+                            ref_id=_build_rtf_ref_meta(tbl_raw, font_table, color_table),
+                        )
+                    )
+                    _flush_paragraph()
+                    saw_trailing_par = False
+                    i = tbl_next
+                    continue
             if word == "par":
                 _flush_paragraph()
                 saw_trailing_par = True
@@ -791,7 +1182,11 @@ def parse_rtf_to_paragraphs(
                 continue
             if word == "line":
                 saw_trailing_par = False
-                _emit_text(" ", state)
+                lb_pos = len(cur_chars)
+                cur_chars.append(" ")
+                cur_inline_objs.append(
+                    InlineObjectMarker(offset=lb_pos, kind="line_break", label="", detail="\\line ")
+                )
                 continue
             if word == "emdash":
                 saw_trailing_par = False
@@ -900,6 +1295,10 @@ def parse_rtf_to_paragraphs(
                 cur_sl_twips = int(param)
             elif word == "slmult" and param is not None:
                 cur_sl_mult = int(param)
+            elif word == "ls" and param is not None:
+                cur_ls = int(param)
+            elif word == "ilvl" and param is not None:
+                cur_ilvl = max(0, int(param))
             continue
 
         # Literal character
@@ -913,7 +1312,29 @@ def parse_rtf_to_paragraphs(
 
     if cur_chars or cur_inline_objs or saw_trailing_par or not paragraphs:
         _flush_paragraph()
+    if doc_rtf_headers and paragraphs:
+        hdr_markers = [
+            InlineObjectMarker(offset=0, kind="rtf_header", label="", detail=raw_h, ref_id=meta_h)
+            for raw_h, meta_h in doc_rtf_headers
+        ]
+        paragraphs[0].inline_objects = hdr_markers + list(paragraphs[0].inline_objects)
     return paragraphs
+
+
+def _sanitize_raw_rtf_ascii(raw: str) -> str:
+    """Ensure raw preserved RTF payloads contain only strict ASCII bytes (BUG-06)."""
+    if raw.isascii():
+        return raw
+    out: list[str] = []
+    for ch in raw:
+        code = ord(ch)
+        if code <= 127:
+            out.append(ch)
+        elif code <= 255:
+            out.append(f"\\'{code:02x}")
+        else:
+            out.append(_escape_rtf_text(ch))
+    return "".join(out)
 
 
 def _escape_rtf_text(text: str) -> str:
@@ -1008,7 +1429,9 @@ def serialize_paragraphs_to_rtf(
             color_to_id[rgb] = len(colors)  # 1-based because colortbl entry 0 is ';' (auto)
         return color_to_id[rgb]
 
-    # Pre-register all fonts and colors used across all paragraphs
+    # Pre-register all fonts and colors used across all paragraphs and preserved RTF tokens
+    rtf_headers: list[tuple[str, str]] = []
+    seen_header_raws: set[str] = set()
     for p in paragraphs:
         for _, _, tag in p.spans:
             if tag.startswith(FONT_TAG_PREFIX):
@@ -1017,20 +1440,44 @@ def serialize_paragraphs_to_rtf(
                 _reg_color(_hex_to_rgb(decode_color_tag(tag)))
             elif tag in _HL_RGB_MAP:
                 _reg_color(_HL_RGB_MAP[tag])
+        for m in p.inline_objects:
+            if m.kind in ("rtf_header", "rtf_list_prefix", "table", "rtf_raw", "image", "object", "scriv_note"):
+                _preregister_rtf_ref_meta(m.ref_id or "", _reg_font, _reg_color)
+            if m.kind == "rtf_header" and m.detail:
+                if m.detail not in seen_header_raws:
+                    seen_header_raws.add(m.detail)
+                    rtf_headers.append((m.detail, m.ref_id or ""))
 
-    fonttbl_parts = [f"{{\\f{idx}\\fnil {fam};}}" for idx, fam in enumerate(fonts)]
+    fonttbl_parts = [f"{{\\f{idx}\\fnil {_escape_rtf_text(fam)};}}" for idx, fam in enumerate(fonts)]
     colortbl_parts = [";"] + [f"\\red{r}\\green{g}\\blue{b};" for r, g, b in colors]
 
     lines: list[str] = [
         "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1",
         "{\\fonttbl" + "".join(fonttbl_parts) + "}",
         "{\\colortbl" + "".join(colortbl_parts) + "}",
-        "\\viewkind4\\pard\\f0\\fs24",
     ]
+    for raw_hdr, meta_hdr in rtf_headers:
+        remapped_hdr = _remap_rtf_snippet_refs(raw_hdr, meta_hdr, _reg_font, _reg_color)
+        lines.append(_sanitize_raw_rtf_ascii(remapped_hdr))
+    lines.append("\\viewkind4\\pard\\f0\\fs24")
 
     align_map = {"left": "\\ql", "center": "\\qc", "right": "\\qr", "justify": "\\qj"}
     note_seq = 0
     for idx, p in enumerate(paragraphs):
+        table_markers = [m for m in p.inline_objects if m.kind == "table" and m.detail]
+        other_body_markers = [
+            m for m in p.inline_objects if m.kind not in ("table", "rtf_header", "rtf_list_prefix")
+        ]
+        # Standalone preserved RTF table paragraph: emit raw table verbatim without wrapping in \pard...\par
+        if table_markers and not p.text and not p.notes and not other_body_markers:
+            for tm in table_markers:
+                remapped_tbl = _remap_rtf_snippet_refs(tm.detail, tm.ref_id or "", _reg_font, _reg_color)
+                clean_tbl = _sanitize_raw_rtf_ascii(remapped_tbl).rstrip()
+                if not clean_tbl.endswith("\\pard"):
+                    clean_tbl += "\\pard"
+                lines.append(clean_tbl)
+            continue
+
         p_ctrl = ["\\pard"]
         if p.align in align_map:
             p_ctrl.append(align_map[p.align])
@@ -1048,9 +1495,14 @@ def serialize_paragraphs_to_rtf(
             p_ctrl.append(f"\\sl{p.line_spacing_twips}")
             if p.line_spacing_mult:
                 p_ctrl.append(f"\\slmult{p.line_spacing_mult}")
+        for m in p.inline_objects:
+            if m.kind == "rtf_list_prefix" and m.detail:
+                remapped_lp = _remap_rtf_snippet_refs(m.detail, m.ref_id or "", _reg_font, _reg_color)
+                p_ctrl.append(_sanitize_raw_rtf_ascii(remapped_lp))
 
-        # Preserve inline footnotes, page breaks, verbatim RTF images/objects, and editable Editorial Notes
+        # Preserve inline footnotes, page breaks, line breaks, verbatim RTF images/objects/raw groups, and Editorial Notes
         inline_by_pos: dict[int, list[InlineObjectMarker]] = {}
+        line_break_space_positions: set[int] = set()
         note_starts_at: dict[int, list[int]] = {}
         note_ends_at: dict[int, list[tuple[int, DocxNote]]] = {}
         # For Scrivener Inspector Comments & Footnotes: map start/end offsets to {\field ... scrivcmt://<CID>}
@@ -1059,10 +1511,13 @@ def serialize_paragraphs_to_rtf(
         extra_cuts: list[int] = []
         fn_starts_seen: dict[str, int] = {}
         for m in p.inline_objects:
-            if m.kind in ("footnote", "page_break", "image", "object", "scriv_note", "scriv_tag"):
+            if m.kind in ("footnote", "page_break", "line_break", "image", "object", "scriv_note", "scriv_tag", "rtf_raw"):
                 pos = max(0, min(len(p.text), int(m.offset)))
                 inline_by_pos.setdefault(pos, []).append(m)
                 extra_cuts.append(pos)
+                if m.kind == "line_break" and pos < len(p.text) and p.text[pos] == " ":
+                    line_break_space_positions.add(pos)
+                    extra_cuts.append(pos + 1)
             elif use_scriv_comments and m.kind == "scriv_fn_start" and m.ref_id:
                 fn_starts_seen[m.ref_id] = max(0, min(len(p.text), int(m.offset)))
             elif use_scriv_comments and m.kind == "scriv_fn_end" and m.ref_id:
@@ -1127,10 +1582,13 @@ def serialize_paragraphs_to_rtf(
                     bits.append("{\\footnote " + _escape_rtf_text(m.detail or "") + "}")
                 elif m.kind == "page_break":
                     bits.append("\\page ")
+                elif m.kind == "line_break":
+                    bits.append("\\line ")
                 elif m.kind == "scriv_tag" and m.detail:
-                    bits.append(m.detail)
-                elif m.kind in ("image", "object", "scriv_note") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
-                    bits.append(m.detail)
+                    bits.append(_sanitize_raw_rtf_ascii(m.detail))
+                elif m.kind in ("image", "object", "scriv_note", "rtf_raw") and (m.detail or "").startswith("{") and (m.detail or "").endswith("}"):
+                    remapped = _remap_rtf_snippet_refs(m.detail, m.ref_id or "", _reg_font, _reg_color)
+                    bits.append(_sanitize_raw_rtf_ascii(remapped))
             for aid in note_starts_at.pop(pos, []):
                 bits.append(f"{{\\*\\atrfstart {aid}}}")
             opening_cid = scriv_field_starts.pop(pos, None)
@@ -1145,6 +1603,8 @@ def serialize_paragraphs_to_rtf(
             pre = _emit_inline_at(seg_start)
             if pre:
                 run_parts.append(pre)
+            if seg_start in line_break_space_positions and seg_text == " ":
+                continue
             r_ctrl: list[str] = []
             font_tag = next((t for t in tag_set if t.startswith(FONT_TAG_PREFIX)), None)
             if font_tag:
@@ -1185,7 +1645,8 @@ def serialize_paragraphs_to_rtf(
             run_body = ("{" + "".join(r_ctrl) + " " + escaped + "}") if r_ctrl else escaped
             hlink_tag = next((t for t in tag_set if t.startswith(HYPERLINK_TAG_PREFIX)), None)
             if hlink_tag and not open_scriv_fields:
-                h_url, _ = decode_hyperlink_tag(hlink_tag)
+                from docx_subsystem import decode_hyperlink_url
+                h_url = decode_hyperlink_url(hlink_tag)
                 if h_url:
                     esc_url = _escape_rtf_text(h_url)
                     run_body = f'{{\\field{{\\*\\fldinst HYPERLINK "{esc_url}"}}{{\\fldrslt {run_body}}}}}'
@@ -1207,8 +1668,17 @@ def serialize_paragraphs_to_rtf(
             open_scriv_fields.pop()
             run_parts.append("}}")
 
-        sep = "\\par" if idx < len(paragraphs) - 1 else ""
-        lines.append("".join(p_ctrl) + " " + "".join(run_parts) + sep)
+        sep = "\\par" if (idx < len(paragraphs) - 1 or table_markers) else ""
+        p_ctrl_str = "".join(p_ctrl)
+        ctrl_sep = "" if p_ctrl_str.endswith("}") else " "
+        lines.append(p_ctrl_str + ctrl_sep + "".join(run_parts) + sep)
+        # If user typed text alongside a preserved table pill, emit the table immediately after
+        for tm in table_markers:
+            remapped_tbl = _remap_rtf_snippet_refs(tm.detail, tm.ref_id or "", _reg_font, _reg_color)
+            clean_tbl = _sanitize_raw_rtf_ascii(remapped_tbl).rstrip()
+            if not clean_tbl.endswith("\\pard"):
+                clean_tbl += "\\pard"
+            lines.append(clean_tbl)
 
     lines.append("}")
     return "\n".join(lines)
@@ -1221,11 +1691,17 @@ def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData
     with open(tmp_path, "r", encoding="ascii", errors="replace") as fh:
         raw = fh.read()
     reopened = parse_rtf_to_paragraphs(raw)
-    # Strip a single trailing empty paragraph only if Word/external RTF ended with \par}
-    if len(reopened) != len(expected_paragraphs):
+    # Count any inline tables split out of non-empty paragraphs
+    extra_split_tables = sum(
+        len([m for m in p.inline_objects if m.kind == "table" and m.detail])
+        for p in expected_paragraphs
+        if p.text or p.notes or any(m.kind not in ("table", "rtf_header", "rtf_list_prefix") for m in p.inline_objects)
+    )
+    expected_count = len(expected_paragraphs) + extra_split_tables
+    if len(reopened) != expected_count:
         raise IOError(
             f"Verification failed: RTF paragraph count mismatch "
-            f"(expected {len(expected_paragraphs)}, got {len(reopened)})."
+            f"(expected {expected_count}, got {len(reopened)})."
         )
     expected_non_ws = sum(len("".join(p.text.split())) for p in expected_paragraphs)
     actual_non_ws = sum(len("".join(p.text.split())) for p in reopened)
@@ -1233,6 +1709,17 @@ def _verify_saved_rtf(tmp_path: str, expected_paragraphs: list[ParagraphLoadData
         raise IOError(
             f"Verification failed: RTF text integrity mismatch "
             f"(expected {expected_non_ws} chars, got {actual_non_ws})."
+        )
+    expected_tables = sum(
+        1 for p in expected_paragraphs for m in p.inline_objects if m.kind == "table" and m.detail
+    )
+    actual_tables = sum(
+        1 for p in reopened for m in p.inline_objects if m.kind == "table" and m.detail
+    )
+    if actual_tables != expected_tables:
+        raise IOError(
+            f"Verification failed: RTF table count mismatch "
+            f"(expected {expected_tables}, got {actual_tables})."
         )
 
 

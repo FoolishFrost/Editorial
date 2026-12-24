@@ -44,7 +44,7 @@
   {
     "id": "theyre_noun",
     "trigger": "they're",
-    "pattern": "\\b(?P<target>they're)\\s+(?:own|car|house|home|dog|cat|idea|problem|job|book|books|eyes|faces|heads|hands|hearts|minds|lives|voices|weapons|swords|horses|clothes|bags|coats|rooms|doors|names|fault|turn|way|place|plan|plans|secret|secrets|money|time|work)\\b",
+    "pattern": "\\b(?P<target>they're)\\s+(?:own|car|house|dog|cat|idea|problem|job|book|books|eyes|faces|heads|hands|hearts|minds|lives|voices|weapons|swords|horses|clothes|bags|coats|rooms|doors|names|fault|turn|way|place|plan|plans|secret|secrets|money|time|work)\\b",
     "suggest": "their",
     "explanation": "'their' is possessive; 'they're' is a contraction of 'they are'."
   },
@@ -86,7 +86,7 @@
   {
     "id": "to_too_quantity",
     "trigger": "to",
-    "pattern": "\\b(?P<target>to)\\s+(?:much|many|few|little|late|early|soon|fast|far|loud|dark|bright|cold|hot|heavy|tired|weak|strong|old|young|busy|scared|afraid|angry|sad|happy|proud|stubborn|smart|clever|good|bad|easy|hard|difficult|dangerous|risky|expensive|cheap|big|small|tall|short|long|wide|deep|steep|sharp|obvious|true|real)\\b(?=\\s*(?:for|to|of|in|on|at|with|by|that|and|but|or|so|because|[,.!?;:\\-\u2014\\)]|$))",
+    "pattern": "\\b(?P<target>to)\\s+(?:much|many|few|little|late|early|soon|fast|far|loud|bright|heavy|tired|weak|strong|old|young|busy|scared|afraid|angry|sad|happy|proud|stubborn|smart|clever|easy|hard|difficult|dangerous|risky|expensive|cheap|tall|short|long|wide|deep|steep|sharp|obvious)\\b(?=\\s*(?:for|to|of|in|on|at|with|by|that|and|but|or|so|because|[,.!?;:\\-\u2014\\)]|$))",
     "suggest": "too",
     "explanation": "Use 'too' to mean 'excessively' or 'also' (e.g., 'too much', 'too late'); 'to' is a preposition or infinitive marker."
   },
@@ -100,7 +100,7 @@
   {
     "id": "then_comparative",
     "trigger": "then",
-    "pattern": "\\b(?:more|less|better|worse|bigger|smaller|faster|slower|rather|other|older|younger|stronger|weaker|taller|shorter|longer|higher|lower|louder|quieter|darker|brighter|colder|hotter|harder|softer|closer|farther|further|earlier|later|easier|deeper|wider|narrower|heavier|lighter|sharper|smarter|braver|richer|poorer|safer|quieter|quicker)\\s+(?P<target>then)\\b",
+    "pattern": "\\b(?:more|less|better|worse|bigger|smaller|faster|slower|rather|other|older|younger|stronger|weaker|taller|shorter|longer|higher|lower|louder|quieter|darker|brighter|colder|hotter|harder|softer|closer|farther|further|earlier|later|easier|deeper|wider|narrower|heavier|lighter|sharper|smarter|braver|richer|poorer|safer|quicker)\\s+(?P<target>then)\\b(?=\\s+[a-z0-9'\"\\u201c])",
     "suggest": "than",
     "explanation": "Use 'than' for comparisons (e.g., 'more than'); 'then' indicates time or sequence."
   },
@@ -180,7 +180,7 @@
   {
     "id": "lay_for_lie",
     "trigger": "lay",
-    "pattern": "\\b(?:i|he|she|they|we|it)\\s+(?P<target>lays?)\\s+(?:down|there|here|back|still|quiet|flat|awake|asleep|on\\s+the|in\\s+the|beside|next\\s+to|against|across|along)\\b",
+    "pattern": "\\b(?:(?:he|she|it)\\s+(?P<target>lays)|(?:to|will|can|could|should|would|must|may|might|don't|doesn't|didn't)\\s+(?P<target>lay))\\s+(?:down|there|here|back|still|quiet|flat|awake|asleep|on\\s+the|in\\s+the|beside|next\\s+to|against|across|along)\\b",
     "suggest": "lie / lay (past of lie)",
     "forms": {
       "lay": "lie / lay (past of lie)",
@@ -223,7 +223,7 @@
   {
     "id": "lead_past_tense",
     "trigger": "lead",
-    "pattern": "\\b(?:he|she|they|we|i|it|the\\s+\\w+|a\\s+\\w+)\\s+(?P<target>lead)\\s+(?:the|a|an|his|her|their|our|my|your|us|them|him|her|me|it|everyone|all|both|each|every|no|some|many|most|few|several|those|these)\\b",
+    "pattern": "\\b(?:he|she|it)\\s+(?P<target>lead)\\s+(?:the|a|an|his|her|their|our|my|your|us|them|him|her|me|it|everyone|all|both|each|every|no|some|many|most|few|several|those|these)\\b",
     "suggest": "led",
     "explanation": "'led' is the past tense of 'lead' ('she led the group'). 'lead' is the present tense or the metal."
   },

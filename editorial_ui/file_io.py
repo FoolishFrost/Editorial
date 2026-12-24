@@ -190,9 +190,17 @@ class FileIOMixin:
                 )
         else:
             try:
-                with open(path, encoding="utf-8") as fh:
-                    content = fh.read()
-            except OSError as exc:
+                content = None
+                for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+                    try:
+                        with open(path, encoding=enc) as fh:
+                            content = fh.read()
+                        break
+                    except UnicodeDecodeError:
+                        continue
+                if content is None:
+                    raise UnicodeDecodeError("utf-8", b"", 0, 1, "Could not decode text file")
+            except (OSError, UnicodeDecodeError) as exc:
                 messagebox.showerror("Open Error", str(exc))
                 return
 
@@ -208,7 +216,9 @@ class FileIOMixin:
             if restore:
                 content = str(recovery["content"])
                 restored_from_autosave = True
-                rich_paragraphs = None  # recovered plain text supersedes loaded runs
+                from autosave_subsystem import deserialize_paragraphs_from_autosave
+                restored_rich = deserialize_paragraphs_from_autosave(recovery.get("paragraphs"))
+                rich_paragraphs = restored_rich if restored_rich is not None else None
             else:
                 self._autosave.clear_snapshot(path)
 
@@ -1095,8 +1105,16 @@ class FileIOMixin:
                         fh.write(content)
                     os.replace(tmp_path, path)
                 except OSError:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except OSError:
+                        pass
                     with open(path, "w", encoding="utf-8") as fh:
                         fh.write(content)
+                # Clear stale rich document sessions when saved as plain text/markdown (BUG-36)
+                self._docx_session = None
+                self._rtf_session = None
             self.text.edit_modified(False)
             self._update_title_dirty()
             if self.current_file is None:

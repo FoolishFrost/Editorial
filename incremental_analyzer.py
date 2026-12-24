@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 from typing import Any
 
@@ -64,16 +65,23 @@ def analyze_single_paragraph(
         return []
     cfg = opts or {}
     spans: list[tuple[str, int, int]] = []
+    ignore_sub = cfg.get("mode_ignore_subsystem")
+
+    def _apply_ignore(mode_key: str, raw_hits: list) -> list:
+        if ignore_sub is not None and raw_hits:
+            return ignore_sub.filter_hits(mode_key, line_text, raw_hits)
+        return raw_hits
 
     if mode == EDITOR_MODE_FILTER:
         from filter_analyzer import analyze_filter_words
 
-        for item in analyze_filter_words(
+        raw = analyze_filter_words(
             line_text,
-            pov_character_names=cfg.get("pov_names"),
+            pov_character_names=cfg.get("filter_pov_names", cfg.get("pov_names")),
             active_pov_pronouns=cfg.get("pov_pronouns"),
             ignore_dialogue=bool(cfg.get("filter_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("filter_words", raw):
             s, e = item[0], item[1]
             cat = item[2] if len(item) > 2 else "red"
             tag = "filter_purple" if cat == "purple" else "filter_red"
@@ -82,55 +90,63 @@ def analyze_single_paragraph(
     elif mode == EDITOR_MODE_WEAK:
         from filter_analyzer import analyze_weak_modifiers
 
-        for item in analyze_weak_modifiers(
+        raw = analyze_weak_modifiers(
             line_text,
+            pov_names=cfg.get("pov_names"),
             ignore_dialogue=bool(cfg.get("weak_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("weak_modifiers", raw):
             spans.append(("filter_orange", item[0], item[1]))
 
     elif mode == EDITOR_MODE_EMOTION:
         from filter_analyzer import analyze_emotion_words
 
-        for item in analyze_emotion_words(
+        raw = analyze_emotion_words(
             line_text,
+            pov_names=cfg.get("pov_names"),
             ignore_dialogue=bool(cfg.get("emotion_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("emotion_catcher", raw):
             spans.append(("emotion_hit", item[0], item[1]))
 
     elif mode == EDITOR_MODE_PASSIVE:
         from mode_passive_voice import analyze_passive_voice
 
-        for item in analyze_passive_voice(
+        raw = analyze_passive_voice(
             line_text,
             ignore_dialogue=bool(cfg.get("passive_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("passive_voice", raw):
             spans.append(("passive_voice_hit", item[0], item[1]))
 
     elif mode == EDITOR_MODE_CLICHE:
         from mode_cliches import analyze_cliches
 
-        for item in analyze_cliches(
+        raw = analyze_cliches(
             line_text,
             ignore_dialogue=bool(cfg.get("cliche_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("cliches", raw):
             spans.append(("cliche_hit", item[0], item[1]))
 
     elif mode == EDITOR_MODE_REDUNDANCY:
         from mode_redundancies import analyze_redundancies
 
-        for item in analyze_redundancies(
+        raw = analyze_redundancies(
             line_text,
             ignore_dialogue=bool(cfg.get("redundancy_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("redundancies", raw):
             spans.append(("redundancy_hit", item[0], item[1]))
 
     elif mode == EDITOR_MODE_CRUTCH:
         from mode_crutch_words import analyze_crutch_words
 
-        for item in analyze_crutch_words(
+        raw = analyze_crutch_words(
             line_text,
             ignore_dialogue=bool(cfg.get("crutch_ignore_dialogue", True)),
-        ):
+        )
+        for item in _apply_ignore("crutch_words", raw):
             spans.append(("crutch_hit", item[0], item[1]))
 
     elif mode == EDITOR_MODE_STICKY:
@@ -176,7 +192,8 @@ def analyze_single_paragraph(
     elif mode == EDITOR_MODE_DTAG:
         from filter_analyzer import analyze_dialogue_tags
 
-        for item in analyze_dialogue_tags(line_text):
+        raw = analyze_dialogue_tags(line_text)
+        for item in _apply_ignore("dialogue_tags", raw):
             spans.append(("dialogue_tag", item[0], item[1]))
 
     return spans
@@ -207,10 +224,27 @@ class IncrementalScanCoordinator:
         self._line_hashes[line_no] = content_hash
 
     def find_dirty_lines(self, lines: list[tuple[int, str]]) -> list[tuple[int, str, str]]:
-        """Return [(line_no, text, new_hash)] for lines whose hash changed since last scan."""
-        dirty: list[tuple[int, str, str]] = []
-        for ln, txt in lines:
-            h = paragraph_hash(txt)
+        """Return [(line_no, text, new_hash)] for lines whose content changed, resilient to line shifts (BUG-13)."""
+        new_entries = [(ln, txt, paragraph_hash(txt)) for ln, txt in lines]
+        if self._line_hashes and len(new_entries) != len(self._line_hashes):
+            old_seq = [self._line_hashes[k] for k in sorted(self._line_hashes)]
+            new_seq = [h for _ln, _txt, h in new_entries]
+            sm = difflib.SequenceMatcher(None, old_seq, new_seq, autojunk=False)
+            dirty: list[tuple[int, str, str]] = []
+            rekeyed: dict[int, str] = {}
+            for tag, _i1, _i2, j1, j2 in sm.get_opcodes():
+                if tag == "equal":
+                    for j in range(j1, j2):
+                        ln, _txt, h = new_entries[j]
+                        rekeyed[ln] = h
+                elif tag in ("replace", "insert"):
+                    for j in range(j1, j2):
+                        dirty.append(new_entries[j])
+            self._line_hashes = rekeyed
+            return dirty
+
+        dirty = []
+        for ln, txt, h in new_entries:
             if self._line_hashes.get(ln) != h:
                 dirty.append((ln, txt, h))
         return dirty

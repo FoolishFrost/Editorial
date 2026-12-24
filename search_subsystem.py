@@ -143,49 +143,83 @@ class SearchSubsystem:
             "Try a simpler pattern (avoid nested repeats like (a+)+).",
         )
 
-    def _search_next(self, needle: str, start_index: str) -> tuple[str, int] | None:
-        """Return (tk_index, match_length) for the next occurrence of *needle*
-        starting from *start_index*, respecting the case-sensitive and regex
-        mode flags.  Returns None if no match is found.
+    def _window_cols_on_line(self, line_no: int) -> list[int]:
+        """Return sorted Tk column indices of all embedded windows on *line_no*."""
+        try:
+            dumped = self.app.text.dump(f"{line_no}.0", f"{line_no}.end", window=True)
+        except Exception:
+            return []
+        cols: list[int] = []
+        for _k, _v, idx_str in dumped:
+            try:
+                cols.append(int(str(idx_str).split(".")[1]))
+            except Exception:
+                continue
+        cols.sort()
+        return cols
+
+    def _plain_offset_to_tk_index(self, base_index: str, seg_text: str, char_offset: int) -> str:
+        """Map a plain-text character offset in *seg_text* (starting at *base_index*) to exact Tk index (BUG-09)."""
+        base_canon = self.app.text.index(base_index)
+        base_ln, base_tk_col = (int(x) for x in base_canon.split("."))
+        # Convert base_tk_col to plain-text column on base_ln
+        base_win_cols = self._window_cols_on_line(base_ln)
+        base_plain_col = base_tk_col - sum(1 for c in base_win_cols if c < base_tk_col)
+        prefix = seg_text[: max(0, char_offset)]
+        nl_count = prefix.count("\n")
+        if nl_count == 0:
+            target_ln = base_ln
+            target_plain_col = base_plain_col + len(prefix)
+            win_cols = base_win_cols
+        else:
+            target_ln = base_ln + nl_count
+            target_plain_col = len(prefix) - prefix.rfind("\n") - 1
+            win_cols = self._window_cols_on_line(target_ln)
+        tk_col = target_plain_col
+        for wc in win_cols:
+            if wc <= tk_col:
+                tk_col += 1
+            else:
+                break
+        return f"{target_ln}.{tk_col}"
+
+    def _search_next(self, needle: str, start_index: str) -> tuple[str, str] | None:
+        """Return (start_tk_index, end_tk_index) for the next occurrence of *needle*
+        starting from *start_index*, respecting case-sensitive and regex flags.
         """
         use_regex = self._regex_var.get()
         case_sensitive = self._case_sensitive_var.get()
 
         if use_regex:
-            # Regex search: fetch all text and use Python's re module.
-            all_text = self.app.text.get("1.0", tk.END)
+            start_canon = self.app.text.index(start_index)
+            seg_text = self.app.text.get(start_canon, "end-1c")
             flags = 0 if case_sensitive else regex.IGNORECASE
             try:
                 pattern = regex.compile(needle, flags)
             except regex.error:
                 return None
 
-            # Convert start_index to a character offset.
             try:
-                start_offset = int(self.app.text.count("1.0", start_index, "chars")[0])
-            except Exception:
-                start_offset = 0
-
-            try:
-                m = pattern.search(all_text, start_offset, timeout=REGEX_TIMEOUT_SECONDS)
+                m = pattern.search(seg_text, 0, timeout=REGEX_TIMEOUT_SECONDS)
             except TimeoutError:
                 self._warn_regex_timeout()
                 return None
             if m is None:
                 return None
 
-            # Convert character offset back to Tkinter index.
-            tk_index = self.app.text.index(f"1.0 + {m.start()}c")
-            return (tk_index, len(m.group(0)))
+            start_tk = self._plain_offset_to_tk_index(start_canon, seg_text, m.start())
+            end_tk = self._plain_offset_to_tk_index(start_canon, seg_text, m.end())
+            return (start_tk, end_tk)
         else:
             # Plain-text search: delegate to Tkinter's fast built-in.
             nocase = not case_sensitive
             idx = self.app.text.search(needle, start_index, stopindex=tk.END, nocase=nocase)
             if not idx:
                 return None
-            return (idx, len(needle))
+            end = self.app.text.index(f"{idx}+{len(needle)}c")
+            return (idx, end)
 
-    def _search_wrap(self, needle: str, start_index: str) -> tuple[str, int] | None:
+    def _search_wrap(self, needle: str, start_index: str) -> tuple[str, str] | None:
         """Like _search_next but wraps around to the beginning if no match is
         found past *start_index*.  Returns None only if there is no match in
         the entire document.
@@ -211,8 +245,7 @@ class SearchSubsystem:
             self.app.root.bell()
             return
 
-        idx, match_len = result
-        end = f"{idx}+{match_len}c"
+        idx, end = result
         self._clear_find_tag()
         self.app.text.tag_remove(tk.SEL, "1.0", tk.END)
         self.app.text.tag_add("find_match", idx, end)
@@ -220,7 +253,12 @@ class SearchSubsystem:
         self.app.text.mark_set(tk.INSERT, end)
         self.app.text.see(idx)
         self._last_find_term = needle
-        self._find_index = end
+        # Advance past zero-width regex matches so repeated Find Next never stalls (BUG-09)
+        if self.app.text.compare(idx, "==", end):
+            next_pos = self.app.text.index(f"{end}+1c")
+            self._find_index = "1.0" if self.app.text.compare(next_pos, ">=", "end-1c") else next_pos
+        else:
+            self._find_index = end
 
     def _replace_next(self) -> None:
         needle = self._find_var.get()
@@ -231,15 +269,43 @@ class SearchSubsystem:
         try:
             sel_start = self.app.text.index(tk.SEL_FIRST)
             sel_end = self.app.text.index(tk.SEL_LAST)
+            div_lines = (
+                self.app._get_scrivener_divider_lines()
+                if hasattr(self.app, "_get_scrivener_divider_lines")
+                else set()
+            )
+            s_ln = int(sel_start.split(".")[0])
+            e_ln = int(sel_end.split(".")[0])
+            if any(s_ln <= d <= e_ln for d in div_lines):
+                self._find_next()
+                return
             selected = self.app.text.get(sel_start, sel_end)
             case_sensitive = self._case_sensitive_var.get()
-            matches = selected == needle if case_sensitive else selected.lower() == needle.lower()
-            if matches:
-                replacement = self._replace_var.get()
+            use_regex = self._regex_var.get()
+            replacement_raw = self._replace_var.get()
+            repl_str: str | None = None
+            if use_regex:
+                flags = 0 if case_sensitive else regex.IGNORECASE
+                try:
+                    pattern = regex.compile(needle, flags)
+                    m = pattern.fullmatch(selected, timeout=REGEX_TIMEOUT_SECONDS)
+                    if m is not None:
+                        repl_str = m.expand(replacement_raw)
+                except TimeoutError:
+                    self._warn_regex_timeout()
+                    return
+                except regex.error as exc:
+                    messagebox.showerror("Regex Error", f"Invalid regular expression:\n{exc}")
+                    return
+            else:
+                matches = selected == needle if case_sensitive else selected.lower() == needle.lower()
+                if matches:
+                    repl_str = replacement_raw
+            if repl_str is not None:
                 self.app._begin_atomic_text_undo()
-                self.app._replace_preserving_format(sel_start, sel_end, replacement)
+                self.app._replace_preserving_format(sel_start, sel_end, repl_str)
                 self.app._end_atomic_text_undo()
-                new_end = f"{sel_start}+{len(replacement)}c"
+                new_end = self.app.text.index(f"{sel_start}+{len(repl_str)}c")
                 self.app.text.tag_add(tk.SEL, sel_start, new_end)
                 self.app.text.mark_set(tk.INSERT, new_end)
                 self._find_index = new_end
@@ -285,8 +351,8 @@ class SearchSubsystem:
                 for sub_s, sub_e in slices:
                     seg_text = self.app.text.get(sub_s, sub_e)
                     for m in pattern.finditer(seg_text, timeout=REGEX_TIMEOUT_SECONDS):
-                        ms = self.app.text.index(f"{sub_s}+{m.start()}c")
-                        me = self.app.text.index(f"{sub_s}+{m.end()}c")
+                        ms = self._plain_offset_to_tk_index(sub_s, seg_text, m.start())
+                        me = self._plain_offset_to_tk_index(sub_s, seg_text, m.end())
                         planned.append((ms, me, m.expand(replacement)))
             except TimeoutError:
                 self._warn_regex_timeout()

@@ -148,14 +148,27 @@ def _rgb_to_highlight_tag(rgb: tuple[int, int, int]) -> str | None:
         return None
     if r <= 20 and g <= 20 and b <= 20:
         return None
-    best_tag = "doc_hl_yellow"
-    best_dist = 10**9
-    for tag, (pr, pg, pb) in _HIGHLIGHT_PALETTE.items():
-        d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
-        if d < best_dist:
-            best_dist = d
-            best_tag = tag
-    return best_tag
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    delta = mx - mn
+    if delta < 35:
+        # Ignore very light neutral off-white container backgrounds (e.g. #f0f0f0)
+        if mn >= 232:
+            return None
+        return "doc_hl_gray"
+    if mx == r:
+        hue = (60.0 * ((g - b) / delta)) % 360.0
+    elif mx == g:
+        hue = (60.0 * ((b - r) / delta) + 120.0) % 360.0
+    else:
+        hue = (60.0 * ((r - g) / delta) + 240.0) % 360.0
+    if 15.0 <= hue < 85.0:
+        return "doc_hl_yellow"
+    if 85.0 <= hue < 160.0:
+        return "doc_hl_green"
+    if 160.0 <= hue < 260.0:
+        return "doc_hl_cyan"
+    return "doc_hl_pink"
 
 
 def _rgb_to_text_color_tag(rgb: tuple[int, int, int]) -> str | None:
@@ -310,6 +323,10 @@ class _EditorialHTMLParser(HTMLParser):
         if t == "br":
             # Hard line break inside or outside a block -> new paragraph
             self._flush_paragraph(keep_empty=True)
+            return
+
+        # HTML void elements have no closing tag; do not push onto _style_stack (BUG-30)
+        if t in ("area", "base", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"):
             return
 
         if t == "pre":
@@ -737,23 +754,67 @@ def _read_linux_clipboard_html() -> str | None:
 
 
 def _write_linux_clipboard_rich(plain_text: str, html_fragment: str) -> bool:
-    """Write text/html to Wayland (wl-copy) or X11 (xclip) clipboard on Linux."""
-    payload = html_fragment.encode("utf-8") if html_fragment else plain_text.encode("utf-8")
+    """Write clipboard content on Linux via Wayland (wl-copy) or X11 (xclip) without hanging or dropping plain text (BUG-30)."""
+    html_bytes = html_fragment.encode("utf-8") if html_fragment else b""
+    plain_bytes = plain_text.encode("utf-8")
     if shutil.which("wl-copy"):
         try:
-            proc = subprocess.run(["wl-copy", "--type", "text/html"], input=payload, timeout=2)
+            if html_bytes:
+                proc = subprocess.run(
+                    ["wl-copy", "--type", "text/html"],
+                    input=html_bytes,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                )
+            else:
+                proc = subprocess.run(
+                    ["wl-copy", "--type", "text/plain;charset=utf-8"],
+                    input=plain_bytes,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                )
             if proc.returncode == 0:
+                # Also seed primary selection with plain text so middle-click / plain fallback has text
+                try:
+                    subprocess.run(
+                        ["wl-copy", "--primary", "--type", "text/plain;charset=utf-8"],
+                        input=plain_bytes,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1,
+                    )
+                except Exception:
+                    pass
                 return True
         except Exception:
             pass
     if shutil.which("xclip"):
         try:
+            cmd = (
+                ["xclip", "-selection", "clipboard", "-t", "text/html", "-i"]
+                if html_bytes
+                else ["xclip", "-selection", "clipboard", "-t", "UTF8_STRING", "-i"]
+            )
             proc = subprocess.run(
-                ["xclip", "-selection", "clipboard", "-t", "text/html", "-i"],
-                input=payload,
+                cmd,
+                input=html_bytes or plain_bytes,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 timeout=2,
             )
             if proc.returncode == 0:
+                try:
+                    subprocess.run(
+                        ["xclip", "-selection", "primary", "-t", "UTF8_STRING", "-i"],
+                        input=plain_bytes,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1,
+                    )
+                except Exception:
+                    pass
                 return True
         except Exception:
             pass

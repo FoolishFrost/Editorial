@@ -192,11 +192,18 @@ def parse_manuscript_outline(
 
     heading_map = heading_lines or {}
     custom_ch_re = None
+    _custom_uses_regex_mod = False
     if chapter_pattern and chapter_pattern.strip():
+        # Guard untrusted sidecar chapter_pattern against catastrophic ReDoS using regex timeout (BUG-36)
         try:
-            custom_ch_re = re.compile(chapter_pattern.strip())
-        except re.error:
-            custom_ch_re = None
+            import regex as _regex_mod
+            custom_ch_re = _regex_mod.compile(chapter_pattern.strip())
+            _custom_uses_regex_mod = True
+        except Exception:
+            try:
+                custom_ch_re = re.compile(chapter_pattern.strip())
+            except re.error:
+                custom_ch_re = None
     manual_ch_set = {m.strip() for m in (manual_chapters or ()) if m and m.strip()}
 
     if scene_break_token is not None and scene_break_token.strip():
@@ -275,10 +282,16 @@ def parse_manuscript_outline(
             continue
 
         # 3. User-designated chapter pattern or one-by-one manual chapter lines
-        if len(stripped) <= 100 and (
-            (custom_ch_re is not None and custom_ch_re.match(stripped))
-            or (stripped in manual_ch_set)
-        ):
+        custom_matched = False
+        if custom_ch_re is not None and len(stripped) <= 100:
+            try:
+                if _custom_uses_regex_mod:
+                    custom_matched = bool(custom_ch_re.match(stripped, timeout=0.5))
+                else:
+                    custom_matched = bool(custom_ch_re.match(stripped))
+            except TimeoutError:
+                custom_matched = False
+        if len(stripped) <= 100 and (custom_matched or (stripped in manual_ch_set)):
             scene_num = 0
             raw_nodes.append(
                 (

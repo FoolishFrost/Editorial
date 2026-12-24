@@ -36,14 +36,32 @@ class UndoClipboardMixin:
         """Track user text edits 1-to-1 with Tk undo separators on the unified undo timeline."""
         if self._in_undo_redo:
             return
-        # Ignore Ctrl/Alt shortcuts (handled by their own commands)
-        if getattr(event, "state", 0) & 0x0004:
+        # Ignore Ctrl/Alt/Meta shortcuts (handled by their own commands) (BUG-20)
+        state = getattr(event, "state", 0)
+        if state & (0x0004 | 0x0008 | 0x20000):
             return
         keysym = getattr(event, "keysym", "")
         if keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next"):
             self._text_undo_mode = None
             return
-        if keysym in ("BackSpace", "Delete"):
+        if keysym == "Escape":
+            return
+        if keysym == "BackSpace":
+            try:
+                has_sel = bool(self.text.tag_ranges(tk.SEL))
+                if not has_sel and self.text.compare(tk.INSERT, "==", "1.0"):
+                    return
+            except tk.TclError:
+                pass
+            self._note_text_edit_for_undo(mode="delete")
+            return
+        if keysym == "Delete":
+            try:
+                has_sel = bool(self.text.tag_ranges(tk.SEL))
+                if not has_sel and self.text.compare(tk.INSERT, ">=", "end-1c"):
+                    return
+            except tk.TclError:
+                pass
             self._note_text_edit_for_undo(mode="delete")
             return
         if keysym in ("Return", "KP_Enter"):
@@ -53,7 +71,7 @@ class UndoClipboardMixin:
             self._text_undo_mode = None
             return
         ch = getattr(event, "char", "")
-        if ch or keysym == "Tab":
+        if keysym == "Tab" or (ch and ord(ch[0]) >= 32):
             self._note_text_edit_for_undo(mode="insert")
 
     def _note_text_edit_for_undo(self, mode: str = "atomic") -> None:
@@ -233,65 +251,96 @@ class UndoClipboardMixin:
         self.text.edit_modified(True)
         self._update_title_dirty()
 
+    def _refresh_ui_after_undo_redo(self) -> None:
+        """Keep status bar, counts, line numbers, indent, and active mode dirty state in sync after undo/redo (BUG-20)."""
+        for fn_name in (
+            "_update_status",
+            "_update_word_char_count",
+            "_redraw_lineno",
+            "_apply_first_line_indent",
+            "_mark_active_mode_needs_update",
+            "_update_title_dirty",
+        ):
+            fn = getattr(self, fn_name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+
     def _undo(self) -> None:
         self._in_undo_redo = True
         self._text_undo_mode = None
+        changed = False
         try:
             if self._undo_timeline:
                 kind, payload = self._undo_timeline.pop()
                 if kind == "format":
                     self._apply_format_snapshot(payload, use_after=False)
                     self._redo_timeline.append(("format", payload))
+                    changed = True
                     return
                 if kind == "note":
                     self._apply_note_snapshot(payload, use_after=False)
                     self._redo_timeline.append(("note", payload))
+                    changed = True
                     return
                 try:
                     self.text.edit_undo()
                     if isinstance(payload, dict) and "before_tags" in payload:
                         self._restore_text_edit_tags(payload, use_after=False)
                     self._redo_timeline.append(("text", payload))
+                    changed = True
                 except tk.TclError:
                     pass
                 return
             try:
                 self.text.edit_undo()
                 self._redo_timeline.append(("text", None))
+                changed = True
             except tk.TclError:
                 pass
         finally:
             self._in_undo_redo = False
+            if changed:
+                self._refresh_ui_after_undo_redo()
 
     def _redo(self) -> None:
         self._in_undo_redo = True
         self._text_undo_mode = None
+        changed = False
         try:
             if self._redo_timeline:
                 kind, payload = self._redo_timeline.pop()
                 if kind == "format":
                     self._apply_format_snapshot(payload, use_after=True)
                     self._undo_timeline.append(("format", payload))
+                    changed = True
                     return
                 if kind == "note":
                     self._apply_note_snapshot(payload, use_after=True)
                     self._undo_timeline.append(("note", payload))
+                    changed = True
                     return
                 try:
                     self.text.edit_redo()
                     if isinstance(payload, dict) and "after_tags" in payload:
                         self._restore_text_edit_tags(payload, use_after=True)
                     self._undo_timeline.append(("text", payload))
+                    changed = True
                 except tk.TclError:
                     pass
                 return
             try:
                 self.text.edit_redo()
                 self._undo_timeline.append(("text", None))
+                changed = True
             except tk.TclError:
                 pass
         finally:
             self._in_undo_redo = False
+            if changed:
+                self._refresh_ui_after_undo_redo()
 
     def _extract_rich_selection(self, sel_s: str, sel_e: str) -> RichClipboardData:
         """Extract plain text, inline format spans, and paragraph styles for [sel_s, sel_e]."""
@@ -678,6 +727,57 @@ class UndoClipboardMixin:
                     self.text.tag_add(tag, seg_s, seg_e)
                 except tk.TclError:
                     pass
+            self._sync_bold_italic_combo(s_idx, new_end)
+            self._sync_visual_fonts(s_idx, new_end)
+        elif before_tags and old_text and new_text:
+            # Remap inline/paragraph format spans across length-changing bulk transforms (BUG-21)
+            import difflib
+            base_ln, base_col = (int(x) for x in s_idx.split("."))
+            old_lines = old_text.split("\n")
+            old_line_starts = [0]
+            for ol in old_lines[:-1]:
+                old_line_starts.append(old_line_starts[-1] + len(ol) + 1)
+
+            def _idx_to_off(idx_str: str) -> int:
+                ln, col = (int(x) for x in idx_str.split("."))
+                rel_ln = ln - base_ln
+                if rel_ln < 0:
+                    return 0
+                if rel_ln >= len(old_line_starts):
+                    return len(old_text)
+                if rel_ln == 0:
+                    return max(0, min(len(old_text), col - base_col))
+                return max(0, min(len(old_text), old_line_starts[rel_ln] + col))
+
+            sm = difflib.SequenceMatcher(None, old_text, new_text, autojunk=False)
+            opcodes = sm.get_opcodes()
+
+            def _map_pos(pos: int, is_end: bool) -> int:
+                for op, i1, i2, j1, j2 in opcodes:
+                    if op == "equal" and i1 <= pos <= i2:
+                        return j1 + (pos - i1)
+                    if op == "replace" and i1 <= pos <= i2:
+                        if pos == i1:
+                            return j1
+                        if pos == i2:
+                            return j2
+                        return j2 if is_end else j1
+                    if op == "delete" and i1 <= pos <= i2:
+                        return j1
+                return len(new_text)
+
+            for tag, seg_s, seg_e in before_tags:
+                o0 = _idx_to_off(seg_s)
+                o1 = _idx_to_off(seg_e)
+                n0 = _map_pos(o0, is_end=False)
+                n1 = _map_pos(o1, is_end=True)
+                if n1 > n0:
+                    try:
+                        ns = self.text.index(f"{s_idx}+{n0}c")
+                        ne = self.text.index(f"{s_idx}+{n1}c")
+                        self.text.tag_add(tag, ns, ne)
+                    except tk.TclError:
+                        pass
             self._sync_bold_italic_combo(s_idx, new_end)
             self._sync_visual_fonts(s_idx, new_end)
         after_tags = self._snapshot_tags_in_range(s_idx, new_end, all_tags)

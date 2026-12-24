@@ -49,7 +49,16 @@ class ScrivenerBinderMixin:
         self._record_recent_file(proj.scriv_dir)
 
         # Check for a multi-scene crash-recovery snapshot for this Scrivener project
-        recovery = self._autosave.load_scrivener_snapshot(proj.scriv_dir) if hasattr(self, "_autosave") else None
+        scene_paths = {
+            uid: item.rtf_path
+            for uid, item in proj.items_by_uuid.items()
+            if getattr(item, "rtf_path", None)
+        }
+        recovery = (
+            self._autosave.load_scrivener_snapshot(proj.scriv_dir, scene_paths=scene_paths)
+            if hasattr(self, "_autosave")
+            else None
+        )
         if recovery is not None and self.root.winfo_viewable():
             saved_at = recovery.get("saved_at", "earlier")
             n_scenes = len(recovery.get("scenes", {}))
@@ -70,16 +79,23 @@ class ScrivenerBinderMixin:
         return True
 
     def _apply_scrivener_recovery_snapshot(self, recovery: dict[str, Any]) -> int:
-        """Stage plain-text scene drafts from a Scrivener crash-recovery snapshot into memory."""
+        """Stage scene drafts from a Scrivener crash-recovery snapshot into memory (preserving rich metadata)."""
         proj = getattr(self, "_scrivener_project", None)
         if proj is None:
             return 0
         scenes_map = recovery.get("scenes", {})
         if not isinstance(scenes_map, dict):
             return 0
+        rich_map = recovery.get("rich_scenes") if isinstance(recovery.get("rich_scenes"), dict) else {}
+        from autosave_subsystem import deserialize_paragraphs_from_autosave
         updates: dict[str, list[ParagraphLoadData]] = {}
         for uid, text_blob in scenes_map.items():
-            if uid in proj.items_by_uuid and isinstance(text_blob, str):
+            if uid not in proj.items_by_uuid:
+                continue
+            rich_paras = deserialize_paragraphs_from_autosave(rich_map.get(uid)) if uid in rich_map else None
+            if rich_paras is not None:
+                updates[uid] = rich_paras
+            elif isinstance(text_blob, str):
                 updates[uid] = [ParagraphLoadData(text=ln) for ln in text_blob.split("\n")]
         if updates:
             proj.stage_scenes(updates)
@@ -258,7 +274,8 @@ class ScrivenerBinderMixin:
             "Caps_Lock", "Escape",
         }:
             return False
-        if state & 0x4:  # Ctrl held (cut/paste have their own explicit divider guards)
+        # Allow non-editing Ctrl shortcuts, but STILL guard Ctrl+BackSpace / Ctrl+Delete against dividers (BUG-33)
+        if (state & 0x4) and keysym not in ("BackSpace", "Delete"):
             return False
 
         div_lines = self._get_scrivener_divider_lines()
@@ -440,10 +457,29 @@ class ScrivenerBinderMixin:
         proj = getattr(self, "_scrivener_project", None)
         if proj is None:
             return False
+        from scrivener_subsystem import ScrivenerConflictError
+
         try:
             updates = self._collect_scrivener_scenes_from_editor()
             backup_dir = os.path.join(os.path.dirname(self._settings_path), "backups")
-            proj.save_scenes(updates, backup_dir=backup_dir)
+            try:
+                proj.save_scenes(updates, backup_dir=backup_dir)
+            except ScrivenerConflictError as conflict:
+                listed = "\n".join(f"  • {t}" for t in conflict.conflicting_titles[:6])
+                if len(conflict.conflicting_titles) > 6:
+                    listed += f"\n  … and {len(conflict.conflicting_titles) - 6} more"
+                overwrite_ok = messagebox.askyesno(
+                    "External Scrivener Changes Detected",
+                    "The following scene(s) were modified on disk by Scrivener or cloud sync "
+                    "after Editorial opened this project:\n\n"
+                    f"{listed}\n\n"
+                    "Overwrite them with Editorial's version?\n"
+                    "(Timestamped backups will still be saved first. Choose No to cancel and "
+                    "use File → Save Scrivener Project As… to keep both versions.)",
+                )
+                if not overwrite_ok:
+                    return False
+                proj.save_scenes(updates, backup_dir=backup_dir, force_overwrite=True)
             if hasattr(self, "_autosave"):
                 self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
             self.text.edit_modified(False)

@@ -4,7 +4,8 @@ import os
 import sys
 import re
 
-_WORD_RE = re.compile(r"[A-Za-z]+(?:['\u2019][A-Za-z]+)?")
+# Unicode-aware word tokenizer so accented words/names (café, naïve, Renée) stay intact (BUG-26)
+_WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)?")
 
 
 def expand_pov_name_tokens(pov_names: set[str] | None) -> set[str]:

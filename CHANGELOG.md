@@ -4,6 +4,37 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.3
+
+### Simple Change Notes
+* **Open & Edit Scrivener 3 (`.scriv`) Projects Directly:** Browse your Binder tree, edit single scenes or whole folders/manuscripts seamlessly in Scrivenings mode with protected scene dividers, and save back safely without touching Scrivener's project structure.
+* **Animated Loading Overlay for Large Manuscripts:** Opening big `.scriv` novels or clicking root folders like **Manuscript** now displays an animated spinner, progress bar, and live scene counter while keeping controls locked against conflicting clicks (with smart scene caching so switching back is fast).
+* **Instant Bulk Cleanup (`Clean Whitespace`, Smart Quotes, Ellipses):** Re-engineered bulk punctuation utilities to run in milliseconds instead of minutes on 100k+ word novels, with single-step Undo/Redo.
+* **Commercial-Grade Scrivener & RTF Round-Trip Protection:** Preserves RTF tables, inline images, native lists, soft breaks, bare-domain hyperlinks, pastel highlights, Inspector Comments, and custom Scrivener tags across edits, saves, and crash recovery—plus hard `user.lock` protection and external cloud-sync conflict warnings before overwriting.
+* **5 Color Themes, Manuscript Outline & Diagnostic Reports:** Switch between System, Dark, Light, Sepia, and High-Contrast themes (`View → Theme`), navigate chapters via `Ctrl+Shift+O`, and export standalone HTML/Markdown Diagnostic Summary Reports (`Tools → Diagnostic Summary Report…`).
+* **37+ Stability, NLP, Formatting & UI Fixes:** Resolved every verified bug across file I/O, autosave recovery, spaCy threading/GC deadlocks, rich undo/redo, regex replace, and Linux/Windows packaging.
+
+### Major New Features
+* **Native Scrivener 3 (`.scriv`) Project Support:**
+  * Left **Binder** sidebar with full folder nesting, word counts, unsaved (`*`) indicators, resizable splitter, and opt-in **Show all project folders (Research/Notes)** toggle.
+  * Seamless **Scrivenings** multi-scene editing with immutable scene divider bars (`── Scene Title ──`) protected against Cut, Paste, BackSpace, Delete, and typing.
+  * **File → Open Scrivener Project (.scriv)…**, **Save Scrivener Project** (dirty-only atomic saves with `Files/search.indexes` XML sync and rolling backups), and **Save Scrivener Project As…**.
+  * Native Scrivener 3 **Inspector Comments** (`content.comments` XML + `{\*\Scrv_annot ...}`) round-trip support.
+  * Hard `Files/user.lock` refusal when a project is open in Scrivener, plus pre-save on-disk timestamp/size conflict detection (`ScrivenerConflictError`) for cloud-synced projects.
+  * Non-blocking async multi-scene loading with animated spinner, determinate progress bar, live scene counter, conflict-proof UI/Binder lock, and stat-validated scene parse cache.
+* **Native RTF (`.rtf`) Support & Structural Token Preservation:**
+  * Preserves RTF tables (`\trowd`…`\row`), native lists (`\listtable`/`\listoverridetable`/`\lsN`/`\listtext`), inline images, soft line breaks (`\line`), bare-domain hyperlinks, PostScript font names (`CourierNewPSMT`, `SitkaText`, `ArialMT`), Scrivener pastel highlights, and unknown `{\*\...}` groups verbatim via protected tokens across edits, saves, and crash-recovery snapshots.
+* **5 Color Themes (`View → Theme`):** System (Auto), Dark (Catppuccin), Light, Sepia (Paper), and High Contrast (Color-Blind Safe).
+* **Manuscript Outline (`View → Manuscript Outline`, `Ctrl+Shift+O`)** & **Diagnostic Summary Report (`Tools → Diagnostic Summary Report…`)**.
+* **Live Paragraph Analysis (`Tools → Live Paragraph Analysis (Auto)`)** for incremental edits.
+
+### Performance & Bug Fixes (`#48`–`#84` + Interop Torture Fixes)
+* **>2,200× Faster Bulk Punctuation Tools:** Replaced `O(N²)` per-scene `difflib.SequenceMatcher` rewrites with surgical minimal-span patching and instant single-step `bulk_edits` Undo/Redo (`Clean Whitespace` on a 239-scene, 833k-char Scrivener novel dropped from `180+ s` to `0.079 s`).
+* **Worker-Thread GC + Tk Deadlock Fix:** Eliminated rare multi-threaded spaCy GC deadlocks and canceled all pending root `after` timers cleanly on shutdown.
+* **Comprehensive Backlog Sweep (`#48`–`#84`):** Hardened `.docx`/`.rtf`/`.scriv` fidelity, rich crash recovery, rolling backups, regex replace, clipboard, tooltip/pacing layout, offline Help docs (updated with public-domain screenshots), and packaging.
+
+---
+
 ## Release Notes — Editorial v2.0.2
 
 ## Bug Fixes & Stability

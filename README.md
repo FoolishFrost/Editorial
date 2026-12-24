@@ -7,10 +7,18 @@
 Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/Editorial-Setup-2.0.2.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/Editorial-2.0.2-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.0.2/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.0.2
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.3/Editorial-Setup-2.1.3.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.3/Editorial-2.1.3-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.3/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.3
+
+## Screenshots
+![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)
+*Native Scrivener 3 (`.scriv`) Binder sidebar, seamless Scrivenings scene dividers, and Formatted View (example text: Mary Shelley's Frankenstein, public domain).*
+
+| Filter Words & Density Gutter | Rhythm & Pacing Heatmap | Light Theme & N-gram Scan |
+|---|---|---|
+| ![Filter Words Mode](help/img/filter_words_mode.jpg) | ![Rhythm & Pacing Mode](help/img/rhythm_pacing_mode.jpg) | ![Light Theme & N-gram Scan](help/img/ngram_light_theme.jpg) |
 
 ## Documentation
 - User manual (Wiki): https://github.com/FoolishFrost/Editorial/wiki
@@ -40,14 +48,21 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Spelling Checker & Word Confusion**: Highlights typos in red and contextual word confusions in blue using 68 fiction-focused rules plus bidirectional spaCy POS analysis (supporting curly apostrophes, case/tense preservation, custom dictionaries, POV names, instant zero-freeze dictionary/POV additions, and session rule ignores).
 - **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), optional mid-sentence capitalization (`Check Capitalization`), and optional near-miss proper-noun typos (`Check Near-Miss Names`, including POV-anchored matching for dictionary names like `Nita`/`Nina`). Right-click any conflict to fix one, standardize all in either direction (`A → B` or `B → A`), or highlight & heatmap every occurrence of that pair across the book.
 
-### Companion Tools, `.docx` Round-Trip & Manuscript Safety
-- **Native Word (`.docx`) Support & Lossless Round-Trip**: Open, revise, and save `.docx` manuscripts (including Scrivener exports) with in-place XML patching that leaves unmodified paragraphs, headers, footers, page setup, footnotes, and section breaks intact—backed by automatic rolling backups (up to 10 timestamped `.bak` copies, created before the first overwrite each session) in `%APPDATA%\Foolish Designs\Editorial\backups`.
-- **Simple View & Formatted View**: Toggle **View → Formatted View** to switch between distraction-free flat text (with all underlying formatting preserved) and rich formatting controls (fonts, sizes, bold/italic/underline/strikethrough, text colors, 5 highlight colors, alignment, headings `H1`–`H3`, and Word comments/notes) with proportional zoom and full format-aware Undo/Redo.
+### Scrivener 3, `.docx` / `.rtf` Round-Trip, Themes & Manuscript Safety
+- **Native Scrivener 3 (`.scriv`) Project Support**: Open Scrivener 3 projects directly (`File → Open Scrivener Project (.scriv)…`) in a resizable left **Binder** sidebar with word counts, dirty indicators, optional **Show all project folders (Research/Notes)** toggle, and seamless **Scrivenings** multi-scene editing with protected scene divider bars.
+  - **Responsive Async Loading & Parse Cache**: Opening large novels or clicking root folders like **Manuscript** loads scenes in the background with a live animated spinner, determinate progress bar, and scene counter while locking controls against conflicting clicks; unchanged scenes are cached by disk timestamp/size for fast switching.
+  - **Commercial-Safe Round-Trip Guards**: Refuses to open or overwrite projects currently open in Scrivener (`Files/user.lock`), checks on-disk timestamps/sizes before saving to catch external cloud-sync changes (`ScrivenerConflictError`), writes only dirty scenes atomically, syncs `Files/search.indexes`, supports native Scrivener 3 **Inspector Comments** (`content.comments`), and never modifies `.scrivx` structure or Binder metadata.
+- **Native Word (`.docx`) & Rich Text (`.rtf`) Support**: Open, revise, and save `.docx` and `.rtf` manuscripts with lossless round-trip preservation—untouched `.docx` paragraphs stay byte-for-byte identical, and RTF tables, inline images, native lists, soft line breaks (`\line`), bare-domain hyperlinks, Inspector Footnotes, and custom `{\*\...}` groups are preserved verbatim via protected tokens across edits, saves, and crash recovery.
+- **Simple View & Formatted View**: Toggle **View → Formatted View** to switch between distraction-free flat text (with all underlying formatting preserved) and rich formatting controls (fonts, sizes, bold/italic/underline/strikethrough, text colors, 5 highlight colors, alignment, headings `H1`–`H3`, and Word/Scrivener comments) with proportional zoom and full format-aware Undo/Redo.
+- **5 Built-In Themes (`View → Theme`)**: Choose **System (Auto)**, **Dark (Catppuccin)**, **Light**, **Sepia (Paper)**, or **High Contrast (Color-Blind Safe)**.
+- **Manuscript Outline (`Ctrl+Shift+O`)**: Resizable left navigation sidebar showing chapters, headings, scene breaks, word counts, and active-mode hit counts (automatically switching to the **Scrivener Binder** for `.scriv` projects).
+- **Diagnostic Summary Report (`Tools → Diagnostic Summary Report…`)**: Export a standalone HTML or Markdown manuscript health report.
+- **Live Paragraph Analysis & Instant Bulk Punctuation Tools**: Optional **Tools → Live Paragraph Analysis (Auto)** for incremental edits, plus surgical minimal-span **Clean Whitespace**, **Smart/Straight Quotes**, and **Standardize Ellipses** that finish in milliseconds across 100k+ word novels with single-step Undo/Redo.
 - **Rich Copy & Paste (`CF_HTML`)**: Copy and paste formatted prose seamlessly between Editorial, Word, Scrivener, and Google Docs, or use **Edit → Paste Plain Text (`Ctrl+Shift+V`)**.
-- **Recent Files**: Quickly reopen recent manuscripts from `File → Recent Files`.
+- **Recent Files**: Quickly reopen recent manuscripts and Scrivener projects from `File → Open Recent`.
 - **N-gram Scan**: Analyzes overused single words, word pairs, and word triples in a persistent companion drawer. Clicking any phrase highlights all matches and plots occurrence ticks in the left density gutter.
 - **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript so separate books never cross-contaminate.
-- **Silent Auto-Save & Crash Recovery**: Periodically writes local recovery snapshots every 60 seconds and saves files atomically, prompting to restore unsaved work after unexpected shutdowns.
+- **Silent Auto-Save & Crash Recovery**: Periodically writes atomic local recovery snapshots every 60 seconds (including rich formatting, preserved tokens, and multi-scene Scrivener drafts) and saves rolling timestamped `.bak` backups in `%APPDATA%\Foolish Designs\Editorial\backups`.
 - **Full Settings & Reset to Defaults**: Configure all mode thresholds, toggles, and customizable word lists from `File → Settings…`, with a one-click **Reset to Defaults** button.
 
 ## Source & License

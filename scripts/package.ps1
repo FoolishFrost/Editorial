@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.1.2"
+    [string]$Version = "2.1.3"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -13,6 +13,9 @@ if (-not (Test-Path $venvActivate)) {
 
 & $venvActivate
 pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller build failed with exit code $LASTEXITCODE (close any running Editorial.exe first)."
+}
 
 Write-Host "[2/4] Creating portable ZIP package and extracting dictionary..."
 $distExe = Join-Path $repo "dist\Editorial.exe"
@@ -108,6 +111,9 @@ if (-not $iscc) {
 }
 
 & $iscc $issPath
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup (ISCC.exe) failed with exit code $LASTEXITCODE."
+}
 
 # Generate SHA256SUMS.txt for all release artifacts (#25)
 $checksumPath = Join-Path $releaseDir "SHA256SUMS.txt"

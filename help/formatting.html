@@ -214,39 +214,61 @@ code {
         </ul>
     </nav>
     <main class="content">
-<h1>Formatting &amp; Word (<code>.docx</code>) Guide</h1>
-        <p>Editorial 2.0 supports native Word (<code>.docx</code>) loading, rich formatting, lossless round-trip saving, and rich clipboard copy/paste—while still letting you switch to distraction-free flat text whenever you want.</p>
+<h1>Formatting, Word (<code>.docx</code>), RTF &amp; Scrivener 3 Guide</h1>
+        <p>Editorial 2.1 supports native <strong>Scrivener 3 (<code>.scriv</code>)</strong> projects, Word (<code>.docx</code>), and Rich Text (<code>.rtf</code>) loading, rich formatting, lossless round-trip saving, and rich clipboard copy/paste—while still letting you switch to distraction-free flat text whenever you want.</p>
+
+        <figure style="margin: 18px 0;">
+            <img src="img/scrivener_binder.jpg" alt="Scrivener 3 Binder and Formatted View in Editorial" style="max-width: 100%; border-radius: 6px; border: 1px solid var(--bg-overlay);" />
+            <figcaption style="color: var(--text-subtle); font-size: 0.86rem; margin-top: 6px;">Formatted View editing a multi-scene Scrivener 3 project with live Binder navigation and scene dividers.</figcaption>
+        </figure>
+
+        <h2>Scrivener 3 (<code>.scriv</code>) Projects &amp; Binder</h2>
+        <p>Use <strong>File &rarr; Open Scrivener Project (.scriv)&hellip;</strong> to open any Scrivener 3 project directly:</p>
+        <ul>
+            <li><strong>Binder Tree &amp; Scrivenings Mode:</strong> Click any individual scene to edit it alone, or click a folder or the root <strong>Manuscript</strong> node to load all nested scenes seamlessly in one continuous editor separated by protected scene dividers (<code>&mdash;&mdash; Scene Title &mdash;&mdash;</code>).</li>
+            <li><strong>Responsive Async Loading:</strong> Opening large novels or clicking root folders like <strong>Manuscript</strong> loads scenes asynchronously with an animated spinner, live progress bar, and scene counter while locking controls against conflicting clicks. Already-loaded scenes are cached by disk timestamp/size so returning to <strong>Manuscript</strong> is fast.</li>
+            <li><strong>Research &amp; Notes Toggle:</strong> Check <strong>Show all project folders (Research/Notes)</strong> at the bottom of the Binder to browse non-Draft folders when needed.</li>
+            <li><strong>Native Inspector Comments:</strong> Editorial reads and writes Scrivener 3&rsquo;s native <code>content.comments</code> XML and <code>{\*\Scrv_annot ...}</code> markers so comments round-trip cleanly between Scrivener 3 and Editorial.</li>
+            <li><strong>Dirty-Only Atomic Saves &amp; Safety Guards:</strong>
+                <ul>
+                    <li><strong>Hard Lock Guard (<code>Files/user.lock</code>):</strong> Editorial refuses to open or overwrite a project that is currently open in Scrivener.</li>
+                    <li><strong>External-Change Conflict Guard:</strong> Before saving, Editorial checks each modified scene&rsquo;s on-disk <code>content.rtf</code> timestamp/size and warns you if Scrivener or cloud sync modified it externally.</li>
+                    <li><strong>Untouched Scenes Stay Untouched:</strong> Only modified scenes are written back to disk, <code>Files/search.indexes</code> is updated atomically, rolling backups are saved in AppData, and <code>.scrivx</code> structure, Synopses, Labels, and Snapshots are never overwritten.</li>
+                    <li><strong>RTF Token Preservation:</strong> Tables, inline images, native RTF lists, soft line breaks (<code>\line</code>), bare-domain hyperlinks, Inspector Footnotes, and custom Scrivener <code>{\*\...}</code> groups are preserved verbatim via protected tokens across edits, saves, and crash recovery.</li>
+                </ul>
+            </li>
+        </ul>
 
         <h2>Simple View vs. Formatted View</h2>
         <p>Toggle <strong>View &rarr; Formatted View</strong> at any time:</p>
         <ul>
-            <li><strong>Formatted View:</strong> Reveals the formatting toolbar and displays actual document fonts, point sizes, bold, italic, underline, strikethrough, text colors, highlight colors, paragraph alignment, headings, and inline notes.</li>
-            <li><strong>Simple View:</strong> Hides the formatting toolbar and displays clean monospace text so you can edit prose without visual clutter. <strong>No formatting is lost</strong>—every underlying <code>.docx</code> style tag stays attached and is saved back when you save.</li>
+            <li><strong>Formatted View:</strong> Reveals the formatting toolbar and displays actual document fonts, point sizes, bold, italic, underline, strikethrough, text colors, highlight colors, paragraph alignment, headings, and inline notes/comments.</li>
+            <li><strong>Simple View:</strong> Hides the formatting toolbar and displays clean monospace text so you can edit prose without visual clutter. <strong>No formatting is lost</strong>—every underlying <code>.docx</code> / <code>.rtf</code> style tag stays attached and is saved back when you save.</li>
         </ul>
 
         <h2>Formatting Toolbar Controls (Formatted View)</h2>
         <ul>
             <li><strong>Font Family &amp; Size:</strong> Select any installed font and point size (e.g. Georgia 12pt, Times New Roman 12pt, 24pt titles).</li>
             <li><strong>Inline Styles:</strong> <strong>Bold</strong> (<span class="shortcut">Ctrl+B</span>), <em>Italic</em> (<span class="shortcut">Ctrl+I</span>), <u>Underline</u> (<span class="shortcut">Ctrl+U</span>), and <s>Strikethrough</s>.</li>
-            <li><strong>Text Color &amp; Highlights:</strong> Apply custom text colors or choose from 5 Word-compatible highlight colors (<strong>Yellow</strong>, <strong>Cyan</strong>, <strong>Green</strong>, <strong>Pink</strong>, <strong>Gray</strong>, or <strong>Clear</strong>).</li>
+            <li><strong>Text Color &amp; Highlights:</strong> Apply custom text colors or choose from 5 Word/Scrivener-compatible highlight colors (<strong>Yellow</strong>, <strong>Cyan</strong>, <strong>Green</strong>, <strong>Pink</strong>, <strong>Gray</strong>, or <strong>Clear</strong>).</li>
             <li><strong>Paragraph Alignment:</strong> Left, Center (ideal for chapter titles and <code>***</code> scene breaks), Right, and Justify.</li>
             <li><strong>Headings:</strong> Apply <code>Normal</code>, <code>H1</code>, <code>H2</code>, or <code>H3</code> paragraph heading styles.</li>
-            <li><strong>Notes (Word Comments):</strong> Select text and attach an editorial note. Notes save as native Word comments (<code>w:commentRangeStart</code> / <code>End</code>) that open cleanly in Microsoft Word and Scrivener.</li>
+            <li><strong>Notes (Word &amp; Scrivener Comments):</strong> Select text and attach an editorial note (<span class="shortcut">Ctrl+Alt+M</span>). Notes save as native Word comments (<code>w:commentRangeStart</code> / <code>End</code>) in <code>.docx</code> and native Scrivener Inspector Comments (<code>content.comments</code>) in <code>.scriv</code>.</li>
         </ul>
 
-        <h2>Lossless <code>.docx</code> Round-Trip Safety</h2>
-        <p>When you open an existing <code>.docx</code> file (including Scrivener-compiled novels) and save it back:</p>
+        <h2>Lossless <code>.docx</code> &amp; <code>.rtf</code> Round-Trip Safety</h2>
+        <p>When you open an existing <code>.docx</code> or <code>.rtf</code> file (including Scrivener exports) and save it back:</p>
         <ul>
-            <li><strong>Untouched paragraphs stay 100% byte-for-byte identical</strong> in the underlying XML—preserving page size (e.g. 6&times;9 trade paperback), margins, headers, footers, page numbers, footnotes, tables, and section breaks.</li>
-            <li><strong>Automatic rolling backup:</strong> Before the first overwrite of an existing <code>.docx</code> each session, Editorial saves a timestamped <code>.bak</code> copy (retaining up to 10 rolling backups per file) in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.</li>
-            <li><strong>Full Format-Aware Undo/Redo:</strong> Every text edit, rich paste, font/size/color/highlight/alignment/heading change, and note edit is tracked on one unified <span class="shortcut">Ctrl+Z</span> / <span class="shortcut">Ctrl+Y</span> timeline.</li>
+            <li><strong>Untouched paragraphs stay 100% byte-for-byte identical</strong> in <code>.docx</code> XML—preserving page size (e.g. 6&times;9 trade paperback), margins, headers, footers, page numbers, footnotes, tracked changes (<code>&lt;w:ins&gt;</code> / <code>&lt;w:del&gt;</code>), tables, and section breaks.</li>
+            <li><strong>Automatic rolling backup:</strong> Before the first overwrite of an existing <code>.docx</code>, <code>.rtf</code>, or Scrivener scene each session, Editorial saves a timestamped <code>.bak</code> copy (retaining up to 10 rolling backups per file) in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.</li>
+            <li><strong>Full Format-Aware Undo/Redo:</strong> Every text edit, rich paste, bulk punctuation transform, font/size/color/highlight/alignment/heading change, and note edit is tracked on one unified <span class="shortcut">Ctrl+Z</span> / <span class="shortcut">Ctrl+Y</span> timeline.</li>
         </ul>
 
         <h2>Rich Copy &amp; Paste</h2>
         <p>In <strong>Formatted View</strong>, <span class="shortcut">Ctrl+C</span>, <span class="shortcut">Ctrl+X</span>, and <span class="shortcut">Ctrl+V</span> read and write native HTML clipboard formatting (<code>CF_HTML</code>), preserving bold, italics, underline, strikethrough, highlights, colors, fonts, sizes, headings, and centering between Editorial, Word, Scrivener, and Google Docs. Use <strong>Edit &rarr; Paste Plain Text</strong> (<span class="shortcut">Ctrl+Shift+V</span>) whenever you want unformatted text.</p>
 
         <h2>Proportional Zoom</h2>
-        <p>Press <span class="shortcut">Ctrl+=</span> / <span class="shortcut">Ctrl+-</span> (or <span class="shortcut">Ctrl+MouseWheel</span>) to zoom in and out. In Formatted View, explicit document font sizes (like 12pt body text and 24pt chapter titles) scale proportionally on screen without changing the actual point sizes saved to your <code>.docx</code> file.</p>
+        <p>Press <span class="shortcut">Ctrl+=</span> / <span class="shortcut">Ctrl+-</span> (or <span class="shortcut">Ctrl+MouseWheel</span>) to zoom in and out. In Formatted View, explicit document font sizes (like 12pt body text and 24pt chapter titles) scale proportionally on screen without changing the actual point sizes saved to your file.</p>
     </main>
 </body>
 </html>

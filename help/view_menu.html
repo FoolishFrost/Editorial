@@ -215,14 +215,20 @@ code {
     </nav>
     <main class="content">
 <h1>View Menu Reference</h1>
-        <p>Controls display layout, formatting visibility, document highlights, and editor zoom.</p>
+        <p>Controls display layout, color themes, Manuscript Outline / Binder visibility, formatting visibility, document highlights, and editor zoom.</p>
         <ul>
             <li><strong>Line Numbers:</strong> Shows or hides the line-number column along the left edge of the editor.</li>
             <li><strong>Indent First Line:</strong> Applies a print-style first-line indent to narrative paragraphs (leaving centered and right-aligned lines flush) without inserting real tab characters into your file.</li>
-            <li><strong>Formatted View:</strong> Toggles between <a href="formatting.html">Formatted View</a> (shows the <strong>Format</strong> menu and formatting toolbar and renders fonts, sizes, bold/italic/underline/strikethrough, colors, highlights, alignment, headings, and Word comments) and <strong>Simple View</strong> (hides the Format menu and formatting toolbar and renders flat monospace text while keeping all underlying <code>.docx</code> formatting intact).</li>
-            <li><strong>Show Document Highlights:</strong> Toggles visibility of Word-style document highlights (Yellow, Cyan, Green, Pink, Gray) on screen without deleting them from your manuscript—helpful when running an Editorial analysis pass over a heavily highlighted draft.</li>
-            <li><strong>Zoom In</strong> <span class="shortcut">Ctrl+=</span> / <strong>Zoom Out</strong> <span class="shortcut">Ctrl+-</span> (or <span class="shortcut">Ctrl+MouseWheel</span>): Scales text size smoothly on screen. In Formatted View, explicit <code>.docx</code> point sizes scale proportionally without altering the saved document's font sizes.</li>
+            <li><strong>Formatted View:</strong> Toggles between <a href="formatting.html">Formatted View</a> (shows the <strong>Format</strong> menu and formatting toolbar and renders fonts, sizes, bold/italic/underline/strikethrough, colors, highlights, alignment, headings, and Word/Scrivener comments) and <strong>Simple View</strong> (hides the Format menu and formatting toolbar and renders flat monospace text while keeping all underlying formatting intact).</li>
+            <li><strong>Show Document Highlights:</strong> Toggles visibility of Word/Scrivener document highlights (Yellow, Cyan, Green, Pink, Gray) on screen without deleting them from your manuscript—helpful when running an Editorial analysis pass over a heavily highlighted draft.</li>
+            <li><strong>Theme:</strong> Switch instantly between <strong>System (Auto)</strong>, <strong>Dark (Catppuccin)</strong>, <strong>Light</strong>, <strong>Sepia (Paper)</strong>, and <strong>High Contrast (Color-Blind Safe)</strong>.</li>
+            <li><strong>Manuscript Outline</strong> <span class="shortcut">Ctrl+Shift+O</span>: Toggles the resizable left sidebar. For standalone files (<code>.docx</code>, <code>.rtf</code>, <code>.txt</code>, <code>.md</code>), it lists chapters, headings, and scene breaks with word counts and active-mode hit counts; for open Scrivener 3 projects, it displays the interactive <strong>Scrivener Binder</strong> tree.</li>
+            <li><strong>Zoom In</strong> <span class="shortcut">Ctrl+=</span> / <strong>Zoom Out</strong> <span class="shortcut">Ctrl+-</span> (or <span class="shortcut">Ctrl+MouseWheel</span>): Scales text size smoothly on screen. In Formatted View, explicit document point sizes scale proportionally without altering the saved font sizes.</li>
         </ul>
+        <figure style="margin: 18px 0;">
+            <img src="img/ngram_light_theme.jpg" alt="Editorial Light Theme with Binder sidebar and N-gram Scan drawer" style="max-width: 100%; border-radius: 6px; border: 1px solid var(--bg-overlay);" />
+            <figcaption style="color: var(--text-subtle); font-size: 0.86rem; margin-top: 6px;">Editorial in <strong>Light</strong> theme with the resizable Binder sidebar and the N-gram Scan drawer open.</figcaption>
+        </figure>
     </main>
 </body>
 </html>

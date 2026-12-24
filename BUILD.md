@@ -6,7 +6,7 @@ If asked to "build as per BUILD.md", follow these steps exactly.
 
 Watch Files (Build-Critical)
 ----------------------------
-- editorial.py
+- editorial_config.py (imported by editorial.py)
   - APP_VERSION must match release target.
 - scripts/package.ps1
   - Default Version should match current target.
@@ -25,7 +25,7 @@ Versioning
   - Major changes: bump middle segment (X.Y.Z -> X.Y+1.0), example: 1.1.1 -> 1.2.0
   - Massive app-changing releases: bump first segment (X.Y.Z -> X+1.0.0), example: 1.2.0 -> 2.0.0
 - Update versions in these files before packaging:
-  - editorial.py -> APP_VERSION
+  - editorial_config.py -> APP_VERSION
   - scripts/package.ps1 -> default -Version parameter
   - installer/Editorial.iss -> MyAppVersion (handled automatically by package.ps1 when -Version is passed)
 
@@ -61,7 +61,7 @@ Mandatory Build Verifications
   - dist/dictionary.json, dist/cliches.txt, and dist/redundancies.txt exist.
   - The portable ZIP packages all three external resources.
 - Confirm app/runtime version values align:
-  - editorial.py APP_VERSION == X.Y.Z
+  - editorial_config.py APP_VERSION == X.Y.Z
   - scripts/package.ps1 default Version == X.Y.Z
 - Confirm installer branding metadata is present in installer/Editorial.iss:
   - AppPublisher

@@ -215,18 +215,21 @@ code {
     </nav>
     <main class="content">
 <h1>File Menu Reference</h1>
-        <p>Manages opening, saving, recent manuscripts, crash recovery, and application settings.</p>
+        <p>Manages opening, saving, Scrivener 3 projects, recent manuscripts, crash recovery, and application settings.</p>
         <ul>
             <li><strong>New</strong> <span class="shortcut">Ctrl+N</span>: Clears the editor to begin a blank document. Prompts to save if you have unsaved changes.</li>
-            <li><strong>Open...</strong> <span class="shortcut">Ctrl+O</span>: Opens a Word document (<code>.docx</code>), plain text file (<code>.txt</code>), or Markdown file (<code>.md</code>). If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists beside the file, book-specific POV names and mode settings load automatically.</li>
-            <li><strong>Open Recent:</strong> Lists your most recently opened manuscripts for one-click reopening.</li>
-            <li><strong>Save</strong> <span class="shortcut">Ctrl+S</span>: Atomically saves the current file, clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar. For <code>.docx</code> files, Editorial saves a rolling timestamped backup in <code>%APPDATA%\Foolish Designs\Editorial\backups</code> before the first overwrite each session and patches only modified paragraphs in place so untouched paragraphs, headers, footers, page setup, footnotes, and section breaks remain intact.</li>
-            <li><strong>Save As...</strong> <span class="shortcut">Ctrl+Shift+S</span>: Saves the current manuscript under a new name, folder, or format (<code>.docx</code>, <code>.txt</code>, or <code>.md</code>).</li>
-            <li><strong>Settings...</strong>: Opens the configuration dialog with three tabs—<strong>Spelling Checker</strong>, <strong>Mode Settings</strong>, and <strong>Mode Lists</strong>—plus a one-click <strong>Reset to Defaults</strong> button.</li>
+            <li><strong>Open&hellip;</strong> <span class="shortcut">Ctrl+O</span>: Opens a Word document (<code>.docx</code>), Rich Text file (<code>.rtf</code>), plain text file (<code>.txt</code>), or Markdown file (<code>.md</code>). If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists beside the file, book-specific POV names and mode settings load automatically.</li>
+            <li><strong>Open Recent:</strong> Lists your most recently opened manuscripts and Scrivener projects for one-click reopening.</li>
+            <li><strong>Save</strong> <span class="shortcut">Ctrl+S</span>: Atomically saves the current file (or all modified scenes in an open Scrivener project), clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar. For <code>.docx</code>, <code>.rtf</code>, and <code>.scriv</code> files, Editorial saves rolling timestamped backups in <code>%APPDATA%\Foolish Designs\Editorial\backups</code> before the first overwrite each session.</li>
+            <li><strong>Save As&hellip;</strong> <span class="shortcut">Ctrl+Shift+S</span>: Saves the current manuscript under a new name, folder, or format (<code>.docx</code>, <code>.rtf</code>, <code>.txt</code>, or <code>.md</code>).</li>
+            <li><strong>Open Scrivener Project (.scriv)&hellip;:</strong> Opens a Scrivener 3 <code>.scriv</code> project folder in the left Binder sidebar and loads the Draft/Manuscript in Scrivenings mode with an animated progress overlay. Refuses to open if Scrivener currently holds <code>Files/user.lock</code>.</li>
+            <li><strong>Save Scrivener Project:</strong> Atomically saves only modified scenes back into <code>Files/Data/&lt;UUID&gt;/content.rtf</code> (and <code>content.comments</code>), updates <code>Files/search.indexes</code>, and checks for external cloud-sync conflicts before overwriting.</li>
+            <li><strong>Save Scrivener Project As&hellip;:</strong> Copies the open <code>.scriv</code> package to a new <code>.scriv</code> folder, saves all buffered scene edits there, and leaves the original project completely untouched.</li>
+            <li><strong>Settings&hellip;:</strong> Opens the configuration dialog with three tabs—<strong>Spelling Checker</strong>, <strong>Mode Settings</strong>, and <strong>Mode Lists</strong>—plus a one-click <strong>Reset to Defaults</strong> button.</li>
             <li><strong>Exit:</strong> Closes the application (prompting if you have unsaved edits).</li>
         </ul>
         <div class="tip-box">
-            <strong>Silent Auto-Save &amp; Crash Recovery:</strong> Every 60 seconds, if you have unsaved changes, Editorial writes an atomic recovery snapshot to its local AppData folder. Clean saves and clean exits remove the snapshot automatically.
+            <strong>Silent Auto-Save &amp; Crash Recovery:</strong> Every 60 seconds, if you have unsaved changes, Editorial writes an atomic recovery snapshot (including rich formatting, inline tokens, and multi-scene Scrivener drafts) to its local AppData folder. Clean saves and clean exits remove the snapshot automatically.
         </div>
     </main>
 </body>

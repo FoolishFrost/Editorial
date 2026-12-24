@@ -221,10 +221,10 @@ code {
             <li><strong>Convert to Straight Quotes:</strong> Converts curly quotes back to plain straight quotes (useful for Markdown or plain-text compilers).</li>
             <li><strong>Convert Ellipses to Standard (...):</strong> Normalizes spaced ellipses (<code>. . .</code>), Unicode ellipses (<code>&hellip;</code>), and four-dot slips (<code>....</code>) to standard three dots (<code>...</code>).</li>
             <li><strong>Convert Ellipses to Character (&hellip;):</strong> Replaces three-dot ellipses with the single Unicode ellipsis character (<code>&hellip;</code>).</li>
-            <li><strong>Clean Whitespace:</strong> Removes trailing spaces/tabs from line ends and collapses accidental double spaces into single spaces.</li>
+            <li><strong>Clean Whitespace:</strong> Removes trailing spaces/tabs from line ends and collapses accidental double spaces into single spaces. Intentionally leaves blank lines and trailing scene breaks untouched.</li>
         </ul>
         <div class="tip-box">
-            <strong>Tip:</strong> All Punctuation menu utilities create a single undo checkpoint, so you can revert any conversion instantly with <span class="shortcut">Ctrl+Z</span>.
+            <strong>Tip:</strong> All Punctuation menu utilities use fast surgical edits that preserve rich formatting and Scrivenings scene dividers—even across 100,000+ word manuscripts—and create a single instant undo checkpoint (<span class="shortcut">Ctrl+Z</span> / <span class="shortcut">Ctrl+Y</span>).
         </div>
     </main>
 </body>

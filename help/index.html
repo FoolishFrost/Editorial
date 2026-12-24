@@ -214,15 +214,22 @@ code {
         </ul>
     </nav>
     <main class="content">
-<h1>Editorial 2.0 User Manual</h1>
-        <p>Welcome to <strong>Editorial</strong>, an offline-first, zero-AI desktop editor built specifically for fiction writers and editors. It works natively with Word (<code>.docx</code>), plain text (<code>.txt</code>), and Markdown (<code>.md</code>) manuscripts of 100,000+ words.</p>
-        <p>Editorial never rewrites your prose on its own. Instead, it gives you <strong>15 focused algorithmic revision passes</strong> (plus an <strong>N-gram Scan</strong> companion drawer) that spotlight common prose habits—so <em>you</em> make every creative decision.</p>
+<h1>Editorial 2.1 User Manual</h1>
+        <p>Welcome to <strong>Editorial</strong>, an offline-first, zero-AI desktop editor built specifically for fiction writers and editors. It works natively with <strong>Scrivener 3 (<code>.scriv</code>)</strong> projects, Word (<code>.docx</code>), Rich Text (<code>.rtf</code>), plain text (<code>.txt</code>), and Markdown (<code>.md</code>) manuscripts of 100,000+ words.</p>
+        <p>Editorial never rewrites your prose on its own. Instead, it gives you <strong>15 focused algorithmic revision passes</strong> (plus an <strong>N-gram Scan</strong> companion drawer and <strong>Diagnostic Summary Report</strong>) that spotlight common prose habits—so <em>you</em> make every creative decision.</p>
+
+        <figure style="margin: 18px 0;">
+            <img src="img/scrivener_binder.jpg" alt="Editorial editing a multi-scene Scrivener 3 project (Frankenstein) in Formatted View" style="max-width: 100%; border-radius: 6px; border: 1px solid var(--bg-overlay);" />
+            <figcaption style="color: var(--text-subtle); font-size: 0.86rem; margin-top: 6px;">Editorial showing a Scrivener 3 Binder sidebar, seamless multi-scene Scrivenings dividers, and Formatted View (example text: Mary Shelley&rsquo;s <em>Frankenstein</em>, public domain).</figcaption>
+        </figure>
 
         <h2>Core Concepts</h2>
         <ul>
-            <li><strong>Simple View vs. Formatted View:</strong> Toggle <a href="formatting.html">View &rarr; Formatted View</a> anytime to edit rich typography, highlights, alignment, headings, and Word comments—or switch to Simple View for flat-text revision while keeping every underlying <code>.docx</code> style intact.</li>
+            <li><strong>Native Scrivener 3 (<code>.scriv</code>), Word (<code>.docx</code>), and RTF (<code>.rtf</code>):</strong> Open full Scrivener 3 projects directly in the left Binder sidebar (editing individual scenes or whole folders/manuscripts seamlessly in Scrivenings view), or open standalone <code>.docx</code> / <code>.rtf</code> manuscripts with lossless round-trip preservation. See the <a href="formatting.html">Formatting, Word, RTF &amp; Scrivener Guide</a>.</li>
+            <li><strong>Simple View vs. Formatted View:</strong> Toggle <a href="formatting.html">View &rarr; Formatted View</a> anytime to edit rich typography, highlights, alignment, headings, and Word/Scrivener comments—or switch to Simple View for flat-text revision while keeping every underlying style intact.</li>
+            <li><strong>Built-In Themes &amp; Manuscript Outline:</strong> Pick from 5 color themes (<strong>System</strong>, <strong>Dark</strong>, <strong>Light</strong>, <strong>Sepia</strong>, and <strong>High Contrast</strong>) under <a href="view_menu.html">View &rarr; Theme</a>, and navigate chapters or Scrivener Binder items with <span class="shortcut">Ctrl+Shift+O</span>.</li>
             <li><strong>One Mode at a Time:</strong> Choose a single pass from the <strong>Editorial Mode</strong> dropdown (or <strong>Tools</strong> menu) so you stay focused on one craft layer at a time instead of drowning in competing underlines.</li>
-            <li><strong>Zero Keystroke Lag:</strong> Highlights never re-run on every keypress. When you edit text, the status bar marks the pass as pending—press <span class="shortcut">F5</span> or click <strong>Refresh</strong> whenever you want to rescan.</li>
+            <li><strong>Zero Keystroke Lag:</strong> Highlights never stall your typing. Press <span class="shortcut">F5</span> (or enable <strong>Tools &rarr; Live Paragraph Analysis</strong>) whenever you want to rescan.</li>
             <li><strong>Fast Navigation:</strong> Step from hit to hit with <strong>&#9664; / &#9654;</strong> (<span class="shortcut">Shift+F3</span> / <span class="shortcut">F3</span>) or click anywhere on the left-gutter density heatmap to jump straight to dense clusters.</li>
             <li><strong>Right-Click Everywhere:</strong> Right-click flagged text for context-aware Quick Fixes, or right-click any selected word/phrase to add it to <strong>POV Names</strong>, your <strong>Custom Dictionary</strong>, or any customizable mode list.</li>
         </ul>
@@ -235,7 +242,7 @@ code {
         </ol>
 
         <div class="tip-box">
-            <strong>Built-In Safety:</strong> Editorial writes local crash-recovery snapshots every 60 seconds, saves files atomically, stores per-book settings in <code>&lt;manuscript&gt;.editorial.json</code>, and automatically saves a timestamped rolling backup (up to 10 copies, created before the first overwrite each session) in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.
+            <strong>Built-In Safety:</strong> Editorial writes local crash-recovery snapshots every 60 seconds (including multi-scene Scrivener drafts with preserved formatting and tokens), refuses to open or overwrite locked Scrivener projects (<code>Files/user.lock</code>), guards against external cloud-sync conflicts before saving, saves files atomically, stores per-book settings in <code>&lt;manuscript&gt;.editorial.json</code>, and saves rolling timestamped backups in <code>%APPDATA%\Foolish Designs\Editorial\backups</code>.
         </div>
     </main>
 </body>

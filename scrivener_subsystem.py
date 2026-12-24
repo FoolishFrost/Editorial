@@ -325,8 +325,13 @@ class ScrivenerProject:
             target_rtf = item.rtf_path or os.path.join(data_root, uid, "content.rtf")
             os.makedirs(os.path.dirname(target_rtf), exist_ok=True)
             sess = self._sessions.get(uid) or RtfSession(source_path=target_rtf if os.path.isfile(target_rtf) else None)
-            proj_backup_dir = os.path.join(backup_dir, self.project_name) if backup_dir else None
+            proj_backup_dir = os.path.join(backup_dir, self.project_name, uid) if backup_dir else None
             sess.save(target_rtf, paras, backup_dir=proj_backup_dir, scrivener_mode=True)
+            if proj_backup_dir:
+                comments_src = os.path.join(os.path.dirname(target_rtf), "content.comments")
+                if os.path.isfile(comments_src):
+                    from docx_subsystem import _backup_original_file
+                    _backup_original_file(comments_src, proj_backup_dir)
 
             item.rtf_path = target_rtf
             self._sessions[uid] = sess
@@ -454,7 +459,18 @@ class ScrivenerProject:
                     os.replace(old_backup_dir, dest_abs)
                 raise
             if old_backup_dir and os.path.exists(old_backup_dir):
-                shutil.rmtree(old_backup_dir, ignore_errors=True)
+                if backup_dir:
+                    try:
+                        os.makedirs(backup_dir, exist_ok=True)
+                        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        b_dest = os.path.join(backup_dir, f"{new_proj_name}_{stamp}.scriv.bak")
+                        if os.path.exists(b_dest):
+                            shutil.rmtree(b_dest, ignore_errors=True)
+                        shutil.move(old_backup_dir, b_dest)
+                    except Exception:
+                        shutil.rmtree(old_backup_dir, ignore_errors=True)
+                else:
+                    shutil.rmtree(old_backup_dir, ignore_errors=True)
         except Exception:
             if os.path.exists(stage_dir):
                 shutil.rmtree(stage_dir, ignore_errors=True)

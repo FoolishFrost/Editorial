@@ -1201,7 +1201,8 @@ def serialize_paragraphs_to_rtf(
             run_body = ("{" + "".join(r_ctrl) + " " + escaped + "}") if r_ctrl else escaped
             hlink_tag = next((t for t in tag_set if t.startswith(HYPERLINK_TAG_PREFIX)), None)
             if hlink_tag and not open_scriv_fields:
-                h_url, _ = decode_hyperlink_tag(hlink_tag)
+                from docx_subsystem import decode_hyperlink_url
+                h_url = decode_hyperlink_url(hlink_tag)
                 if h_url:
                     esc_url = _escape_rtf_text(h_url)
                     run_body = f'{{\\field{{\\*\\fldinst HYPERLINK "{esc_url}"}}{{\\fldrslt {run_body}}}}}'

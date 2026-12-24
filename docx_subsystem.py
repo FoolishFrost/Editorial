@@ -70,9 +70,12 @@ def is_inline_format_tag(tag: str) -> bool:
     )
 
 
-def encode_hyperlink_tag(rid: str | None, anchor: str | None) -> str:
+def encode_hyperlink_tag(rid: str | None, anchor: str | None, url: str | None = None) -> str:
     r_part = (rid or "").strip()
     a_part = (anchor or "").strip()
+    u_part = (url or "").strip()
+    if u_part:
+        return f"{HYPERLINK_TAG_PREFIX}r:{r_part}|a:{a_part}|u:{u_part}"
     return f"{HYPERLINK_TAG_PREFIX}r:{r_part}|a:{a_part}"
 
 
@@ -86,6 +89,23 @@ def decode_hyperlink_tag(tag: str) -> tuple[str | None, str | None]:
         elif part.startswith("a:") and len(part) > 2:
             anchor = part[2:]
     return rid, anchor
+
+
+def decode_hyperlink_url(tag: str) -> str | None:
+    """Return resolved external URL from a hyperlink tag (cross-format DOCX/RTF safe, BUG-19)."""
+    body = tag[len(HYPERLINK_TAG_PREFIX):]
+    rid: str | None = None
+    url: str | None = None
+    for part in body.split("|"):
+        if part.startswith("u:") and len(part) > 2:
+            url = part[2:]
+        elif part.startswith("r:") and len(part) > 2:
+            rid = part[2:]
+    if url:
+        return url
+    if rid and ("://" in rid or rid.lower().startswith(("mailto:", "www."))):
+        return rid
+    return None
 
 
 def encode_font_tag(family: str) -> str:
@@ -866,6 +886,17 @@ def _rebuild_paragraph_xml(
         hlink_tag = next((tg for tg in tag_set if tg.startswith(HYPERLINK_TAG_PREFIX)), None)
         if hlink_tag is not None:
             rid, anchor = decode_hyperlink_tag(hlink_tag)
+            ext_url = decode_hyperlink_url(hlink_tag)
+            # If rid is a raw URL (e.g. converted from RTF) or missing from doc.part.rels, register a real OOXML rel (BUG-19)
+            try:
+                rels = doc.part.rels
+                if ext_url and (not rid or rid not in rels):
+                    from docx.opc.constants import RELATIONSHIP_TYPE as _RT
+                    rid = doc.part.relate_to(ext_url, _RT.HYPERLINK, is_external=True)
+                elif rid and rid not in rels and not anchor:
+                    rid = None
+            except Exception:
+                pass
             last_child = p_elem[-1] if len(p_elem) > 0 else None
             if (
                 last_child is not None
@@ -1088,7 +1119,15 @@ class DocxSession:
                     elif child.tag == qn("w:hyperlink"):
                         rid = child.get(qn("r:id"))
                         anchor = child.get(qn("w:anchor"))
-                        hl_tag = encode_hyperlink_tag(rid, anchor)
+                        target_url: str | None = None
+                        if rid:
+                            try:
+                                rel = doc.part.rels.get(rid)
+                                if rel is not None and getattr(rel, "is_external", False):
+                                    target_url = str(rel.target_ref or "")
+                            except Exception:
+                                target_url = None
+                        hl_tag = encode_hyperlink_tag(rid, anchor, url=target_url)
                         _walk_para_nodes(child, extra_tags + (hl_tag,))
                     elif child.tag == qn("w:ins"):
                         _walk_para_nodes(child, extra_tags + ("fmt_ins",))
@@ -1208,6 +1247,15 @@ class DocxSession:
             backup_path = _backup_original_file(abs_target, backup_dir)
             self._backed_up_paths.add(abs_target)
 
+        # Snapshot serialized doc bytes before in-place XML mutation so failed saves can roll back cleanly (BUG-18)
+        import io as _io
+        rollback_buf = _io.BytesIO()
+        try:
+            self.doc.save(rollback_buf)
+            rollback_buf.seek(0)
+        except Exception:
+            rollback_buf = None
+
         body = self.doc.element.body
         new_texts = [p.text for p in paragraphs]
         sm = difflib.SequenceMatcher(None, self._orig_texts, new_texts, autojunk=False)
@@ -1313,6 +1361,14 @@ class DocxSession:
                     os.remove(tmp_path)
             except OSError:
                 pass
+            # Roll back in-memory self.doc so baselines remain consistent on subsequent save retries (BUG-18)
+            if rollback_buf is not None:
+                try:
+                    rollback_buf.seek(0)
+                    self.doc = docx.Document(rollback_buf)
+                    self._orig_elements = [p._p for p in self.doc.paragraphs]
+                except Exception:
+                    pass
             raise
 
         self.source_path = abs_target

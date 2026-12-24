@@ -94,6 +94,7 @@ Execute these phases **in order**. Do not skip ahead to building or tagging unti
   - [ ] Commit (`wiki: update for vX.Y.Z`), push to Wiki remote, and **delete the temporary Wiki clone**.
 
 ### Phase F — Final Public-Facing Audit
+- [ ] Confirm GitHub Actions **CI** (`ci.yml` on `main`) and **Cross-Platform Release Build** (`release.yml` on tag `vX.Y.Z`) both finish **green** (re-running if a transient network/503 blip occurs so the repo page never shows a red **×**).
 - [ ] Query `https://api.github.com/repos/FoolishFrost/Editorial/releases/latest` (the exact endpoint used by in-app **Check for Updates**) and confirm HTTP `200`, `tag_name == "vX.Y.Z"`, and all 3 release assets present.
 - [ ] Confirm all raw GitHub image URLs referenced in `README.md` and the Wiki return HTTP `200`.
 - [ ] Close any completed release-chore or fixed bug issues on GitHub.

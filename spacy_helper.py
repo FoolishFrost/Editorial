@@ -36,10 +36,26 @@ def iter_spacy_docs(
     yield_interval_s: float = 0.025,
     yield_sleep_s: float = 0.005,
 ):
-    """Stream spaCy docs in small batches with periodic GIL yields and thread-safe pipe locking (BUG-17)."""
-    with _NLP_LOCK:
-        last_yield = time.perf_counter()
-        for doc in nlp.pipe(texts, batch_size=batch_size, disable=disable):
+    """Stream spaCy docs in small batches with periodic GIL yields and thread-safe pipe locking (BUG-17).
+
+    Acquires _NLP_LOCK per small batch rather than across `yield` so callers using `zip()`
+    or early `break` never leave _NLP_LOCK held on a suspended generator frame.
+    """
+    it = iter(texts)
+    step = max(1, int(batch_size))
+    last_yield = time.perf_counter()
+    while True:
+        chunk: list[str] = []
+        for _ in range(step):
+            try:
+                chunk.append(next(it))
+            except StopIteration:
+                break
+        if not chunk:
+            break
+        with _NLP_LOCK:
+            batch_docs = list(nlp.pipe(chunk, batch_size=len(chunk), disable=disable))
+        for doc in batch_docs:
             yield doc
             now = time.perf_counter()
             if (now - last_yield) >= yield_interval_s:

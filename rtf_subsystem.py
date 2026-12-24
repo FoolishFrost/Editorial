@@ -1051,7 +1051,7 @@ def parse_rtf_to_paragraphs(
                 _, link_url, link_start = active_web_link_stack.pop()
                 link_end = len(cur_chars)
                 if link_end > link_start:
-                    cur_spans.append((link_start, link_end, encode_hyperlink_tag(link_url, None)))
+                    cur_spans.append((link_start, link_end, encode_hyperlink_tag(link_url, None, url=link_url)))
             i += 1
             continue
 

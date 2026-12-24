@@ -217,6 +217,19 @@ def test_rtf_native_lists_soft_breaks_and_unknown_star_groups_roundtrip(tmp_path
     assert any(m.kind == "rtf_raw" and "customext payload123" in m.detail for m in paras2[0].inline_objects)
 
 
+def test_rtf_bare_domain_hyperlink_preserved_losslessly():
+    raw = (
+        r'{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Georgia;}}\pard\f0\fs24 Contact '
+        r'{\field{\*\fldinst HYPERLINK "FoolishDesigns.com"}{\fldrslt\f0\fs24 FoolishDesigns.com}} today.}'
+    )
+    p1 = parse_rtf_to_paragraphs(raw)
+    o1 = serialize_paragraphs_to_rtf(p1)
+    assert 'HYPERLINK "FoolishDesigns.com"' in o1
+    p2 = parse_rtf_to_paragraphs(o1)
+    o2 = serialize_paragraphs_to_rtf(p2)
+    assert o1 == o2
+
+
 def test_autosave_crash_recovery_preserves_rtf_tables_lists_and_line_breaks(tmp_path):
     raw_rtf = (
         "{\\rtf1\\ansi\\ansicpg1252\\deff0"

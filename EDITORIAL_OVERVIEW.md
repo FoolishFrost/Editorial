@@ -7,22 +7,25 @@ Editorial is a lightweight, offline-first, zero-AI desktop editor designed speci
 ## Core Philosophy
 
 1. **Local and Private**: All text processing, spellchecking, and language analysis run entirely on the local machine. Drafts are never sent to external servers or third-party APIs.
-2. **Distraction-Free Focus**: The user interface is clean, dark-themed, and uncluttered. It keeps the text front and center.
-3. **No Keystroke Lag**: Analysis highlights do not refresh on every keystroke. The editor marks highlights as "stale" when edits occur, allowing writers to work smoothly and click **Refresh** when they are ready to run the analyzers.
-4. **Layout Continuity**: Formatting tools (such as Smart Quotes conversion or Whitespace Cleaning) automatically preserve the user's screen scroll position and cursor coordinates, preventing layout jumping.
+2. **Distraction-Free Focus**: Clean, uncluttered interface with 5 built-in themes (System, Dark, Light, Sepia, and High-Contrast) that keeps the text front and center.
+3. **No Keystroke Lag**: Analysis highlights never stall typing. Highlights mark as "stale" when edits occur (press `F5` to refresh), or enable optional **Live Paragraph Analysis (Auto)** for debounced incremental updates.
+4. **Layout Continuity**: Bulk punctuation tools (Smart/Straight Quotes, Ellipses, Clean Whitespace) use surgical minimal-span edits that preserve formatting, Scrivenings dividers, scroll position, and cursor coordinates in a single undoable step.
 
 ---
 
 ## Standard Features
 
-* **Native `.docx` Round-Trip**: Opens and saves Word (`.docx`) manuscripts alongside `.txt` and `.md` files. Unmodified `.docx` paragraphs retain their original XML byte-for-byte (preserving page setup, headers, footers, footnotes, and section breaks), with automatic `.bak` backups on save.
-* **Simple View & Formatted View**: Toggle between distraction-free flat-text editing (Simple View) and rich typography controls (Formatted View: fonts, sizes, bold, italic, underline, strikethrough, text colors, highlight colors, alignment, headings `H1`–`H3`, and Word comments/notes), with proportional zoom and full format-aware Undo/Redo.
+* **Native Scrivener 3 (`.scriv`) Project Support**: Opens Scrivener 3 projects directly in a resizable Binder sidebar with seamless Scrivenings multi-scene editing, animated async loading & scene caching, native Inspector Comments (`content.comments`), dirty-only atomic saves (`Files/search.indexes` sync), hard `Files/user.lock` protection, and pre-save external-change conflict warnings.
+* **Native `.docx` & `.rtf` Round-Trip**: Opens and saves Word (`.docx`) and Rich Text (`.rtf`) manuscripts alongside `.txt` and `.md` files. Unmodified `.docx` paragraphs retain their original XML byte-for-byte, and RTF tables, inline images, native lists, soft breaks (`\line`), hyperlinks, footnotes, and custom `{\*\...}` groups are preserved verbatim via protected tokens, with rolling `.bak` backups on save.
+* **Simple View & Formatted View**: Toggle between distraction-free flat-text editing (Simple View) and rich typography controls (Formatted View: fonts, sizes, bold, italic, underline, strikethrough, text colors, highlight colors, alignment, headings `H1`–`H3`, and Word/Scrivener comments), with proportional zoom and full format-aware Undo/Redo.
+* **5 Color Themes & Manuscript Outline**: Switch themes under `View → Theme` and toggle the resizable `View → Manuscript Outline` (`Ctrl+Shift+O`) / Scrivener Binder panel.
+* **Diagnostic Summary Report**: Export standalone HTML or Markdown manuscript health reports via `Tools → Diagnostic Summary Report…`.
 * **Rich Clipboard (`CF_HTML`)**: Copy and paste formatted prose directly between Editorial, Word, Scrivener, and Google Docs, plus **Paste Plain Text** (`Ctrl+Shift+V`).
-* **Recent Files**: Quickly reopen recent manuscripts from `File → Recent Files`.
+* **Open Recent**: Quickly reopen recent manuscripts and Scrivener projects from `File → Open Recent`.
 * **Drafting Layout**: Includes paragraph-level first-line indent toggling (simulating a print book layout) and line numbering.
-* **Smart Punctuation Utilities**: Automated conversion between smart (curly) and straight quotes, spaced and unspaced ellipses, and clean whitespace operations.
+* **Smart Punctuation Utilities**: Instant surgical conversion between smart (curly) and straight quotes, standard (`...`) and single-character (`…`) ellipses, and whitespace cleanup.
 * **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript.
-* **Silent Auto-Save & Crash Recovery**: Writes atomic local recovery snapshots every 60 seconds and prompts to restore unsaved work after unexpected shutdowns.
+* **Silent Auto-Save & Crash Recovery**: Writes atomic local recovery snapshots every 60 seconds (including rich formatting, preserved tokens, and multi-scene Scrivener drafts) and prompts to restore unsaved work after unexpected shutdowns.
 
 ---
 

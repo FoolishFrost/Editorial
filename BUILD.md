@@ -4,6 +4,11 @@ Editorial Build And Release Rules
 Use this file as the source of truth for build/release workflow.
 If asked to "build as per BUILD.md", follow these steps exactly.
 
+Test Build vs. Public Publication
+---------------------------------
+- Local test builds: Follow the Versioning, Build Steps, and Mandatory Build Verifications below. You do NOT need the full public publication checklist for internal test builds.
+- Forward-facing public releases: Follow `PUBLICATION_CHECKLIST.md` + `publish.md` in full (updating offline `help/`, screenshots, `README.md`, `CHANGELOG.md`, and `RELEASE_NOTES_vX.Y.Z.md` BEFORE the final build), and run `.\.venv\Scripts\python.exe scripts\verify_release_ready.py` as a mandatory pre-publish gate.
+
 Watch Files (Build-Critical)
 ----------------------------
 - editorial_config.py (imported by editorial.py)
@@ -70,6 +75,9 @@ Mandatory Build Verifications
   - AppUpdatesURL
   - VersionInfoCompany
   - VersionInfoProductName
+- For forward-facing public releases, run the automated gate and confirm 0 errors:
+  - .\.venv\Scripts\python.exe scripts\verify_release_ready.py
+  - Complete all checkboxes in PUBLICATION_CHECKLIST.md before tagging or publishing.
 
 Installer Branding And Security Note
 ------------------------------------

@@ -8,15 +8,24 @@ This file is intentionally procedural and should be executed step-by-step.
 
 When To Run
 -----------
-- After build artifacts are created and validated (see BUILD.md).
-- When code/docs changes are ready for public release.
+- For every forward-facing public release (not required for quick local test builds).
+- Execute `PUBLICATION_CHECKLIST.md` Phases A–B **before** the final `scripts/package.ps1` build so updated offline `help/` HTML and screenshots are bundled into the shipped installer and portable ZIP.
+- After build artifacts are created and validated (see `BUILD.md` and `scripts/verify_release_ready.py`).
 
 Watch Files (Publish-Critical)
 ------------------------------
+- PUBLICATION_CHECKLIST.md
+  - Master forward-facing release checklist and postmortem guardrails.
+- scripts/verify_release_ready.py
+  - Automated pre-publish verifier (must pass with 0 errors before tagging/publishing).
+- help/*.html and help/img/*
+  - Offline manual bundled into the installer and portable ZIP; update BEFORE the final build.
 - README.md
   - Must point to current release tag and asset URLs.
-- RELEASE_NOTES_vX.Y.Z.md
+- CHANGELOG.md & RELEASE_NOTES_vX.Y.Z.md
   - Must include Simple Change Notes (plain language bullets).
+- EDITORIAL_OVERVIEW.md & TEST.md
+  - Keep aligned with shipped features and menu labels.
 - publish.md
   - Keep this runbook current after each release.
 - BUILD.md
@@ -28,14 +37,16 @@ Watch Files (Publish-Critical)
 
 Preflight Checklist
 -------------------
+- Walk through `PUBLICATION_CHECKLIST.md` (Phases A–D) and run `.\.venv\Scripts\python.exe scripts\verify_release_ready.py` (0 errors required).
 - Confirm app version is finalized and consistent:
   - editorial_config.py -> APP_VERSION
   - scripts/package.ps1 -> default Version
   - installer/Editorial.iss -> MyAppVersion
-- Confirm local build artifacts exist and launch:
+- Confirm local build artifacts exist, are fresh (not locked/stale), and launch:
   - dist/Editorial.exe
   - release/Editorial-Setup-X.Y.Z.exe
   - release/Editorial-X.Y.Z-portable.zip
+  - release/SHA256SUMS.txt
 - Confirm release notes/changelog text is prepared.
 - Prepare simple change notes for this release (3-7 short bullets, plain language).
 - Confirm wiki/manual updates are drafted.
@@ -164,5 +175,7 @@ If you ask an assistant to publish, use:
 
 Related
 -------
+- PUBLICATION_CHECKLIST.md: Mandatory forward-facing release checklist & lessons learned
+- scripts/verify_release_ready.py: Automated pre-publish release gate
 - BUILD.md: Build and packaging rules
 - PACKAGING.md: Packaging notes and prerequisites

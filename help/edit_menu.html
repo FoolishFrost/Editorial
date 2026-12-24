@@ -181,7 +181,7 @@ code {
         <h2>Manual Index</h2>
         <ul>
             <li><a href="index.html">Introduction</a></li>
-            <li><a href="formatting.html">Formatting & Word (.docx)</a></li>
+            <li><a href="formatting.html">Formatting, Word, RTF &amp; Scrivener</a></li>
         </ul>
         <h2>Menu References</h2>
         <ul>
@@ -217,13 +217,13 @@ code {
 <h1>Edit Menu Reference</h1>
         <p>Provides unified format-aware undo/redo, rich clipboard operations, and document search/replace.</p>
         <ul>
-            <li><strong>Undo</strong> <span class="shortcut">Ctrl+Z</span>: Reverts the last text edit, rich paste, formatting change (font, size, bold, italic, underline, strikethrough, color, highlight, alignment, heading), or note change.</li>
-            <li><strong>Redo</strong> <span class="shortcut">Ctrl+Y</span>: Re-applies the last undone text or formatting change.</li>
-            <li><strong>Cut / Copy / Paste</strong> (<span class="shortcut">Ctrl+X</span> / <span class="shortcut">Ctrl+C</span> / <span class="shortcut">Ctrl+V</span>): In <strong>Formatted View</strong>, preserves rich formatting (<code>CF_HTML</code>) when copying between Editorial, Microsoft Word, Scrivener, Google Docs, and browsers. In <strong>Simple View</strong>, operates as plain text.</li>
+            <li><strong>Undo</strong> <span class="shortcut">Ctrl+Z</span>: Reverts the last text edit, rich paste, bulk punctuation transform, formatting change (font, size, bold, italic, underline, strikethrough, color, highlight, alignment, heading), or note change in a single step.</li>
+            <li><strong>Redo</strong> <span class="shortcut">Ctrl+Y</span>: Re-applies the last undone text, bulk transform, or formatting change.</li>
+            <li><strong>Cut / Copy / Paste</strong> (<span class="shortcut">Ctrl+X</span> / <span class="shortcut">Ctrl+C</span> / <span class="shortcut">Ctrl+V</span>): In <strong>Formatted View</strong>, preserves rich formatting (<code>CF_HTML</code>) when copying between Editorial, Microsoft Word, Scrivener, Google Docs, and browsers. In <strong>Simple View</strong>, operates as plain text. In Scrivener Scrivenings mode, Cut and Paste are automatically guarded against crossing scene divider bars so scenes can never merge accidentally.</li>
             <li><strong>Paste Plain Text</strong> <span class="shortcut">Ctrl+Shift+V</span>: Pastes clipboard contents without any formatting tags, even while in Formatted View.</li>
             <li><strong>Select All</strong> <span class="shortcut">Ctrl+A</span>: Selects the entire manuscript.</li>
-            <li><strong>Find...</strong> <span class="shortcut">Ctrl+F</span>: Opens the bottom search bar. Matches highlight across the draft so you can step through them quickly.</li>
-            <li><strong>Replace...</strong> <span class="shortcut">Ctrl+H</span>: Opens search-and-replace controls for single-step or global replacements in a single undoable action.</li>
+            <li><strong>Find&hellip;</strong> <span class="shortcut">Ctrl+F</span>: Opens the bottom search bar (supporting plain-text, case-sensitive, whole-word, and Regex search with a built-in 2-second timeout guard against runaway patterns). Matches highlight across the draft so you can step through them quickly.</li>
+            <li><strong>Replace&hellip;</strong> <span class="shortcut">Ctrl+H</span>: Opens search-and-replace controls for single-step or global replacements in a single undoable action (automatically preserving Scrivenings scene dividers).</li>
         </ul>
     </main>
 </body>

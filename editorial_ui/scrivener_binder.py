@@ -274,7 +274,8 @@ class ScrivenerBinderMixin:
             "Caps_Lock", "Escape",
         }:
             return False
-        if state & 0x4:  # Ctrl held (cut/paste have their own explicit divider guards)
+        # Allow non-editing Ctrl shortcuts, but STILL guard Ctrl+BackSpace / Ctrl+Delete against dividers (BUG-33)
+        if (state & 0x4) and keysym not in ("BackSpace", "Delete"):
             return False
 
         div_lines = self._get_scrivener_divider_lines()

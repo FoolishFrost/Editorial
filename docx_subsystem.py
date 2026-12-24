@@ -440,10 +440,11 @@ def _sanitize_paragraph_text(text: str) -> str:
 
 
 def _extract_base_rpr(p_elem: Any) -> Any | None:
-    """Copy a clean base <w:rPr> (font, size, color) from the first run in *p_elem*."""
-    first_r = p_elem.find(qn("w:r"))
-    if first_r is None:
+    """Copy a clean base <w:rPr> (font, size, color) from *p_elem* without bleeding run-1-only styles (BUG-32)."""
+    runs = p_elem.findall(qn("w:r"))
+    if not runs:
         return None
+    first_r = runs[0]
     rpr = first_r.find(qn("w:rPr"))
     if rpr is None:
         return None
@@ -453,6 +454,18 @@ def _extract_base_rpr(p_elem: Any) -> Any | None:
         child = cloned.find(qn(f"w:{tag_local}"))
         if child is not None:
             cloned.remove(child)
+    # If the paragraph has multiple runs, do not bleed run-1-specific character style/shading/borders/color
+    # unless other runs also carry them (BUG-32)
+    if len(runs) > 1:
+        for tag_local in ("rStyle", "shd", "bdr", "color"):
+            child = cloned.find(qn(f"w:{tag_local}"))
+            if child is not None:
+                tag_q = qn(f"w:{tag_local}")
+                if not all(
+                    (r.find(qn("w:rPr")) is not None and r.find(qn("w:rPr")).find(tag_q) is not None)
+                    for r in runs[1:]
+                ):
+                    cloned.remove(child)
     return cloned if len(cloned) > 0 else None
 
 
@@ -761,7 +774,7 @@ def _rebuild_paragraph_xml(
 
     _prune_orphaned_comments(doc, removed_comment_ids)
 
-    # Apply explicit alignment if specified
+    # Apply explicit alignment in valid OOXML CT_PPr schema order (before rPr/sectPr/etc., BUG-32)
     if align in _NAME_TO_WD_ALIGN:
         ppr = p_elem.find(qn("w:pPr"))
         if ppr is None:
@@ -770,7 +783,23 @@ def _rebuild_paragraph_xml(
         jc = ppr.find(qn("w:jc"))
         if jc is None:
             jc = OxmlElement("w:jc")
-            ppr.append(jc)
+            after_jc_tags = {
+                qn("w:textDirection"),
+                qn("w:textAlignment"),
+                qn("w:textboxTightWrap"),
+                qn("w:outlineLvl"),
+                qn("w:divId"),
+                qn("w:cnfStyle"),
+                qn("w:rPr"),
+                qn("w:sectPr"),
+                qn("w:pPrChange"),
+            }
+            insert_at = len(ppr)
+            for idx_c, ch_el in enumerate(ppr):
+                if ch_el.tag in after_jc_tags:
+                    insert_at = idx_c
+                    break
+            ppr.insert(insert_at, jc)
         jc.set(qn("w:val"), "both" if align == "justify" else align)
 
     valid_notes = [

@@ -139,9 +139,9 @@ _OPEN_COMPOUND_STOPWORDS: frozenset[str] = frozenset({
 _ALPHA_WORD_RE = re.compile(r"\b[A-Za-z]{4,}\b")
 
 # Characters immediately preceding a word (ignoring horizontal space) that indicate
-# a sentence, line, heading, or dialogue start — where capitalization is expected.
+# a sentence, line, heading, or dialogue start — where capitalization is expected (BUG-24: include closing curly quotes).
 _SENTENCE_START_PREV: frozenset[str] = frozenset({
-    "", "\n", "\r", ".", "!", "?", "\u2026", ":", '"', "\u201c", "'", "\u2018", "(", "[", "{", "\u2014",
+    "", "\n", "\r", ".", "!", "?", "\u2026", ":", '"', "\u201c", "\u201d", "'", "\u2018", "\u2019", "(", "[", "{", "\u2014",
 })
 
 

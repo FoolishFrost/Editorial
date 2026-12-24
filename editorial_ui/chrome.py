@@ -2147,7 +2147,7 @@ class ChromeMixin:
         if getattr(sys, 'frozen', False):
             base_dir = os.path.dirname(sys.executable)
         else:
-            base_dir = os.path.dirname(os.path.abspath(__file__))
+            base_dir = _SCRIPT_DIR
 
         filename_map = {
             "": "index.html",
@@ -2413,7 +2413,7 @@ class ChromeMixin:
         return lat > cur
 
     def _get_git_metadata(self) -> tuple[str | None, str | None]:
-        repo_dir = os.path.dirname(os.path.abspath(__file__))
+        repo_dir = _SCRIPT_DIR
         if not os.path.isdir(os.path.join(repo_dir, ".git")):
             return None, None
 

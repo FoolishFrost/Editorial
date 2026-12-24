@@ -50,7 +50,11 @@ def is_sentence_break(block: str, idx: int) -> bool:
 
         is_terminal = saw_linebreak or tail >= len(block)
         if not is_terminal and tail < len(block):
-            if block[tail].isupper():
+            # Skip opening quotes/brackets before checking next-sentence capitalization (BUG-27)
+            chk = tail
+            while chk < len(block) and block[chk] in '"\'\u201c\u2018([{':
+                chk += 1
+            if chk < len(block) and block[chk].isupper():
                 is_terminal = True
         return is_terminal
 
@@ -69,7 +73,7 @@ def is_sentence_break(block: str, idx: int) -> bool:
         token = block[k + 1:j + 1].lower()
         if token and f"{token}." in _COMMON_ABBREVIATIONS:
             return False
-        if len(token) == 1 and token.isalpha() and idx + 2 < len(block) and block[idx + 2].isupper():
+        if len(token) == 1 and token.isalpha() and token != "i" and idx + 2 < len(block) and block[idx + 2].isupper():
             return False
     return True
 

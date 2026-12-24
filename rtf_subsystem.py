@@ -523,6 +523,7 @@ def parse_rtf_to_paragraphs(
     n = len(raw_rtf)
     skip_chars_after_u = 0
     saw_trailing_par = False
+    pending_high_surrogate: int | None = None
 
     while i < n:
         ch = raw_rtf[i]
@@ -764,13 +765,25 @@ def parse_rtf_to_paragraphs(
             if state.skip:
                 continue
 
-            # Handle Unicode \uN
+            # Handle Unicode \uN (recombine UTF-16 surrogate pairs so astral chars like emoji stay valid UTF-8, BUG-31)
             if word == "u" and param is not None:
                 codepoint = param if param >= 0 else param + 65536
-                try:
-                    _emit_text(chr(codepoint), state)
-                except ValueError:
-                    pass
+                if 0xD800 <= codepoint <= 0xDBFF:
+                    pending_high_surrogate = codepoint
+                elif 0xDC00 <= codepoint <= 0xDFFF:
+                    if pending_high_surrogate is not None:
+                        combined = 0x10000 + ((pending_high_surrogate - 0xD800) << 10) + (codepoint - 0xDC00)
+                        pending_high_surrogate = None
+                        try:
+                            _emit_text(chr(combined), state)
+                        except ValueError:
+                            pass
+                else:
+                    pending_high_surrogate = None
+                    try:
+                        _emit_text(chr(codepoint), state)
+                    except ValueError:
+                        pass
                 skip_chars_after_u = state.uc
                 continue
             if word == "uc" and param is not None:

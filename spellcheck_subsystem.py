@@ -51,7 +51,8 @@ def _extract_spellcheck_tokens(content: str) -> list[tuple[str, tuple[int, int]]
     as a single token.
     """
     tokens: list[tuple[str, tuple[int, int]]] = []
-    for match in re.finditer(r"[A-Za-z]+(?:['\u2019][A-Za-z]+)?", content):
+    # Unicode-aware word matching so accented words/names (café, naïve, Renée) are not split (BUG-26)
+    for match in re.finditer(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)?", content):
         word = match.group(0)
         # Normalize curly apostrophe to straight apostrophe for spellchecker lookup
         normalized_word = word.replace("\u2019", "'")

@@ -1810,6 +1810,28 @@ class ModeRunnerMixin:
             total_chars = max(1, self._text_char_length())
             current_text = self.text.get("1.0", "end-1c")
             line_starts = self._build_line_starts(current_text)
+            # Track wrapped display-line positions so Pacing Lane aligns with text.yview() (BUG-34)
+            try:
+                disp_res = self.text.count("1.0", "end-1c", "displaylines")
+                total_disp_lines = max(1, int(disp_res[0])) if disp_res else 0
+            except Exception:
+                total_disp_lines = 0
+            prev_disp_idx = "1.0"
+            prev_disp_val = 0
+
+            def _idx_to_disp_frac(tk_idx: str, fallback_off: int) -> float:
+                nonlocal prev_disp_idx, prev_disp_val
+                if total_disp_lines <= 0:
+                    return max(0.0, min(0.999999, fallback_off / total_chars))
+                if tk_idx != prev_disp_idx:
+                    try:
+                        d_res = self.text.count(prev_disp_idx, tk_idx, "displaylines")
+                        delta = int(d_res[0]) if d_res else 0
+                        prev_disp_val = max(0, prev_disp_val + delta)
+                        prev_disp_idx = tk_idx
+                    except Exception:
+                        return max(0.0, min(0.999999, fallback_off / total_chars))
+                return max(0.0, min(0.999999, prev_disp_val / total_disp_lines))
 
             def run_chunk() -> None:
                 nonlocal idx, step, very_short_count, long_count
@@ -1824,14 +1846,16 @@ class ModeRunnerMixin:
                         continue
                     start, stop = norm
                     tag = self._pacing_tag_from_heat(heat)
-                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(start, line_starts))
-                    by_tag[tag].append(self._offset_to_tk_index(stop, line_starts))
+                    s_tk = self._offset_to_tk_index(start, line_starts)
+                    e_tk = self._offset_to_tk_index(stop, line_starts)
+                    by_tag.setdefault(tag, []).append(s_tk)
+                    by_tag[tag].append(e_tk)
                     if wc <= self._pacing_short_words:
                         very_short_count += 1
                     elif wc >= self._pacing_long_words:
                         long_count += 1
-                    start_frac = max(0.0, min(0.999999, start / total_chars))
-                    stop_frac = max(start_frac, min(0.999999, stop / total_chars))
+                    start_frac = _idx_to_disp_frac(s_tk, start)
+                    stop_frac = max(start_frac, _idx_to_disp_frac(e_tk, stop))
                     self._pacing_heat_spans.append((start_frac, stop_frac, heat))
                 for tag, flat in by_tag.items():
                     self.text.tk.call(self.text._w, "tag", "add", tag, *flat)

@@ -362,8 +362,8 @@ class OutlinePanelMixin:
             offsets.extend(s for s, _ in getattr(self, "_cliche_hits", []))
         elif getattr(self, "_redundancy_active", False):
             offsets.extend(s for s, _ in getattr(self, "_redundancy_hits", []))
-        elif getattr(self, "_passive_active", False):
-            offsets.extend(s for s, _ in getattr(self, "_passive_hits", []))
+        elif getattr(self, "_passive_voice_active", False):
+            offsets.extend(s for s, _ in getattr(self, "_passive_voice_hits", []))
         elif getattr(self, "_crutch_active", False):
             offsets.extend(s for s, _ in getattr(self, "_crutch_hits", []))
         elif getattr(self, "_sticky_active", False):

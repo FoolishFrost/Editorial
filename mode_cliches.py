@@ -89,10 +89,12 @@ def _get_cliches_matcher(nlp):
 
             pattern = [{"LEMMA": lemmas[0].lower()}]
             if len(lemmas) > 1:
-                for _ in range(3):
-                    pattern.append({"OP": "?", "IS_PUNCT": False, "IS_SPACE": False})
-                for lemma in lemmas[1:]:
-                    for _ in range(2):
+                # Avoid stacking 3+2=5 arbitrary wildcards between word 1 and word 2 (BUG-25):
+                # 2-word cliches allow at most 1 intervening token; 3+ word cliches allow up to 2
+                # after the first word (e.g. "avoided him completely like the plague") and 1 later.
+                for idx_l, lemma in enumerate(lemmas[1:]):
+                    max_gap = 1 if len(lemmas) == 2 else (2 if idx_l == 0 else 1)
+                    for _ in range(max_gap):
                         pattern.append({"OP": "?", "IS_PUNCT": False, "IS_SPACE": False})
                     pattern.append({"LEMMA": lemma.lower()})
             _CLICHES_MATCHER_PATTERNS.append((phrase_clean, pattern))

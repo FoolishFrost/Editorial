@@ -77,6 +77,31 @@ def _resolve_scriv_paths(path: str) -> tuple[str, str]:
     raise ValueError(f"Not a valid Scrivener project (.scriv / .scrivx): {path}")
 
 
+class ScrivenerConflictError(RuntimeError):
+    """Raised when one or more dirty Scrivener scenes changed on disk after Editorial loaded them."""
+
+    def __init__(self, conflicting_uuids: list[str], conflicting_titles: list[str]) -> None:
+        self.conflicting_uuids = list(conflicting_uuids)
+        self.conflicting_titles = list(conflicting_titles)
+        sample = ", ".join(conflicting_titles[:5])
+        if len(conflicting_titles) > 5:
+            sample += f" (+{len(conflicting_titles) - 5} more)"
+        super().__init__(
+            f"External changes detected on disk for {len(conflicting_uuids)} scene(s): {sample}. "
+            "Another app (Scrivener) or cloud sync modified these files since Editorial opened them."
+        )
+
+
+def _stat_sig(path: str | None) -> tuple[int, int] | None:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        st = os.stat(path)
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+
+
 class ScrivenerProject:
     """Manages an open Scrivener 3 (.scriv) project with read-only .scrivx and dirty-only atomic RTF saves."""
 
@@ -97,6 +122,7 @@ class ScrivenerProject:
         self.top_items: list[ScrivenerBinderItem] = list(top_items) if top_items is not None else [draft_root]
         self._sessions: dict[str, RtfSession] = {}
         self._baselines: dict[str, tuple] = {}
+        self._disk_stats: dict[str, tuple[int, int] | None] = {}
         self._draft_scenes: dict[str, list[ParagraphLoadData]] = {}
 
     def is_locked(self) -> bool:
@@ -274,6 +300,7 @@ class ScrivenerProject:
                 disk_paras = [ParagraphLoadData(text="")]
             self._sessions[uuid] = sess
             self._baselines[uuid] = _scene_signature(disk_paras)
+            self._disk_stats[uuid] = _stat_sig(item.rtf_path)
             if uuid not in self._draft_scenes:
                 item.word_count = sum(len(p.text.split()) for p in disk_paras)
                 return disk_paras
@@ -311,10 +338,34 @@ class ScrivenerProject:
                 self._draft_scenes[uid] = copy.deepcopy(paras)
         return set(self._draft_scenes.keys())
 
+    def find_externally_modified_scenes(
+        self,
+        scene_updates: dict[str, list[ParagraphLoadData]] | None = None,
+    ) -> list[str]:
+        """Return dirty scene UUIDs whose on-disk content.rtf changed since Editorial loaded/saved them."""
+        candidate_uids: set[str] = set(self._draft_scenes.keys())
+        if scene_updates:
+            for uid, paras in scene_updates.items():
+                if uid in self._baselines and _scene_signature(paras) != self._baselines[uid]:
+                    candidate_uids.add(uid)
+        conflicts: list[str] = []
+        for uid in sorted(candidate_uids):
+            if uid not in self._disk_stats:
+                continue
+            item = self.items_by_uuid.get(uid)
+            if item is None:
+                continue
+            cur_stat = _stat_sig(item.rtf_path)
+            if cur_stat != self._disk_stats[uid]:
+                conflicts.append(uid)
+        return conflicts
+
     def save_scenes(
         self,
         scene_updates: dict[str, list[ParagraphLoadData]] | None = None,
         backup_dir: str | None = None,
+        *,
+        force_overwrite: bool = False,
     ) -> list[str]:
         """Save all modified scenes (staged + current updates) atomically and sync search.indexes."""
         if self.is_locked():
@@ -325,6 +376,15 @@ class ScrivenerProject:
 
         if scene_updates:
             self.stage_scenes(scene_updates)
+
+        if not force_overwrite:
+            conflicts = self.find_externally_modified_scenes()
+            if conflicts:
+                titles = [
+                    self.items_by_uuid[u].title if u in self.items_by_uuid else u
+                    for u in conflicts
+                ]
+                raise ScrivenerConflictError(conflicts, titles)
 
         saved_uuids: list[str] = []
         plain_texts_for_index: dict[str, str] = {}
@@ -358,6 +418,7 @@ class ScrivenerProject:
             item.rtf_path = target_rtf
             self._sessions[uid] = sess
             self._baselines[uid] = new_sig
+            self._disk_stats[uid] = _stat_sig(target_rtf)
             self._draft_scenes.pop(uid, None)
             plain_txt = "\n".join(p.text for p in paras)
             item.word_count = len(plain_txt.split())
@@ -513,10 +574,13 @@ class ScrivenerProject:
                 item.rtf_path = cand
             if uid in self._sessions:
                 self._sessions[uid].source_path = cand if os.path.isfile(cand) else self._sessions[uid].source_path
+            if uid in self._disk_stats:
+                self._disk_stats[uid] = _stat_sig(item.rtf_path)
         for uid, sess in staged_sessions.items():
             new_rtf = os.path.join(new_data_root, uid, "content.rtf")
             sess.source_path = new_rtf
             self._sessions[uid] = sess
+            self._disk_stats[uid] = _stat_sig(new_rtf)
             self._baselines[uid] = staged_sigs[uid]
             item = self.items_by_uuid.get(uid)
             if item is not None:

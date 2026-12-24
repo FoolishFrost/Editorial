@@ -1226,6 +1226,67 @@ class FormattingViewMixin:
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         self._center_popup(dlg)
 
+    def _show_rtf_table_popover(self, marker: InlineObjectMarker) -> None:
+        """Display a read-only preview popover for a clicked [Table ...] RTF pill."""
+        from rtf_subsystem import extract_rtf_table_preview
+
+        preview = extract_rtf_table_preview(marker.detail or "")
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title(marker.label or "Preserved RTF Table")
+        dlg.transient(self.root)
+        dlg.resizable(True, True)
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_s = p.get("bg_surface", BG_SURFACE)
+        bg_o = p.get("bg_overlay", BG_OVERLAY)
+        fg_t = p.get("text", TEXT)
+        acc = p.get("accent", ACCENT)
+        bg_m = p.get("bg", BG)
+        dlg.configure(bg=bg_s)
+
+        frame = tk.Frame(dlg, bg=bg_s, padx=14, pady=12)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(
+            frame,
+            text=f"{marker.label or 'RTF Table'} (preserved verbatim on save)",
+            bg=bg_s,
+            fg=acc,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+        box = tk.Text(
+            frame,
+            width=64,
+            height=min(16, max(4, preview.count("\n") + 2)),
+            bg=bg_m,
+            fg=fg_t,
+            font=("Consolas", 9),
+            wrap=tk.WORD,
+            relief="flat",
+            padx=8,
+            pady=6,
+        )
+        box.insert("1.0", preview)
+        box.config(state="disabled")
+        box.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        tk.Button(
+            frame,
+            text="Close",
+            command=dlg.destroy,
+            bg=bg_o,
+            fg=fg_t,
+            activebackground=acc,
+            activeforeground=bg_m,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        ).pack(anchor="e")
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._center_popup(dlg)
+
     def _create_pill_widget(self, text_label: str, kind: str, marker: InlineObjectMarker | None = None) -> tk.Label:
         """Create an immutable inline pill widget for Formatted View."""
         if kind == "deletion":
@@ -1254,9 +1315,9 @@ class FormattingViewMixin:
                 bd=0,
             )
             return lbl
-        clickable = kind in ("footnote", "endnote", "scriv_note") and marker is not None
-        bg_col = "#fef5e7" if kind == "scriv_note" else ("#e3effb" if clickable else "#e8e4dc")
-        fg_col = "#935116" if kind == "scriv_note" else ("#1a5276" if clickable else "#4a4a4a")
+        clickable = kind in ("footnote", "endnote", "scriv_note", "table") and marker is not None
+        bg_col = "#fef5e7" if kind == "scriv_note" else ("#e8f6f3" if kind == "table" else ("#e3effb" if clickable else "#e8e4dc"))
+        fg_col = "#935116" if kind == "scriv_note" else ("#117864" if kind == "table" else ("#1a5276" if clickable else "#4a4a4a"))
         lbl = tk.Label(
             self.text,
             text=f"[{text_label}]",
@@ -1272,6 +1333,8 @@ class FormattingViewMixin:
         if clickable and marker is not None:
             if kind == "scriv_note":
                 lbl.bind("<Button-1>", lambda _e, m=marker: self._show_scrivener_note_dialog(m))
+            elif kind == "table":
+                lbl.bind("<Button-1>", lambda _e, m=marker: self._show_rtf_table_popover(m))
             else:
                 lbl.bind("<Button-1>", lambda _e, m=marker: self._show_footnote_popover(m))
         return lbl
@@ -1322,7 +1385,15 @@ class FormattingViewMixin:
                 pills_by_line.setdefault(ln, []).append((0, f"{l_marker} ", "list_marker", None))
         for ln, markers in live_inline.items():
             for m in markers:
-                if m.kind in ("scriv_tag", "scriv_fn_start", "scriv_fn_end"):
+                if m.kind in (
+                    "scriv_tag",
+                    "scriv_fn_start",
+                    "scriv_fn_end",
+                    "rtf_header",
+                    "rtf_list_prefix",
+                    "line_break",
+                    "rtf_raw",
+                ):
                     continue
                 pills_by_line.setdefault(ln, []).append((m.offset, m.label, m.kind, m))
         for blk in self._doc_block_objects:
@@ -1837,7 +1908,7 @@ class FormattingViewMixin:
                     off = max(0, min(line_len, int(m.offset)))
                     self.text.mark_set(mname, f"{idx}.{off}")
                     self.text.mark_gravity(mname, tk.RIGHT)
-                    pin_start = m.kind == "scriv_tag" and int(m.offset) == 0
+                    pin_start = m.kind in ("scriv_tag", "rtf_header", "rtf_list_prefix") and int(m.offset) == 0
                     self._doc_inline_obj_marks.append((mname, m, pin_start))
             lay_tuple: tuple | None = None
             if (
@@ -1972,6 +2043,8 @@ class FormattingViewMixin:
                     indent_first_px=lay[2] if lay else 0,
                     spacing_before_px=lay[3] if lay else 0,
                     spacing_after_px=lay[4] if lay else 0,
+                    list_marker=lay[5] if lay else "",
+                    list_level=lay[6] if lay else 0,
                     line_spacing_twips=lsp[0] if lsp else 0,
                     line_spacing_mult=lsp[1] if lsp else 0,
                 )

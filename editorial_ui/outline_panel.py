@@ -488,6 +488,24 @@ class OutlinePanelMixin:
         if not hasattr(self, "_outline_tree"):
             return
         sel = self._outline_tree.selection()
+        if getattr(self, "_ui_lock_count", 0) > 0 or getattr(self, "_scriv_loading", False):
+            # Ignore Binder clicks while UI is locked/loading and snap highlight back to active node
+            if getattr(self, "_scrivener_project", None) is not None:
+                active_uid = getattr(self, "_scriv_active_node_uuid", None)
+                if active_uid:
+                    for iid, u in getattr(self, "_scriv_tree_item_to_uuid", {}).items():
+                        if u == active_uid:
+                            if tuple(sel) != (iid,):
+                                prev = getattr(self, "_scriv_suppress_select", False)
+                                self._scriv_suppress_select = True
+                                try:
+                                    self._outline_tree.selection_set(iid)
+                                except Exception:
+                                    pass
+                                finally:
+                                    self._scriv_suppress_select = prev
+                            break
+            return
         if not sel:
             return
         if getattr(self, "_scrivener_project", None) is not None:

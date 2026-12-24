@@ -423,3 +423,106 @@ def test_scrivener_bulk_punctuation_and_regex_replace_preserve_dividers_and_auto
         assert app._has_unsaved_changes() is True
     finally:
         root.destroy()
+
+
+def test_scrivener_async_loading_overlay_ui_lock_and_cache(tmp_path, monkeypatch):
+    """Verify async Scrivener loading shows animated overlay, locks UI against conflicts,
+    pumps progress smoothly, and stat-validated parse cache invalidates on external disk change."""
+    import time
+    import rtf_subsystem
+
+    scriv_dir, uuids = _create_sample_scriv3_project(tmp_path)
+
+    # 1. Verify stat-validated _parsed_cache hits on unchanged disk file and invalidates on external write
+    proj = ScrivenerProject.open(scriv_dir)
+    load_calls = 0
+    orig_rtf_load = rtf_subsystem.RtfSession.load
+
+    def _counting_load(path):
+        nonlocal load_calls
+        load_calls += 1
+        return orig_rtf_load(path)
+
+    monkeypatch.setattr(rtf_subsystem.RtfSession, "load", staticmethod(_counting_load))
+    p1 = proj.load_scene(uuids["s1_1"])
+    assert load_calls == 1
+    p2 = proj.load_scene(uuids["s1_1"])
+    assert load_calls == 1  # served from stat-validated cache
+    assert [p.text for p in p1] == [p.text for p in p2]
+
+    # Modify file externally on disk -> size/mtime changes -> cache must invalidate
+    s1_1_path = os.path.join(scriv_dir, "Files", "Data", uuids["s1_1"], "content.rtf")
+    with open(s1_1_path, "w", encoding="ascii") as fh:
+        fh.write(r"{\rtf1\ansi\deff0\pard Externally updated prose from Scrivener 3!}")
+    p3 = proj.load_scene(uuids["s1_1"])
+    assert load_calls == 2
+    assert "Externally updated prose" in p3[0].text
+    monkeypatch.setattr(rtf_subsystem.RtfSession, "load", staticmethod(orig_rtf_load))
+
+    # 2. Verify async UI loading overlay, UI lock, re-entrant click guard, and clean unlock
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        progress_seen = []
+        orig_upd = app._update_scriv_loading_overlay
+
+        def _spy_upd(*args, **kwargs):
+            progress_seen.append((kwargs.get("percent"), kwargs.get("detail")))
+            return orig_upd(*args, **kwargs)
+
+        app._update_scriv_loading_overlay = _spy_upd
+
+        # Start async project open
+        assert app._open_scrivener_project_path(scriv_dir, async_load=True) is True
+        assert app._scriv_loading is True
+        assert app._ui_lock_count >= 1
+        assert app._scriv_loading_overlay is not None
+
+        # Re-entrant binder switch while loading must be blocked safely
+        assert app._switch_scrivener_binder_node(uuids["s1_1"]) is False
+
+        t0 = time.perf_counter()
+        while app._scriv_loading or app._scrivener_project is None or len(app._scriv_loaded_uuids) < 3:
+            root.update()
+            time.sleep(0.01)
+            assert time.perf_counter() - t0 < 10.0, "Async Scrivener open timed out"
+
+        assert len(app._scriv_loaded_uuids) == 3
+        assert len(app._scriv_divider_marks) == 2
+        assert app._ui_lock_count == 0
+        assert app._scriv_loading is False
+        assert app._scriv_loading_overlay is None
+        assert len(progress_seen) >= 1
+        assert "Externally updated prose" in app.text.get("1.0", "end-1c")
+
+        # Switch to leaf scene, then async switch back to Manuscript root
+        assert app._switch_scrivener_binder_node(uuids["s1_1"], async_load=False) is True
+        assert len(app._scriv_loaded_uuids) == 1
+
+        done = []
+        assert app._switch_scrivener_binder_node(
+            app._scrivener_project.draft_root.uuid,
+            async_load=True,
+            on_complete=lambda ok: done.append(ok),
+        ) is True
+        assert app._scriv_loading is True
+        assert app._ui_lock_count >= 1
+        # Simulate locked Binder tree select event (must NOT infinite-loop or switch!)
+        app._on_outline_select()
+
+        t1 = time.perf_counter()
+        while not done:
+            root.update()
+            time.sleep(0.01)
+            assert time.perf_counter() - t1 < 10.0, "Async Manuscript switch timed out"
+
+        assert done == [True]
+        assert len(app._scriv_loaded_uuids) == 3
+        assert len(app._scriv_divider_marks) == 2
+        assert app._ui_lock_count == 0
+        assert app._scriv_loading is False
+        assert app._scriv_loading_overlay is None
+    finally:
+        root.destroy()

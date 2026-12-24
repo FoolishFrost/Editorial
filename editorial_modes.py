@@ -480,6 +480,7 @@ class ModeSubsystem:
             "_consistency_clear_focus_btn",
             "_nav_prev_btn",
             "_nav_next_btn",
+            "_scriv_all_folders_chk",
         ):
             w = getattr(self, attr, None)
             if w is not None:

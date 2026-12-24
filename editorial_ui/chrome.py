@@ -1335,6 +1335,7 @@ class ChromeMixin:
             "_resize_settle_job",
             "_layout_refresh_job",
             "_progress_pulse_job",
+            "_scriv_spinner_job",
         ):
             job = getattr(self, attr, None)
             if job is not None:

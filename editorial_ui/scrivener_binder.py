@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 import tkinter as tk
+from tkinter import ttk
 from typing import Any
 
 from docx_subsystem import ParagraphLoadData
@@ -25,6 +28,197 @@ class ScrivenerBinderMixin:
         self._scriv_suppress_select: bool = False
         self._scriv_show_all_folders_var = tk.BooleanVar(value=False)
         self._scriv_all_folders_chk: tk.Checkbutton | None = None
+        self._scriv_loading: bool = False
+        self._scriv_load_seq: int = 0
+        self._scriv_loading_overlay: tk.Frame | None = None
+        self._scriv_loading_title_lbl: tk.Label | None = None
+        self._scriv_loading_detail_lbl: tk.Label | None = None
+        self._scriv_loading_pb: ttk.Progressbar | None = None
+        self._scriv_spinner_job: str | None = None
+        self._scriv_spinner_idx: int = 0
+        self._scriv_loading_base_title: str = "Loading..."
+
+    def _show_scriv_loading_overlay(
+        self,
+        title: str,
+        detail: str = "",
+        *,
+        determinate: bool = False,
+        percent: int = 0,
+    ) -> None:
+        """Display an animated, theme-matched loading overlay centered over the editor."""
+        self._scriv_loading_base_title = title
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_s = p.get("bg_surface", BG_SURFACE)
+        bg_o = p.get("bg_overlay", BG_OVERLAY)
+        fg_t = p.get("text", TEXT)
+        fg_sub = p.get("text_subtle", TEXT_SUBTLE)
+        accent = p.get("accent", ACCENT)
+
+        overlay = getattr(self, "_scriv_loading_overlay", None)
+        if overlay is None or not overlay.winfo_exists():
+            parent = getattr(self, "text", self.root)
+            overlay = tk.Frame(
+                parent,
+                bg=bg_s,
+                highlightbackground=accent,
+                highlightcolor=accent,
+                highlightthickness=1,
+                padx=20,
+                pady=14,
+            )
+            title_lbl = tk.Label(
+                overlay,
+                text=f"⠋  {title}",
+                bg=bg_s,
+                fg=fg_t,
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+            )
+            title_lbl.pack(fill=tk.X)
+
+            pb = ttk.Progressbar(
+                overlay,
+                mode="determinate" if determinate else "indeterminate",
+                maximum=100,
+                length=320,
+            )
+            pb.pack(fill=tk.X, pady=(10, 6))
+            if determinate:
+                pb["value"] = max(0, min(100, percent))
+            else:
+                pb.start(14)
+
+            detail_lbl = tk.Label(
+                overlay,
+                text=detail,
+                bg=bg_s,
+                fg=fg_sub,
+                font=("Segoe UI", 8),
+                anchor="w",
+                width=46,
+            )
+            detail_lbl.pack(fill=tk.X)
+
+            overlay.place(relx=0.5, rely=0.5, anchor="center")
+            overlay.lift()
+            self._scriv_loading_overlay = overlay
+            self._scriv_loading_title_lbl = title_lbl
+            self._scriv_loading_detail_lbl = detail_lbl
+            self._scriv_loading_pb = pb
+            self._scriv_spinner_idx = 0
+            try:
+                self.root.config(cursor="watch")
+            except Exception:
+                pass
+            self._tick_scriv_spinner()
+        else:
+            self._update_scriv_loading_overlay(
+                title=title,
+                detail=detail,
+                determinate=determinate,
+                percent=percent,
+            )
+
+        if hasattr(self, "_set_editor_progress"):
+            self._set_editor_progress(max(1, min(99, percent)) if determinate else 5, title)
+        try:
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
+    def _update_scriv_loading_overlay(
+        self,
+        *,
+        title: str | None = None,
+        detail: str | None = None,
+        determinate: bool | None = None,
+        percent: int | None = None,
+    ) -> None:
+        overlay = getattr(self, "_scriv_loading_overlay", None)
+        if overlay is None or not overlay.winfo_exists():
+            return
+        if title is not None:
+            self._scriv_loading_base_title = title
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        ch = frames[self._scriv_spinner_idx % len(frames)]
+        if self._scriv_loading_title_lbl is not None:
+            try:
+                self._scriv_loading_title_lbl.config(text=f"{ch}  {self._scriv_loading_base_title}")
+            except Exception:
+                pass
+        if detail is not None and self._scriv_loading_detail_lbl is not None:
+            try:
+                self._scriv_loading_detail_lbl.config(text=detail)
+            except Exception:
+                pass
+        pb = self._scriv_loading_pb
+        if pb is not None:
+            try:
+                if determinate is not None:
+                    cur_mode = str(pb.cget("mode"))
+                    target_mode = "determinate" if determinate else "indeterminate"
+                    if cur_mode != target_mode:
+                        if cur_mode == "indeterminate":
+                            pb.stop()
+                        pb.configure(mode=target_mode)
+                        if target_mode == "indeterminate":
+                            pb.start(14)
+                if percent is not None and str(pb.cget("mode")) == "determinate":
+                    pb["value"] = max(0, min(100, percent))
+            except Exception:
+                pass
+        if percent is not None and hasattr(self, "_set_editor_progress"):
+            self._set_editor_progress(max(1, min(100, percent)), self._scriv_loading_base_title)
+
+    def _tick_scriv_spinner(self) -> None:
+        self._scriv_spinner_job = None
+        overlay = getattr(self, "_scriv_loading_overlay", None)
+        if overlay is None or not overlay.winfo_exists():
+            return
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        self._scriv_spinner_idx = (self._scriv_spinner_idx + 1) % len(frames)
+        ch = frames[self._scriv_spinner_idx]
+        if self._scriv_loading_title_lbl is not None:
+            try:
+                self._scriv_loading_title_lbl.config(text=f"{ch}  {self._scriv_loading_base_title}")
+            except Exception:
+                pass
+        try:
+            self._scriv_spinner_job = self.root.after(80, self._tick_scriv_spinner)
+        except Exception:
+            self._scriv_spinner_job = None
+
+    def _hide_scriv_loading_overlay(self) -> None:
+        job = getattr(self, "_scriv_spinner_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._scriv_spinner_job = None
+        pb = getattr(self, "_scriv_loading_pb", None)
+        if pb is not None:
+            try:
+                pb.stop()
+            except Exception:
+                pass
+        overlay = getattr(self, "_scriv_loading_overlay", None)
+        if overlay is not None:
+            try:
+                overlay.destroy()
+            except Exception:
+                pass
+        self._scriv_loading_overlay = None
+        self._scriv_loading_title_lbl = None
+        self._scriv_loading_detail_lbl = None
+        self._scriv_loading_pb = None
+        try:
+            self.root.config(cursor="")
+        except Exception:
+            pass
+        if hasattr(self, "_set_editor_progress"):
+            self._set_editor_progress(None, "")
 
     def open_scrivener_project(self) -> None:
         if not self._confirm_discard():
@@ -34,48 +228,89 @@ class ScrivenerBinderMixin:
             return
         self._open_scrivener_project_path(path)
 
-    def _open_scrivener_project_path(self, path: str) -> bool:
-        try:
-            proj = ScrivenerProject.open(path)
-        except Exception as exc:
-            messagebox.showerror("Open Scrivener Project", str(exc))
+    def _open_scrivener_project_path(self, path: str, *, async_load: bool | None = None) -> bool:
+        if getattr(self, "_scriv_loading", False):
             return False
 
-        self._docx_session = None
-        self._rtf_session = None
-        self._scrivener_project = proj
-        self.current_file = proj.scrivx_path
-        self._sync_scrivener_menu_state()
-        self._record_recent_file(proj.scriv_dir)
+        use_async = bool(self.root.winfo_viewable()) if async_load is None else bool(async_load)
 
-        # Check for a multi-scene crash-recovery snapshot for this Scrivener project
-        scene_paths = {
-            uid: item.rtf_path
-            for uid, item in proj.items_by_uuid.items()
-            if getattr(item, "rtf_path", None)
-        }
-        recovery = (
-            self._autosave.load_scrivener_snapshot(proj.scriv_dir, scene_paths=scene_paths)
-            if hasattr(self, "_autosave")
-            else None
-        )
-        if recovery is not None and self.root.winfo_viewable():
-            saved_at = recovery.get("saved_at", "earlier")
-            n_scenes = len(recovery.get("scenes", {}))
-            restore = messagebox.askyesno(
-                "Recover Unsaved Scrivener Changes",
-                f"An auto-saved recovery snapshot ({saved_at}) was found for:\n"
-                f"{proj.project_name} ({n_scenes} scene(s)).\n\n"
-                "Restore the auto-saved drafts into your in-memory buffer?",
+        def _finish_open(proj: ScrivenerProject) -> bool:
+            self._docx_session = None
+            self._rtf_session = None
+            self._scrivener_project = proj
+            self.current_file = proj.scrivx_path
+            self._sync_scrivener_menu_state()
+            self._record_recent_file(proj.scriv_dir)
+
+            # Check for a multi-scene crash-recovery snapshot for this Scrivener project
+            scene_paths = {
+                uid: item.rtf_path
+                for uid, item in proj.items_by_uuid.items()
+                if getattr(item, "rtf_path", None)
+            }
+            recovery = (
+                self._autosave.load_scrivener_snapshot(proj.scriv_dir, scene_paths=scene_paths)
+                if hasattr(self, "_autosave")
+                else None
             )
-            if restore:
-                self._apply_scrivener_recovery_snapshot(recovery)
-            else:
-                self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
+            if recovery is not None and self.root.winfo_viewable():
+                saved_at = recovery.get("saved_at", "earlier")
+                n_scenes = len(recovery.get("scenes", {}))
+                restore = messagebox.askyesno(
+                    "Recover Unsaved Scrivener Changes",
+                    f"An auto-saved recovery snapshot ({saved_at}) was found for:\n"
+                    f"{proj.project_name} ({n_scenes} scene(s)).\n\n"
+                    "Restore the auto-saved drafts into your in-memory buffer?",
+                )
+                if restore:
+                    self._apply_scrivener_recovery_snapshot(recovery)
+                else:
+                    self._autosave.clear_scrivener_snapshot(proj.scriv_dir)
 
-        # Load the entire Draft/Manuscript seamlessly in Scrivenings mode by default
-        self._load_scrivener_subtree(proj.draft_root.uuid)
-        self._show_outline_panel()
+            # Show the Binder sidebar right away and load the Draft/Manuscript subtree
+            self._show_outline_panel()
+            self._populate_scrivener_binder_tree()
+            self._load_scrivener_subtree(proj.draft_root.uuid, async_load=use_async)
+            return True
+
+        if not use_async:
+            try:
+                proj = ScrivenerProject.open(path)
+            except Exception as exc:
+                messagebox.showerror("Open Scrivener Project", str(exc))
+                return False
+            return _finish_open(proj)
+
+        proj_label = os.path.splitext(os.path.basename(os.path.normpath(path)))[0] or "Scrivener Project"
+        self._scriv_loading = True
+        self._scriv_load_seq += 1
+        load_id = self._scriv_load_seq
+        self._acquire_ui_lock()
+        self._show_scriv_loading_overlay(
+            f"Opening {proj_label}…",
+            "Reading Binder index…",
+            determinate=False,
+        )
+
+        def _on_project_opened(proj: ScrivenerProject | None, err: Exception | None) -> None:
+            if load_id != self._scriv_load_seq:
+                return
+            self._hide_scriv_loading_overlay()
+            self._scriv_loading = False
+            self._release_ui_lock()
+            if err is not None or proj is None:
+                messagebox.showerror("Open Scrivener Project", str(err or "Could not open Scrivener project."))
+                return
+            _finish_open(proj)
+
+        def _worker() -> None:
+            try:
+                proj = ScrivenerProject.open(path)
+                self._safe_after(0, lambda p=proj: _on_project_opened(p, None))
+            except Exception as exc:
+                self._safe_after(0, lambda e=exc: _on_project_opened(None, e))
+
+        threading.Thread(target=_worker, daemon=True).start()
         return True
 
     def _apply_scrivener_recovery_snapshot(self, recovery: dict[str, Any]) -> int:
@@ -300,78 +535,263 @@ class ScrivenerBinderMixin:
             return False
         return False
 
-    def _load_scrivener_subtree(self, node_uuid: str | None) -> bool:
+    def _finalize_scrivener_subtree_load(
+        self,
+        node_uuid: str | None,
+        stitched_paragraphs: list[ParagraphLoadData],
+        divider_specs: list[tuple[int, str]],
+        loaded_uuids: list[str],
+        *,
+        on_done=None,
+        chunked: bool = False,
+    ) -> None:
+        """Render loaded Scrivener paragraphs & scene dividers into the editor cleanly."""
+        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
+        bg_o = p.get("bg_overlay", BG_OVERLAY)
+        fg_t = p.get("text", TEXT)
+
+        def _with_text_writable(fn) -> None:
+            prev_state = str(self.text.cget("state"))
+            if prev_state != "normal":
+                self.text.config(state="normal")
+            try:
+                fn()
+            finally:
+                if prev_state != "normal":
+                    self.text.config(state=prev_state)
+
+        def _insert_text() -> None:
+            self._clear_scrivener_dividers()
+            self.text.delete("1.0", tk.END)
+            self._clear_document_format_tags()
+            self._apply_docx_paragraphs_to_editor(stitched_paragraphs)
+
+        _with_text_writable(_insert_text)
+
+        def _finish_after_dividers() -> None:
+            self._scriv_loaded_uuids = loaded_uuids
+            self._scriv_active_node_uuid = node_uuid
+            self._update_scrivener_window_title()
+
+            def _reset_editor_state() -> None:
+                self._clear_pacing_highlights()
+                self._apply_first_line_indent()
+                self._refresh_doc_highlight_visibility()
+                self.text.edit_reset()
+                self._undo_timeline.clear()
+                self._redo_timeline.clear()
+                self._text_undo_mode = None
+                self.text.edit_modified(False)
+
+            _with_text_writable(_reset_editor_state)
+            self._update_title_dirty()
+            self._update_status()
+            self._update_word_char_count()
+            self._redraw_lineno()
+            if on_done is not None:
+                on_done()
+            # Re-run active analysis mode across the newly loaded subtree/manuscript
+            self._run_active_mode_immediately()
+
+        def _add_divider_slice(start_k: int, end_k: int) -> None:
+            for k in range(start_k, end_k):
+                div_line, title = divider_specs[k]
+                mark_name = f"scriv_div_{k}"
+                self.text.mark_set(mark_name, f"{div_line}.0")
+                self.text.mark_gravity(mark_name, tk.LEFT)
+                lbl = tk.Label(
+                    self.text,
+                    text=f"  ──  {title}  ──  ",
+                    bg=bg_o,
+                    fg=fg_t,
+                    font=("Segoe UI", 8, "bold"),
+                    padx=12,
+                    pady=1,
+                    relief="flat",
+                    cursor="arrow",
+                )
+                self.text.window_create(f"{div_line}.0", window=lbl)
+                self._scriv_divider_marks.append(mark_name)
+                self._scriv_divider_widgets.append(lbl)
+
+        if not chunked or len(divider_specs) <= 40:
+            _with_text_writable(lambda: _add_divider_slice(0, len(divider_specs)))
+            _finish_after_dividers()
+            return
+
+        total_divs = len(divider_specs)
+        batch_size = 40
+
+        def _step_dividers(pos: int) -> None:
+            end_k = min(pos + batch_size, total_divs)
+            _with_text_writable(lambda: _add_divider_slice(pos, end_k))
+            pct = 90 + int((end_k / max(1, total_divs)) * 9)
+            self._update_scriv_loading_overlay(
+                detail=f"Placing scene dividers ({end_k} of {total_divs})…",
+                determinate=True,
+                percent=pct,
+            )
+            if end_k < total_divs:
+                self._safe_after(1, lambda nxt=end_k: _step_dividers(nxt))
+            else:
+                _finish_after_dividers()
+
+        self._safe_after(1, lambda: _step_dividers(0))
+
+    def _load_scrivener_subtree(
+        self,
+        node_uuid: str | None,
+        *,
+        async_load: bool | None = None,
+        on_complete=None,
+    ) -> bool:
         """Load a single scene OR stitch an entire folder/chapter/manuscript subtree seamlessly."""
         proj = getattr(self, "_scrivener_project", None)
         if proj is None:
+            return False
+        if getattr(self, "_scriv_loading", False):
             return False
         items = proj.collect_subtree_items(node_uuid)
         if not items:
             messagebox.showinfo("Scrivener Binder", "This folder has no text scenes yet.")
             return False
 
-        self._clear_scrivener_dividers()
-        self.text.delete("1.0", tk.END)
-        self._clear_document_format_tags()
+        use_async = (
+            bool(self.root.winfo_viewable()) and len(items) > 1
+            if async_load is None
+            else bool(async_load)
+        )
 
-        stitched_paragraphs: list[ParagraphLoadData] = []
-        divider_specs: list[tuple[int, str]] = []  # (1-based line_no of divider, title)
-        loaded_uuids: list[str] = []
-
-        for idx, item in enumerate(items):
-            if idx > 0:
-                # Insert a dedicated blank divider line between scenes
-                div_line_no = len(stitched_paragraphs) + 1
-                stitched_paragraphs.append(ParagraphLoadData(text=""))
-                divider_specs.append((div_line_no, item.title))
-            scene_paras = proj.load_scene(item.uuid)
-            stitched_paragraphs.extend(scene_paras)
-            loaded_uuids.append(item.uuid)
-
-        self._apply_docx_paragraphs_to_editor(stitched_paragraphs)
-
-        # Anchor immutable divider widgets + Tk marks on every inter-scene divider line
-        p = self._theme_manager.palette if hasattr(self, "_theme_manager") else {}
-        bg_o = p.get("bg_overlay", BG_OVERLAY)
-        fg_t = p.get("text", TEXT)
-        for k, (div_line, title) in enumerate(divider_specs):
-            mark_name = f"scriv_div_{k}"
-            self.text.mark_set(mark_name, f"{div_line}.0")
-            self.text.mark_gravity(mark_name, tk.LEFT)
-            lbl = tk.Label(
-                self.text,
-                text=f"  ──  {title}  ──  ",
-                bg=bg_o,
-                fg=fg_t,
-                font=("Segoe UI", 8, "bold"),
-                padx=12,
-                pady=1,
-                relief="flat",
-                cursor="arrow",
+        if not use_async:
+            stitched_paragraphs: list[ParagraphLoadData] = []
+            divider_specs: list[tuple[int, str]] = []
+            loaded_uuids: list[str] = []
+            for idx, item in enumerate(items):
+                if idx > 0:
+                    div_line_no = len(stitched_paragraphs) + 1
+                    stitched_paragraphs.append(ParagraphLoadData(text=""))
+                    divider_specs.append((div_line_no, item.title))
+                scene_paras = proj.load_scene(item.uuid)
+                stitched_paragraphs.extend(scene_paras)
+                loaded_uuids.append(item.uuid)
+            self._finalize_scrivener_subtree_load(
+                node_uuid,
+                stitched_paragraphs,
+                divider_specs,
+                loaded_uuids,
+                chunked=False,
             )
-            self.text.window_create(f"{div_line}.0", window=lbl)
-            self._scriv_divider_marks.append(mark_name)
-            self._scriv_divider_widgets.append(lbl)
+            if on_complete is not None:
+                on_complete(True)
+            return True
 
-        self._scriv_loaded_uuids = loaded_uuids
-        self._scriv_active_node_uuid = node_uuid
-        self._update_scrivener_window_title()
+        node = proj.items_by_uuid.get(node_uuid or "") or proj.draft_root
+        scope_title = node.title or proj.project_name
+        total_items = len(items)
 
-        self._clear_pacing_highlights()
-        self._apply_first_line_indent()
-        self._refresh_doc_highlight_visibility()
-        self.text.edit_reset()
-        self._undo_timeline.clear()
-        self._redo_timeline.clear()
-        self._text_undo_mode = None
-        self.text.edit_modified(False)
-        self._update_title_dirty()
-        self._update_status()
-        self._update_word_char_count()
-        self._redraw_lineno()
+        self._scriv_loading = True
+        self._scriv_load_seq += 1
+        load_id = self._scriv_load_seq
+        self._acquire_ui_lock()
+        self._show_scriv_loading_overlay(
+            f"Loading {scope_title}…",
+            f"Reading scene 1 of {total_items}…",
+            determinate=True,
+            percent=2,
+        )
 
-        # Re-run active analysis mode across the newly loaded subtree/manuscript
-        self._run_active_mode_immediately()
+        def _finish_locked_cleanup() -> None:
+            self._hide_scriv_loading_overlay()
+            self._scriv_loading = False
+            self._release_ui_lock()
+            self._populate_scrivener_binder_tree()
+            self._update_title_dirty()
+            if on_complete is not None:
+                on_complete(True)
+
+        def _on_worker_done(
+            stitched: list[ParagraphLoadData] | None,
+            div_specs: list[tuple[int, str]] | None,
+            uuids: list[str] | None,
+            err: Exception | None,
+        ) -> None:
+            if load_id != self._scriv_load_seq:
+                return
+            if err is not None or stitched is None or div_specs is None or uuids is None:
+                self._hide_scriv_loading_overlay()
+                self._scriv_loading = False
+                self._release_ui_lock()
+                self._populate_scrivener_binder_tree()
+                messagebox.showerror("Scrivener Load Error", str(err or "Failed to load scenes."))
+                if on_complete is not None:
+                    on_complete(False)
+                return
+
+            self._update_scriv_loading_overlay(
+                detail=f"Rendering {total_items} scenes…",
+                determinate=True,
+                percent=90,
+            )
+
+            def _do_render() -> None:
+                if load_id != self._scriv_load_seq:
+                    return
+                try:
+                    self._finalize_scrivener_subtree_load(
+                        node_uuid,
+                        stitched,
+                        div_specs,
+                        uuids,
+                        on_done=_finish_locked_cleanup,
+                        chunked=True,
+                    )
+                except Exception as exc:
+                    self._hide_scriv_loading_overlay()
+                    self._scriv_loading = False
+                    self._release_ui_lock()
+                    self._populate_scrivener_binder_tree()
+                    messagebox.showerror("Scrivener Render Error", str(exc))
+                    if on_complete is not None:
+                        on_complete(False)
+
+            self._safe_after(1, _do_render)
+
+        def _worker() -> None:
+            try:
+                stitched: list[ParagraphLoadData] = []
+                div_specs: list[tuple[int, str]] = []
+                uuids: list[str] = []
+                last_push = 0.0
+                for idx, item in enumerate(items):
+                    if load_id != self._scriv_load_seq:
+                        return
+                    if idx > 0:
+                        div_line_no = len(stitched) + 1
+                        stitched.append(ParagraphLoadData(text=""))
+                        div_specs.append((div_line_no, item.title))
+                    scene_paras = proj.load_scene(item.uuid)
+                    stitched.extend(scene_paras)
+                    uuids.append(item.uuid)
+                    now = time.monotonic()
+                    if idx == 0 or idx == total_items - 1 or (now - last_push) >= 0.035:
+                        last_push = now
+                        done_n = idx + 1
+                        pct = max(2, min(88, int((done_n / max(1, total_items)) * 88)))
+                        title_snip = item.title if len(item.title) <= 32 else (item.title[:31] + "…")
+                        msg = f"Reading scene {done_n} of {total_items} — {title_snip}"
+                        self._safe_after(
+                            0,
+                            lambda p=pct, m=msg, lid=load_id: (
+                                self._update_scriv_loading_overlay(detail=m, determinate=True, percent=p)
+                                if lid == self._scriv_load_seq
+                                else None
+                            ),
+                        )
+                self._safe_after(0, lambda: _on_worker_done(stitched, div_specs, uuids, None))
+            except Exception as exc:
+                self._safe_after(0, lambda e=exc: _on_worker_done(None, None, None, e))
+
+        threading.Thread(target=_worker, daemon=True).start()
         return True
 
     def _update_scrivener_window_title(self) -> None:
@@ -399,18 +819,27 @@ class ScrivenerBinderMixin:
             messagebox.showerror("Scrivener Buffer Error", str(exc))
             return False
 
-    def _switch_scrivener_binder_node(self, node_uuid: str) -> bool:
+    def _switch_scrivener_binder_node(
+        self,
+        node_uuid: str,
+        *,
+        async_load: bool | None = None,
+        on_complete=None,
+    ) -> bool:
         """Switch the visible Binder node seamlessly while retaining unsaved edits in memory."""
         if getattr(self, "_scriv_suppress_select", False):
+            return False
+        if getattr(self, "_scriv_loading", False) or getattr(self, "_ui_lock_count", 0) > 0:
             return False
         proj = getattr(self, "_scrivener_project", None)
         if proj is None:
             return False
         if not self._flush_active_scrivener_view_to_buffer():
             return False
-        ok = self._load_scrivener_subtree(node_uuid)
-        self._populate_scrivener_binder_tree()
-        self._update_title_dirty()
+        ok = self._load_scrivener_subtree(node_uuid, async_load=async_load, on_complete=on_complete)
+        if not getattr(self, "_scriv_loading", False):
+            self._populate_scrivener_binder_tree()
+            self._update_title_dirty()
         return ok
 
     def _collect_scrivener_scenes_from_editor(self) -> dict[str, list[ParagraphLoadData]]:

@@ -124,6 +124,7 @@ class ScrivenerProject:
         self._baselines: dict[str, tuple] = {}
         self._disk_stats: dict[str, tuple[int, int] | None] = {}
         self._draft_scenes: dict[str, list[ParagraphLoadData]] = {}
+        self._parsed_cache: dict[str, tuple[tuple[int, int] | None, list[ParagraphLoadData]]] = {}
 
     def is_locked(self) -> bool:
         """Check live Scrivener user.lock inside this .scriv package."""
@@ -293,6 +294,7 @@ class ScrivenerProject:
         if item is None:
             raise KeyError(f"Unknown Scrivener binder UUID: {uuid}")
         if uuid not in self._baselines:
+            cur_stat = _stat_sig(item.rtf_path)
             if item.rtf_path and os.path.isfile(item.rtf_path):
                 sess, disk_paras = RtfSession.load(item.rtf_path)
             else:
@@ -300,7 +302,8 @@ class ScrivenerProject:
                 disk_paras = [ParagraphLoadData(text="")]
             self._sessions[uuid] = sess
             self._baselines[uuid] = _scene_signature(disk_paras)
-            self._disk_stats[uuid] = _stat_sig(item.rtf_path)
+            self._disk_stats[uuid] = cur_stat
+            self._parsed_cache[uuid] = (cur_stat, copy.deepcopy(disk_paras))
             if uuid not in self._draft_scenes:
                 item.word_count = sum(len(p.text.split()) for p in disk_paras)
                 return disk_paras
@@ -310,12 +313,20 @@ class ScrivenerProject:
             item.word_count = sum(len(p.text.split()) for p in draft)
             return draft
 
+        cur_stat = _stat_sig(item.rtf_path)
+        cached = self._parsed_cache.get(uuid)
+        if cached is not None and cached[0] == cur_stat:
+            paras = copy.deepcopy(cached[1])
+            item.word_count = sum(len(p.text.split()) for p in paras)
+            return paras
+
         if item.rtf_path and os.path.isfile(item.rtf_path):
             sess, paras = RtfSession.load(item.rtf_path)
         else:
             sess = RtfSession.create_new()
             paras = [ParagraphLoadData(text="")]
         self._sessions[uuid] = sess
+        self._parsed_cache[uuid] = (cur_stat, copy.deepcopy(paras))
         item.word_count = sum(len(p.text.split()) for p in paras)
         return paras
 
@@ -419,6 +430,7 @@ class ScrivenerProject:
             self._sessions[uid] = sess
             self._baselines[uid] = new_sig
             self._disk_stats[uid] = _stat_sig(target_rtf)
+            self._parsed_cache[uid] = (self._disk_stats[uid], copy.deepcopy(paras))
             self._draft_scenes.pop(uid, None)
             plain_txt = "\n".join(p.text for p in paras)
             item.word_count = len(plain_txt.split())
@@ -589,6 +601,7 @@ class ScrivenerProject:
                 if item.is_untitled:
                     item.title = _make_untitled_preview(staged_plain[uid])
         self._draft_scenes.clear()
+        self._parsed_cache.clear()
         return self.scriv_dir
 
     def _sync_search_indexes(

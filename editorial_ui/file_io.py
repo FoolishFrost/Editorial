@@ -1105,8 +1105,16 @@ class FileIOMixin:
                         fh.write(content)
                     os.replace(tmp_path, path)
                 except OSError:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except OSError:
+                        pass
                     with open(path, "w", encoding="utf-8") as fh:
                         fh.write(content)
+                # Clear stale rich document sessions when saved as plain text/markdown (BUG-36)
+                self._docx_session = None
+                self._rtf_session = None
             self.text.edit_modified(False)
             self._update_title_dirty()
             if self.current_file is None:

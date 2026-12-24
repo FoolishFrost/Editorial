@@ -2124,12 +2124,24 @@ class ChromeMixin:
                 pady=1,
             ).pack(side=tk.LEFT, padx=(4, 0))
 
-    def _word_count_dialog(self) -> None:
-        content = self.text.get("1.0", "end-1c")
+    def _compute_word_count_stats(self, content: str) -> tuple[int, int, int, int]:
+        """Return (words, chars, sentences, paragraphs) accurately for single-newline docs & ellipses (BUG-37)."""
         words = len(content.split()) if content.strip() else 0
         chars = len(content)
-        paras = len([p for p in content.split("\n\n") if p.strip()])
-        sents = sum(content.count(c) for c in ".!?")
+        non_empty_paras = [p for p in content.split("\n") if p.strip()]
+        paras = len(non_empty_paras)
+        from mode_rhythm_pacing import iter_sentence_spans
+        sents = sum(
+            1
+            for p in non_empty_paras
+            for s, e in iter_sentence_spans(p)
+            if p[s:e].strip()
+        )
+        return words, chars, sents, paras
+
+    def _word_count_dialog(self) -> None:
+        content = self.text.get("1.0", "end-1c")
+        words, chars, sents, paras = self._compute_word_count_stats(content)
         messagebox.showinfo(
             "Word Count",
             f"Words:       {words}\n"

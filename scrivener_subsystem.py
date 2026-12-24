@@ -51,6 +51,20 @@ def _scene_signature(paragraphs: list[ParagraphLoadData]) -> tuple:
     )
 
 
+def _safe_data_rtf_path(data_root: str, uid: str) -> str | None:
+    """Resolve Files/Data/<uid>/content.rtf strictly inside *data_root*, rejecting path traversal (BUG-36)."""
+    if not uid or "/" in uid or "\\" in uid or ".." in uid or os.path.isabs(uid):
+        return None
+    abs_root = os.path.abspath(data_root)
+    cand = os.path.abspath(os.path.join(abs_root, uid, "content.rtf"))
+    try:
+        if os.path.commonpath([abs_root, cand]) != abs_root:
+            return None
+    except ValueError:
+        return None
+    return cand
+
+
 def _resolve_scriv_paths(path: str) -> tuple[str, str]:
     """Given a *.scriv directory or *.scrivx file, return (scriv_dir, scrivx_path)."""
     abs_p = os.path.abspath(path)
@@ -158,7 +172,7 @@ class ScrivenerProject:
                 if inc_el is not None and (inc_el.text or "").strip().lower() in ("no", "false", "0"):
                     inc = False
 
-            cand_rtf = os.path.join(data_root, uid, "content.rtf") if uid else None
+            cand_rtf = _safe_data_rtf_path(data_root, uid)
             rtf_path = cand_rtf if (cand_rtf and os.path.isfile(cand_rtf)) else None
             wc = indexed_words.get(uid, 0)
             preview_source = indexed_texts.get(uid, "")
@@ -322,7 +336,9 @@ class ScrivenerProject:
                 self._draft_scenes.pop(uid, None)
                 continue
 
-            target_rtf = item.rtf_path or os.path.join(data_root, uid, "content.rtf")
+            target_rtf = item.rtf_path or _safe_data_rtf_path(data_root, uid)
+            if not target_rtf:
+                continue
             os.makedirs(os.path.dirname(target_rtf), exist_ok=True)
             sess = self._sessions.get(uid) or RtfSession(source_path=target_rtf if os.path.isfile(target_rtf) else None)
             proj_backup_dir = os.path.join(backup_dir, self.project_name, uid) if backup_dir else None
@@ -427,7 +443,9 @@ class ScrivenerProject:
                 item = self.items_by_uuid.get(uid)
                 if item is None:
                     continue
-                target_rtf = os.path.join(stage_data_root, uid, "content.rtf")
+                target_rtf = _safe_data_rtf_path(stage_data_root, uid)
+                if not target_rtf:
+                    continue
                 os.makedirs(os.path.dirname(target_rtf), exist_ok=True)
                 orig_sess = self._sessions.get(uid)
                 sess = copy.deepcopy(orig_sess) if orig_sess is not None else RtfSession(

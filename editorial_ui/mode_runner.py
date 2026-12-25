@@ -2743,7 +2743,14 @@ class ModeRunnerMixin:
             if len(dirty) > max_batch:
                 # Very large edit (e.g., pasting a whole chapter) -> keep Refresh button for full scan
                 return []
-            return dirty
+            # Include explicitly touched lines even if their text returned to the previous hash (e.g., edge char retype)
+            seen = {ln for ln, _t, _h in dirty}
+            for ln in sorted(getattr(self, "_incremental_dirty_lines", set())):
+                if 1 <= ln <= total and ln not in seen:
+                    txt = raw_lines[ln - 1]
+                    dirty.append((ln, txt, paragraph_hash(txt)))
+                    seen.add(ln)
+            return dirty[:max_batch]
         # Fallback when baseline wasn't seeded yet: scan all queued dirty lines + cursor line
         queued = set(getattr(self, "_incremental_dirty_lines", set()))
         try:

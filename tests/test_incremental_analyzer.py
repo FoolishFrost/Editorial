@@ -166,10 +166,16 @@ def test_sentence_architecture_live_local_window_and_heatmap_patch():
         orig_line3_entries = list(app._arch_line_fracs.get(3, []))
         assert orig_line3_entries, "Expected initial full scan to populate _arch_line_fracs"
 
-        # 1. Repro 2: retype first char of sentence 2 -> drifts to 's the wind howled...' -> live rescan snaps it back!
+        # 1. Repro 2: retype first char of sentence 2 via debounced live scan -> snaps back automatically!
         app.text.delete("1.25", "1.26")
         app.text.insert("1.25", "A")
-        assert app._rescan_paragraph_sync(1) is True
+        app.text.mark_set(tk.INSERT, "1.26")
+        app._mark_active_mode_needs_update()
+        t_live = time.perf_counter()
+        while app._arch_update_needed and time.perf_counter() - t_live < 5.0:
+            root.update()
+            time.sleep(0.02)
+        assert app._arch_update_needed is False
         sim_ranges = app.text.tag_ranges("arch_simultaneous_setup")
         sim_texts = [app.text.get(sim_ranges[i], sim_ranges[i + 1]) for i in range(0, len(sim_ranges), 2)]
         assert "As the wind howled, he stepped back." in sim_texts

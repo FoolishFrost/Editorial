@@ -169,6 +169,7 @@ class TestDialogueMasking:
 
         from editorial import EditorialApp
         app = EditorialApp(root)
+        app.apply_theme("dark")
         
         # Test basic straight quote masking
         text = 'She said, "I am here," and then she walked.'
@@ -185,6 +186,7 @@ class TestDialogueMasking:
 
         from editorial import EditorialApp
         app = EditorialApp(root)
+        app.apply_theme("dark")
 
         # Test smart quote masking
         text = 'She said, “Yes, indeed,” and then she left.'
@@ -201,6 +203,7 @@ class TestDialogueMasking:
 
         from editorial import EditorialApp
         app = EditorialApp(root)
+        app.apply_theme("dark")
 
         # Test that unclosed quote doesn't bleed across hard paragraph lines
         text = 'She said, "I am going.\nHe stayed.'
@@ -227,6 +230,7 @@ class TestDialogueMasking:
 
         from editorial import EditorialApp
         app = EditorialApp(root)
+        app.apply_theme("dark")
 
         # Test case 1: dialogue at the beginning
         t1 = '“It. Raped. You.” She snarled each word.'
@@ -258,6 +262,7 @@ class TestLegendInteractions:
 
         from editorial import EditorialApp
         app = EditorialApp(root)
+        app.apply_theme("dark")
 
         # Verify initial states
         assert app._arch_visible["arch_subject_first"] is True
@@ -282,6 +287,32 @@ class TestLegendInteractions:
         app._arch_visible["arch_subject_first"] = False
         app._reset_arch_tag_styles()
         assert app._arch_visible["arch_subject_first"] is True
-        
+
+        # Heatmap redraw respects toggled-off legend items (and F3 hit tags filter accordingly)
+        from editorial_config import EDITOR_MODE_ARCH
+        app._arch_active = True
+        app._active_editor_mode = EDITOR_MODE_ARCH
+        app._density_visible = True
+        app._arch_hit_fracs = [
+            (0.2, "arch_subject_first"),
+            (0.6, "arch_simultaneous_clause"),
+        ]
+        app._density_static_dirty = True
+        app._indicators.redraw_density_band_static()
+        assert len(app._density.find_all()) == 2
+
+        # Turn off arch_subject_first -> heatmap redraws with only arch_simultaneous_clause
+        app._toggle_arch_tag("arch_subject_first")
+        assert app._density_static_dirty is True
+        app._indicators.redraw_density_band_static()
+        assert len(app._density.find_all()) == 1
+        assert "arch_subject_first_stacked" not in app._get_active_mode_hit_tags()
+        assert "arch_simultaneous_clause" in app._get_active_mode_hit_tags()
+
+        # Turn off arch_simultaneous_clause too -> heatmap clears completely
+        app._toggle_arch_tag("arch_simultaneous_clause")
+        app._indicators.redraw_density_band_static()
+        assert len(app._density.find_all()) == 0
+
         root.destroy()
 

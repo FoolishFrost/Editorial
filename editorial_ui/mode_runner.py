@@ -946,6 +946,8 @@ class ModeRunnerMixin:
             self.text.tag_configure(base_tag + "_stacked", background="", foreground="", relief="flat", borderwidth=0)
 
         self._update_status_legend()
+        if getattr(self, "_density_visible", False):
+            self._request_density_redraw()
 
     def _clear_arch_highlights(self) -> None:
         for tag_tuple in ARCH_TAG_STYLES:

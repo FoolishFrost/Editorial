@@ -521,7 +521,8 @@ class FileIOMixin:
         if mode == EDITOR_MODE_CRUTCH:
             return ("crutch_hit",)
         if mode == EDITOR_MODE_ARCH:
-            return (
+            arch_vis = getattr(self, "_arch_visible", {})
+            all_arch_tags = (
                 "arch_simultaneous_clause",
                 "arch_subject_first_stacked",
                 "arch_participial_launch_stacked",
@@ -531,6 +532,7 @@ class FileIOMixin:
                 "arch_fragment_stacked",
                 "arch_fragment",
             )
+            return tuple(t for t in all_arch_tags if arch_vis.get(t.replace("_stacked", ""), True))
         return ()
 
     def _collect_active_hit_ranges(self) -> list[tuple[str, str]]:

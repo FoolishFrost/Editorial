@@ -277,11 +277,14 @@ class IndicatorSubsystem:
                     "arch_simultaneous_clause":    "#f43f5e",  # Vibrant Rose
                 }
                 arch_fracs = getattr(self.app, "_arch_hit_fracs", [])
+                arch_visible = getattr(self.app, "_arch_visible", {})
                 
-                # Determine predominant tag for each pixel y-coordinate to prevent additive/brightening whiteout
+                # Determine predominant visible tag for each pixel y-coordinate to prevent additive/brightening whiteout
                 bins: dict[int, list[str]] = {}
                 for frac, tag in arch_fracs:
                     base_tag = tag.replace("_stacked", "")
+                    if not arch_visible.get(base_tag, True):
+                        continue
                     y = int(frac * height)
                     bins.setdefault(y, []).append(base_tag)
                 

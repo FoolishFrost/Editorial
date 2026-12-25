@@ -173,6 +173,7 @@ from editorial_ui.outline_panel import OutlinePanelMixin
 from editorial_ui.scrivener_binder import ScrivenerBinderMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
+from editorial_ui.welcome_dialog import WelcomeDialogMixin
 from editorial_ui.chrome import ChromeMixin
 from incremental_analyzer import IncrementalScanCoordinator
 from theme_manager import THEME_DARK, THEME_SYSTEM, get_theme_manager
@@ -180,6 +181,7 @@ from theme_manager import THEME_DARK, THEME_SYSTEM, get_theme_manager
 
 class EditorialApp(
     ChromeMixin,
+    WelcomeDialogMixin,
     SettingsDialogMixin,
     FormattingViewMixin,
     UndoClipboardMixin,
@@ -211,6 +213,9 @@ class EditorialApp(
         self._init_scrivener_state()
         self._formatted_view_var = tk.BooleanVar(value=False)
         self._show_doc_highlights_var = tk.BooleanVar(value=True)
+        self._show_welcome_on_startup_var = tk.BooleanVar(value=True)
+        self._welcome_dialog: tk.Toplevel | None = None
+        self._welcome_set_page: Any = None
         self._active_highlight_tag: str = "doc_hl_yellow"
         self._active_text_color_hex: str = "C0392B"
         self._doc_notes: dict[str, dict[str, str]] = {}

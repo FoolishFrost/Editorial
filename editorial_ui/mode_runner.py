@@ -2277,6 +2277,9 @@ class ModeRunnerMixin:
         if "live_incremental_analysis" in data and hasattr(self, "_live_analysis_var"):
             self._live_analysis_var.set(bool(data["live_incremental_analysis"]))
 
+        if "show_welcome_on_startup" in data and hasattr(self, "_show_welcome_on_startup_var"):
+            self._show_welcome_on_startup_var.set(bool(data["show_welcome_on_startup"]))
+
         recent_raw = data.get("recent_files", [])
         if isinstance(recent_raw, list):
             seen_norm: set[str] = set()
@@ -2319,6 +2322,11 @@ class ModeRunnerMixin:
                     self._live_analysis_var.get() if hasattr(self, "_live_analysis_var") else False
                 ),
                 "theme": self._theme_var.get() if hasattr(self, "_theme_var") else "system",
+                "show_welcome_on_startup": bool(
+                    self._show_welcome_on_startup_var.get()
+                    if hasattr(self, "_show_welcome_on_startup_var")
+                    else True
+                ),
                 "recent_files": list(self._recent_files[:10]),
             }
             with open(self._settings_path, "w", encoding="utf-8") as fh:

@@ -417,6 +417,8 @@ class ChromeMixin:
 
         # Help ---------------------------------------------------------------
         hm = tk.Menu(bar, **cfg)
+        hm.add_command(label="Welcome & Tips…", command=self.show_welcome_dialog)
+        hm.add_separator()
         hm.add_command(label="Docs", command=self.open_docs)
         ref_menu = tk.Menu(hm, **cfg)
         ref_menu.add_command(label="File Menu Reference", command=lambda: self.open_local_help("file-menu"))
@@ -1318,6 +1320,7 @@ class ChromeMixin:
         # Silent periodic crash-recovery snapshots (60s) & startup recovery check
         self._schedule_autosave()
         self._startup_recovery_job = self.root.after(400, self._check_startup_recovery)
+        self._welcome_startup_job = self.root.after(280, self._maybe_show_welcome_on_startup)
         self.root.bind("<Destroy>", self._on_root_destroy_cleanup, add="+")
 
     def _on_root_destroy_cleanup(self, event) -> None:
@@ -1328,6 +1331,7 @@ class ChromeMixin:
             "_ui_pump_job",
             "_initial_lineno_job",
             "_startup_recovery_job",
+            "_welcome_startup_job",
             "_autosave_job",
             "_spellcheck_job",
             "_echo_focus_refresh_job",

@@ -256,14 +256,12 @@ class EditorialApp(
             "arch_echoing_hinge": True,
             "arch_simultaneous_setup": True,
             "arch_fragment": True,
-            "arch_simultaneous_clause": True,
         }
         self._arch_counts: dict[str, int] = {}
         self._active_editor_mode: str = EDITOR_MODE_OFF
         self._editor_mode_var = tk.StringVar(value=EDITOR_MODE_OFF)
         self._editor_mode_label_var = tk.StringVar(value="Editor Off")
         self._arch_ignore_dialogue_var = tk.BooleanVar(value=True)
-        self._arch_simultaneous_clauses_var = tk.BooleanVar(value=True)
         self._mode_to_label = {value: label for label, value in EDITOR_MODES}
         self._label_to_mode = {label: value for label, value in EDITOR_MODES}
         self._weak_mod_hits: list[tuple[int, int]] = []

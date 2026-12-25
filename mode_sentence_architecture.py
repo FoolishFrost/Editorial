@@ -10,30 +10,18 @@ _HEADING_OR_BREAK_RE = re.compile(
     re.IGNORECASE,
 )
 _EXCLUDED_AS_NEXT: frozenset[str] = frozenset({"if", "though"})
-_CLAUSE_TRIM_CHARS: str = ".?!,;:)]\"'\u201d\u2019"
 
 
-def _find_simultaneous_clauses(sent, block_offset: int, block_text: str) -> list[tuple[int, int, str]]:
-    """Find mid-sentence simultaneous action clauses ('as'/'while' advcl + trailing ', -ing' advcl)."""
+def _has_simultaneous_clause(sent) -> bool:
+    """Return True if *sent* contains a mid-sentence 'as'/'while' action clause or trailing ', -ing' tail."""
     tokens = [t for t in sent if not t.is_punct and not t.is_space]
     if len(tokens) < 3:
-        return []
+        return False
 
     doc = sent.doc
     first_tok = tokens[0]
     roots = [t for t in sent if t.dep_ == "ROOT"]
     root = roots[0] if roots else None
-    found: list[tuple[int, int, str]] = []
-    seen_spans: set[tuple[int, int]] = set()
-
-    def _record(s_ch: int, e_ch: int) -> None:
-        while e_ch > s_ch and block_text[e_ch - 1] in _CLAUSE_TRIM_CHARS:
-            e_ch -= 1
-        if e_ch > s_ch:
-            span_key = (block_offset + s_ch, block_offset + e_ch)
-            if span_key not in seen_spans:
-                seen_spans.add(span_key)
-                found.append((span_key[0], span_key[1], "arch_simultaneous_clause"))
 
     # 1. Mid-sentence 'as' / 'while' adverbial clauses with an explicit subject + verb
     for tok in sent:
@@ -52,9 +40,7 @@ def _find_simultaneous_clauses(sent, block_offset: int, block_text: str) -> list
                 prev_win = [doc[k].text.lower() for k in range(max(sent.start, tok.i - 3), tok.i)]
                 if "as" in prev_win:
                     continue
-            s_ch = tok.idx
-            e_ch = head.right_edge.idx + len(head.right_edge.text)
-            _record(s_ch, e_ch)
+            return True
 
     # 2. Trailing ', -ing' participial action clauses after the main verb
     if root is not None:
@@ -73,13 +59,10 @@ def _find_simultaneous_clauses(sent, block_offset: int, block_text: str) -> list
                     prev_i = start_tok.i - 1
                     while prev_i >= sent.start and doc[prev_i].is_space:
                         prev_i -= 1
-                if prev_i < sent.start or doc[prev_i].text != ",":
-                    continue
-                s_ch = start_tok.idx
-                e_ch = tok.right_edge.idx + len(tok.right_edge.text)
-                _record(s_ch, e_ch)
+                if prev_i >= sent.start and doc[prev_i].text == ",":
+                    return True
 
-    return found
+    return False
 
 
 def _classify_span(span) -> str | None:
@@ -123,8 +106,12 @@ def _classify_span(span) -> str | None:
     if first_token.dep_ in ("npadvmod", "advmod") and first_token.pos_ in ("NOUN", "PROPN"):
         return "arch_contextual_lead"
 
-    # Simultaneous Setup (SCONJ "as", "when", etc.)
-    if first_token.pos_ == "SCONJ" or first_token.lemma_.lower() in ("as", "when", "while", "if", "after", "before", "once", "though", "although"):
+    # Simultaneous Setup (front-loaded SCONJ "as"/"when"/"while", or mid-sentence "as"/"while" / trailing ", -ing" clause)
+    if (
+        first_token.pos_ == "SCONJ"
+        or first_token.lemma_.lower() in ("as", "when", "while", "if", "after", "before", "once", "though", "although")
+        or _has_simultaneous_clause(span)
+    ):
         return "arch_simultaneous_setup"
 
     # Symmetrical Compound (Echoing Hinge)
@@ -176,7 +163,6 @@ def _classify_span(span) -> str | None:
 def analyze_sentence_architecture(
     text: str,
     progress_callback: Callable[[int], None] | None = None,
-    flag_simultaneous_clauses: bool = False,
 ) -> list[tuple[int, int, str]]:
     """Return sentence architecture hits as (start, end, arch_tag) tuples."""
     if not text.strip():
@@ -186,7 +172,6 @@ def analyze_sentence_architecture(
 
     nlp = _get_nlp()
     results: list[tuple[int, int, str]] = []
-    simul_clause_results: list[tuple[int, int, str]] = []
     total_chars = max(1, len(text))
 
     # Collect non-empty paragraphs in O(N) without copying text slices.
@@ -211,15 +196,13 @@ def analyze_sentence_architecture(
     docs_iter = iter_spacy_docs(nlp, (blk for _, blk, _ in blocks), disable=disable_pipes, batch_size=8)
     last_progress = -1
 
-    for (block_offset, block_text, next_cursor), doc in zip(blocks, docs_iter):
+    for (block_offset, _block_text, next_cursor), doc in zip(blocks, docs_iter):
         for sent in doc.sents:
             tag = _classify_span(sent)
             if tag:
                 start_char = block_offset + sent.start_char
                 end_char = block_offset + sent.end_char
                 results.append((start_char, end_char, tag))
-            if flag_simultaneous_clauses:
-                simul_clause_results.extend(_find_simultaneous_clauses(sent, block_offset, block_text))
 
         if progress_callback is not None:
             pct = max(1, min(99, int((next_cursor / total_chars) * 100)))
@@ -258,10 +241,6 @@ def analyze_sentence_architecture(
             final_results.append((ws, we, tag + "_stacked"))
         else:
             final_results.append((ws, we, tag))
-
-    if simul_clause_results:
-        final_results.extend(simul_clause_results)
-        final_results.sort(key=lambda x: (x[0], 1 if x[2] == "arch_simultaneous_clause" else 0))
 
     if progress_callback is not None:
         progress_callback(100)

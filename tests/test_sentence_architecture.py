@@ -71,22 +71,16 @@ class TestSimultaneousSetup:
 
 
 class TestSimultaneousClauses:
-    def test_mid_sentence_as_while_and_trailing_ing_detected(self):
-        text = (
-            "He smiled as he opened the heavy oak door. "
-            "She grabbed her coat while she ran down the stairs. "
-            "He slammed the door, storming down the corridor."
-        )
-        hits = analyze_sentence_architecture(text, flag_simultaneous_clauses=True)
-        clauses = [text[s:e] for s, e, t in hits if t == "arch_simultaneous_clause"]
-        assert "as he opened the heavy oak door" in clauses
-        assert "while she ran down the stairs" in clauses
-        assert "storming down the corridor" in clauses
+    def test_mid_sentence_as_while_and_trailing_ing_classified_as_simultaneous(self):
+        for sent in (
+            "He smiled as he opened the heavy oak door.",
+            "She grabbed her coat while she ran down the stairs.",
+            "He slammed the door, storming down the corridor.",
+        ):
+            assert _contains_tag(sent, "arch_simultaneous_setup"), f"Expected Simultaneous for {sent!r}"
 
-    def test_similes_roles_idioms_and_openers_not_false_flagged(self):
+    def test_similes_roles_idioms_not_classified_as_simultaneous(self):
         clean_cases = [
-            "As he stepped inside, the lights flickered.",
-            "Walking down the lane, she spotted the red barn.",
             "Her hands were cold as ice.",
             "He ran as fast as he could.",
             "She worked as a detective for ten years.",
@@ -98,23 +92,17 @@ class TestSimultaneousClauses:
             "It looked as though rain was coming.",
         ]
         for sentence in clean_cases:
-            hits = analyze_sentence_architecture(sentence, flag_simultaneous_clauses=True)
-            clauses = [sentence[s:e] for s, e, t in hits if t == "arch_simultaneous_clause"]
-            assert clauses == [], f"Unexpected simultaneous clause in {sentence!r}: {clauses}"
+            tags = _tags_for(sentence)
+            assert "arch_simultaneous_setup" not in tags, f"Unexpected Simultaneous in {sentence!r}: {tags}"
 
-    def test_disabled_by_default_and_preserves_opener_stacking(self):
+    def test_consecutive_simultaneous_sentences_stack(self):
         text = (
-            "She grabbed the sword. "
-            "She lunged forward as he ducked. "
-            "Ali missed the beast."
+            "As the bell rang, he stood. "
+            "He smiled as he opened the door. "
+            "He stepped outside, whistling a quiet tune."
         )
-        # Default flag_simultaneous_clauses=False emits no clause overlay tags
-        default_hits = analyze_sentence_architecture(text)
-        assert not any(t == "arch_simultaneous_clause" for _, _, t in default_hits)
-        # Enabling simultaneous clauses still detects the mid-sentence 'as' clause cleanly
-        enabled_hits = analyze_sentence_architecture(text, flag_simultaneous_clauses=True)
-        clauses = [text[s:e] for s, e, t in enabled_hits if t == "arch_simultaneous_clause"]
-        assert clauses == ["as he ducked"]
+        tags = _tags_for(text)
+        assert tags.count("arch_simultaneous_setup_stacked") == 3
 
 
 class TestFragment:
@@ -289,30 +277,41 @@ class TestLegendInteractions:
         assert app._arch_visible["arch_subject_first"] is True
 
         # Heatmap redraw respects toggled-off legend items (and F3 hit tags filter accordingly)
-        from editorial_config import EDITOR_MODE_ARCH
+        from editorial_config import EDITOR_MODE_ARCH, EDITOR_MODE_OFF
         app._arch_active = True
         app._active_editor_mode = EDITOR_MODE_ARCH
         app._density_visible = True
         app._arch_hit_fracs = [
             (0.2, "arch_subject_first"),
-            (0.6, "arch_simultaneous_clause"),
+            (0.6, "arch_simultaneous_setup"),
         ]
         app._density_static_dirty = True
         app._indicators.redraw_density_band_static()
         assert len(app._density.find_all()) == 2
 
-        # Turn off arch_subject_first -> heatmap redraws with only arch_simultaneous_clause
+        # Turn off arch_subject_first -> heatmap redraws with only arch_simultaneous_setup
         app._toggle_arch_tag("arch_subject_first")
         assert app._density_static_dirty is True
         app._indicators.redraw_density_band_static()
         assert len(app._density.find_all()) == 1
         assert "arch_subject_first_stacked" not in app._get_active_mode_hit_tags()
-        assert "arch_simultaneous_clause" in app._get_active_mode_hit_tags()
+        assert "arch_simultaneous_setup" in app._get_active_mode_hit_tags()
 
-        # Turn off arch_simultaneous_clause too -> heatmap clears completely
-        app._toggle_arch_tag("arch_simultaneous_clause")
+        # Refreshing / re-running while staying in Sentence Architecture PRESERVES key toggles!
+        app._apply_arch_tag_styles()
+        assert app._arch_visible["arch_subject_first"] is False
+        assert app.text.tag_configure("arch_subject_first")["background"][-1] in ("", "None")
+
+        # Turn off arch_simultaneous_setup too -> heatmap clears completely
+        app._toggle_arch_tag("arch_simultaneous_setup")
         app._indicators.redraw_density_band_static()
         assert len(app._density.find_all()) == 0
+
+        # Leaving Sentence Architecture and re-entering resets toggles back to all visible
+        app.set_editor_mode(EDITOR_MODE_OFF)
+        app.set_editor_mode(EDITOR_MODE_ARCH)
+        assert app._arch_visible["arch_subject_first"] is True
+        assert app._arch_visible["arch_simultaneous_setup"] is True
 
         root.destroy()
 

@@ -218,7 +218,7 @@ code {
         <p><strong>Revision Stage:</strong> Rhythm &amp; Repetition &nbsp;|&nbsp; <strong>Shortcut:</strong> <span class="shortcut">Ctrl+Shift+A</span></p>
 
         <h2>What It Looks For</h2>
-        <p>Sentence Architecture uses local spaCy grammatical parsing to classify how every narrative sentence opens and flows across six structural archetypes—while skipping chapter headings and scene breaks (<code>***</code>, <code>---</code>). It detects <strong>3+ consecutive identical openers</strong> ("stacked runs") within 100 words, and optionally spotlights <strong>mid-sentence Simultaneous Clauses</strong> (action-chaining <em>as/while</em> clauses and trailing <code>, -ing</code> participial tails) that often cause "false simultaneity" in fiction.</p>
+        <p>Sentence Architecture uses local spaCy grammatical parsing to classify how every narrative sentence opens and flows across six structural archetypes—while skipping chapter headings and scene breaks (<code>***</code>, <code>---</code>). It detects <strong>3+ consecutive identical patterns</strong> ("stacked runs") within 100 words, and classifies both front-loaded <em>As/When/While</em> setups and mid-sentence simultaneous action clauses (<em>as/while</em> and trailing <code>, -ing</code> tails) under <strong>Simultaneous</strong>.</p>
 
         <h2>Why It Matters in Fiction</h2>
         <p>Even when your vocabulary and sentence lengths vary, starting five sentences in a row with <em>"He walked... He opened... He looked... He sighed..."</em> creates a rocking, repetitive rhythm. Seeing sentence shapes in color exposes structural ruts instantly.</p>
@@ -229,15 +229,13 @@ code {
             <li><span class="swatch" style="background:#e5c07b;"></span><strong>Participial Launch (Warm Gold):</strong> Opens with an <code>-ing</code> action phrase (<em>Ducking under the beam, she ran.</em>).</li>
             <li><span class="swatch" style="background:#b48ead;"></span><strong>Contextual Lead (Soft Amethyst):</strong> Opens with a prepositional time/place setting (<em>Beyond the iron gate, mist curled.</em>).</li>
             <li><span class="swatch" style="background:#d08770;"></span><strong>Echoing Hinge (Terracotta):</strong> Balanced compound sentence joined by a conjunction (<em>The blade struck, and sparks flew.</em>).</li>
-            <li><span class="swatch" style="background:#a3be8c;"></span><strong>Simultaneous Setup (Sage Green):</strong> Opens with <em>As, When,</em> or <em>While</em> (<em>As the train slowed, he stood.</em>).</li>
+            <li><span class="swatch" style="background:#a3be8c;"></span><strong>Simultaneous (Sage Green):</strong> Front-loaded <em>As, When,</em> or <em>While</em> setups (<em>As the train slowed, he stood.</em>) as well as mid-sentence <em>as / while</em> action clauses (<em>He smiled as he opened the door.</em>) and trailing <code>, -ing</code> participial tails (<em>He slammed the door, storming down the hall.</em>)—automatically ignoring similes (<em>cold as ice</em>), roles (<em>worked as a guard</em>), and idioms (<em>as if, as though</em>).</li>
             <li><span class="swatch" style="background:#94a3b8;"></span><strong>Fragment (Slate Grey):</strong> Deliberate or accidental incomplete clause (<em>Not a sound.</em>).</li>
-            <li><span class="swatch" style="background:#f43f5e;"></span><strong>Simul. Clause (Rose Underline):</strong> Mid-sentence <em>as / while</em> action clauses (<em>He smiled <u>as he opened the door</u>.</em>) and trailing <code>, -ing</code> participial tails (<em>He slammed the door, <u>storming down the hall</u>.</em>) while automatically ignoring similes (<em>cold as ice</em>), roles (<em>worked as a guard</em>), and idioms (<em>as if, as though</em>).</li>
         </ul>
 
         <h2>How to Use It</h2>
         <ul>
-            <li><strong>Simultaneous Clauses Toggle:</strong> Check or uncheck <strong>Simultaneous Clauses</strong> on the toolbar to show or hide mid-sentence <em>as/while</em> and trailing <code>, -ing</code> action chains (step through them with <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span>).</li>
-            <li><strong>Interactive Status Bar Legend:</strong> Click any archetype badge on the bottom status bar to filter and spotlight just that sentence shape.</li>
+            <li><strong>Interactive Status Bar Legend:</strong> Click any archetype badge on the bottom status bar to filter the text, left-gutter heatmap, and <span class="shortcut">F3</span> stepping to just the sentence shapes you care about. Your chosen key filters stay active when refreshing (<span class="shortcut">F5</span>) and reset cleanly when you switch to another mode.</li>
             <li><strong>Ignore Dialogue (On by default):</strong> Keeps spoken dialogue out of structural narration counts.</li>
             <li><strong>Read the Left Gutter:</strong> Healthy prose looks like a varied barcode of colors; long solid blocks of one color show where to vary your sentence openings.</li>
         </ul>

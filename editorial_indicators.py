@@ -274,7 +274,6 @@ class IndicatorSubsystem:
                     "arch_echoing_hinge":          "#f97316",  # Vibrant Orange
                     "arch_simultaneous_setup":     "#22c55e",  # Vibrant Green
                     "arch_fragment":               "#64748b",  # Vibrant Grey
-                    "arch_simultaneous_clause":    "#f43f5e",  # Vibrant Rose
                 }
                 arch_fracs = getattr(self.app, "_arch_hit_fracs", [])
                 arch_visible = getattr(self.app, "_arch_visible", {})
@@ -294,7 +293,7 @@ class IndicatorSubsystem:
                     counts = {}
                     for t in tags_in_y:
                         # Subject-First gets a lower weight (0.3) so rarer tags override it when present in the same segment.
-                        weight = 0.3 if t == "arch_subject_first" else (1.5 if t == "arch_simultaneous_clause" else 1.0)
+                        weight = 0.3 if t == "arch_subject_first" else 1.0
                         counts[t] = counts.get(t, 0.0) + weight
                     predominant_tag = max(counts, key=counts.get)
                     color = _ARCH_SIDEBAR_COLOURS.get(predominant_tag, self.colors["ACCENT"])

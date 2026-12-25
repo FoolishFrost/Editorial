@@ -105,7 +105,6 @@ THEMES: dict[str, dict[str, Any]] = {
             ("arch_echoing_hinge", "#542817", "#ffd4c0"),
             ("arch_simultaneous_setup", "#23422a", "#d3ffd9"),
             ("arch_fragment", "#303040", "#c0c0d8"),
-            ("arch_simultaneous_clause", "#5c1f3a", "#ffd6e7"),
         ),
     },
     THEME_LIGHT: {
@@ -173,7 +172,6 @@ THEMES: dict[str, dict[str, Any]] = {
             ("arch_echoing_hinge", "#ffedd5", "#7c2d12"),
             ("arch_simultaneous_setup", "#dcfce7", "#14532d"),
             ("arch_fragment", "#e2e8f0", "#334155"),
-            ("arch_simultaneous_clause", "#ffe4e6", "#9f1239"),
         ),
     },
     THEME_SEPIA: {
@@ -241,7 +239,6 @@ THEMES: dict[str, dict[str, Any]] = {
             ("arch_echoing_hinge", "#f2d8bf", "#6e3212"),
             ("arch_simultaneous_setup", "#d7e8d4", "#1f4a28"),
             ("arch_fragment", "#e2d8c5", "#4a3e2e"),
-            ("arch_simultaneous_clause", "#f2d0d4", "#7a1c2e"),
         ),
     },
     THEME_HIGH_CONTRAST: {
@@ -310,7 +307,6 @@ THEMES: dict[str, dict[str, Any]] = {
             ("arch_echoing_hinge", "#b53700", "#ffffff"),
             ("arch_simultaneous_setup", "#009e73", "#000000"),
             ("arch_fragment", "#3d3d3d", "#ffffff"),
-            ("arch_simultaneous_clause", "#e69f00", "#000000"),
         ),
     },
 }

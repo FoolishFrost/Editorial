@@ -409,14 +409,6 @@ class FileIOMixin:
         if self._arch_ignore_dialogue_check.winfo_manager():
             self._arch_ignore_dialogue_check.pack_forget()
 
-        if hasattr(self, "_arch_simultaneous_clauses_check"):
-            if mode == EDITOR_MODE_ARCH:
-                if not self._arch_simultaneous_clauses_check.winfo_manager():
-                    self._arch_simultaneous_clauses_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
-            else:
-                if self._arch_simultaneous_clauses_check.winfo_manager():
-                    self._arch_simultaneous_clauses_check.pack_forget()
-
         if mode == EDITOR_MODE_CONSISTENCY:
             if not self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
@@ -522,8 +514,23 @@ class FileIOMixin:
             return ("crutch_hit",)
         if mode == EDITOR_MODE_ARCH:
             arch_vis = getattr(self, "_arch_visible", {})
-            all_arch_tags = (
-                "arch_simultaneous_clause",
+            base_order = (
+                "arch_subject_first",
+                "arch_participial_launch",
+                "arch_contextual_lead",
+                "arch_echoing_hinge",
+                "arch_simultaneous_setup",
+                "arch_fragment",
+            )
+            any_hidden = any(not arch_vis.get(b, True) for b in base_order)
+            if any_hidden:
+                tags_out: list[str] = []
+                for b in base_order:
+                    if arch_vis.get(b, True):
+                        tags_out.append(f"{b}_stacked")
+                        tags_out.append(b)
+                return tuple(tags_out)
+            return (
                 "arch_subject_first_stacked",
                 "arch_participial_launch_stacked",
                 "arch_contextual_lead_stacked",
@@ -532,7 +539,6 @@ class FileIOMixin:
                 "arch_fragment_stacked",
                 "arch_fragment",
             )
-            return tuple(t for t in all_arch_tags if arch_vis.get(t.replace("_stacked", ""), True))
         return ()
 
     def _collect_active_hit_ranges(self) -> list[tuple[str, str]]:
@@ -726,6 +732,7 @@ class FileIOMixin:
             self._passive_voice_active = True
         elif mode == EDITOR_MODE_ARCH:
             self._arch_active = True
+            self._reset_arch_tag_styles()
         elif mode == EDITOR_MODE_SPELL:
             self._spellcheck_active = True
         elif mode == EDITOR_MODE_CONSISTENCY:

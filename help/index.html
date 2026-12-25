@@ -170,6 +170,30 @@ code {
 }
 .pacing-gradient div { flex-grow: 1; }
 
+table.ref-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0 20px 0;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--bg-overlay);
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: 0.94rem;
+}
+table.ref-table th, table.ref-table td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--bg-overlay);
+}
+table.ref-table th {
+    color: var(--text-subtle);
+    font-size: 0.84rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background-color: rgba(49, 50, 68, 0.45);
+}
+table.ref-table tr:last-child td { border-bottom: none; }
+
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--bg-overlay); border-radius: 5px; }
@@ -234,6 +258,47 @@ code {
             <li><strong>Right-Click Everywhere:</strong> Right-click flagged text for context-aware Quick Fixes, or right-click any selected word/phrase to add it to <strong>POV Names</strong>, your <strong>Custom Dictionary</strong>, or any customizable mode list.</li>
         </ul>
 
+        <h2>Before Your First Pass</h2>
+        <ol>
+            <li><strong>Always work on a backup copy:</strong> Before opening any <code>.docx</code>, <code>.rtf</code>, or Scrivener (<code>.scriv</code>) project, keep a safe copy elsewhere (and close the project in Scrivener before opening <code>.scriv</code> in Editorial).</li>
+            <li><strong>Add Character &amp; POV Names first (Tools &rarr; Character / POV Names&hellip;):</strong> Spend 30 seconds entering character and place names. That one list upgrades <strong>four tools at once</strong>&mdash;<a href="spell_checking.html">Spell Checking</a>, POV-aware <a href="filter_words.html">Filter Words</a>, <a href="proximity_echo_radar.html">Proximity Echo Radar</a> (<code>Ignore POV Names</code>), and <a href="consistency.html">Consistency Checker</a>&rsquo;s near-miss name typo alerts.</li>
+            <li><strong>Triage with a Diagnostic Report (Tools &rarr; Diagnostic Summary Report&hellip;):</strong> Run a quick overview report to spot which 2&ndash;3 prose habits actually show up heavy in <em>this</em> manuscript instead of feeling pressured to run all 15 modes.</li>
+            <li><strong>Highlights are signals, not errors:</strong> You are not trying to get to zero highlights&mdash;you are hunting dense clusters and repeating habits where tightening a line will sharpen the scene.</li>
+            <li><strong>Why highlights wait while you type:</strong> Editorial avoids keystroke lag on 100,000+ word books. Press <span class="shortcut">F5</span> (or click <strong>Refresh</strong>) to rescan after editing, or toggle <strong>Tools &rarr; Live Paragraph Analysis (Auto)</strong> if you prefer automatic paragraph updates.</li>
+        </ol>
+
+        <h2>Which Tool for Which Problem?</h2>
+        <table class="ref-table">
+            <thead>
+                <tr>
+                    <th>If your draft feels&hellip;</th>
+                    <th>Start with these tools</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Prose feels distant or &ldquo;told&rdquo;</strong></td>
+                    <td><a href="filter_words.html">Filter Words</a> &middot; <a href="emotion_catcher.html">Emotion Catcher</a> &middot; <a href="passive_voice.html">Passive Voice</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Pacing drags or feels choppy</strong></td>
+                    <td><a href="rhythm_and_pacing.html">Rhythm &amp; Pacing</a> &middot; <a href="sentence_architecture.html">Sentence Architecture</a> &middot; <a href="sticky_sentences.html">Sticky Sentences</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Repeating words or pet tics</strong></td>
+                    <td><a href="n_gram_scan.html">N-gram Scan</a> &middot; <a href="crutch_words.html">Crutch Words</a> &middot; <a href="proximity_echo_radar.html">Proximity Echo Radar</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Dialogue reads stiff or messy</strong></td>
+                    <td><a href="dialogue_tags.html">Dialogue Tags</a> &middot; <a href="punctuation_mode.html">Punctuation Mode</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Final proof before beta readers / print</strong></td>
+                    <td><a href="spell_checking.html">Spell Checking</a> &middot; <a href="consistency.html">Consistency Checker</a> &middot; <a href="punctuation_mode.html">Punctuation Mode</a></td>
+                </tr>
+            </tbody>
+        </table>
+
         <h2>Navigating Long Manuscripts (Heatmaps &amp; Rapid Scroll)</h2>
         <p>Editorial is built for full-length novels of 100,000+ words and gives you two fast visual ways to sweep through a draft without losing your place:</p>
         <ul>
@@ -246,6 +311,56 @@ code {
             </li>
             <li><strong>Middle-Mouse Rapid Drag-Scroll (Windows &amp; Linux):</strong> Press and hold the <strong>middle mouse button</strong> (click and hold your scroll wheel) anywhere inside the text editor, then drag the mouse up or down. Editorial scrolls at an accelerated rate so you can sweep briskly through long scenes or entire chapters while visually scanning color highlights&mdash;release the wheel to stop right where your eye catches a cluster.</li>
             <li><strong>Hit Stepping &amp; Outline:</strong> Use <strong>&#9664; / &#9654;</strong> (<span class="shortcut">Shift+F3</span> / <span class="shortcut">F3</span>) to jump strictly from hit to hit, or press <span class="shortcut">Ctrl+Shift+O</span> to jump by chapter or Scrivener scene in the Outline / Binder sidebar.</li>
+        </ul>
+
+        <h2>Keyboard &amp; Mouse Shortcuts Cheat Sheet</h2>
+        <table class="ref-table">
+            <thead>
+                <tr>
+                    <th>Control</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Click / Drag Left Heatmap</strong></td>
+                    <td>Click or hold-drag the left density bar to scrub anywhere in the manuscript</td>
+                </tr>
+                <tr>
+                    <td><strong>Middle-Click + Drag</strong></td>
+                    <td>Hold scroll wheel and drag in text for rapid accelerated scroll (Windows &amp; Linux)</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span></td>
+                    <td>Step forward / backward from hit to hit (<strong>&#9664;</strong> / <strong>&#9654;</strong>)</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">F5</span></td>
+                    <td>Rescan and refresh highlights after making edits</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">Ctrl+Shift+O</span></td>
+                    <td>Toggle Manuscript Outline / Scrivener Binder sidebar</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">Ctrl+Shift+V</span></td>
+                    <td>Paste Plain Text (strips formatting from clipboard)</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">Ctrl+Alt+M</span></td>
+                    <td>Add or edit an inline Note / Word or Scrivener Comment</td>
+                </tr>
+                <tr>
+                    <td><span class="shortcut">Ctrl+=</span> / <span class="shortcut">Ctrl+-</span> / <span class="shortcut">Ctrl+Wheel</span></td>
+                    <td>Zoom text proportionally (<span class="shortcut">F1</span> opens this Offline Manual)</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h2>Making Editorial Fit Your Voice</h2>
+        <ul>
+            <li><strong>Teach Editorial with Right-Click:</strong> You don&rsquo;t have to dig into settings files to customize lists&mdash;right-click any flagged word for one-click Quick Fixes, or highlight any 1&ndash;5 word phrase in your draft and right-click to add it straight to <strong>Crutch Words</strong>, <strong>POV Names</strong>, your <strong>Custom Dictionary</strong>, or other customizable mode lists.</li>
+            <li><strong>Per-Book Settings (<code>.editorial.json</code>):</strong> Editorial automatically saves each manuscript&rsquo;s POV names, ignored consistency pairs, and mode thresholds in a sidecar file (<code>&lt;manuscript&gt;.editorial.json</code>) beside your book so different novels never cross-contaminate.</li>
         </ul>
 
         <h2>Recommended Revision Order</h2>

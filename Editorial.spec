@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('assets\\editorial.ico', 'assets'), ('assets\\editorial_icon.png', 'assets')]
+datas = [('assets\\editorial.ico', 'assets'), ('assets\\editorial_icon.png', 'assets'), ('assets\\editorial_wordmark_dark.png', 'assets'), ('assets\\editorial_wordmark_light.png', 'assets')]
 binaries = []
 hiddenimports = ['regex._regex']
 tmp_ret = collect_all('en_core_web_sm')

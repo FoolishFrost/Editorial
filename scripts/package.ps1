@@ -12,7 +12,7 @@ if (-not (Test-Path $venvActivate)) {
 }
 
 & $venvActivate
-pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
+pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --add-data "assets\editorial_wordmark_dark.png;assets" --add-data "assets\editorial_wordmark_light.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed with exit code $LASTEXITCODE (close any running Editorial.exe first)."
 }

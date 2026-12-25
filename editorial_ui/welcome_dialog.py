@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tkinter as tk
+from tkinter import font as tkfont
 from typing import Any
 
 from editorial_config import (
@@ -30,8 +31,8 @@ _SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class WelcomeDialogMixin:
     """Theme-aware 3-page Welcome & Tips dialog with startup toggle and Help-menu access."""
 
-    def _find_welcome_logo_path(self) -> str | None:
-        """Locate assets/editorial_icon.png in both source checkouts and frozen PyInstaller builds."""
+    def _find_asset_path(self, filename: str) -> str | None:
+        """Locate an asset file inside assets/ in both source checkouts and frozen PyInstaller builds."""
         search_dirs: list[str] = []
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
@@ -40,7 +41,7 @@ class WelcomeDialogMixin:
             search_dirs.append(os.path.join(os.path.dirname(sys.executable), "assets"))
         search_dirs.append(os.path.join(_SCRIPT_DIR, "assets"))
         for d in search_dirs:
-            cand = os.path.join(d, "editorial_icon.png")
+            cand = os.path.join(d, filename)
             if os.path.isfile(cand):
                 return cand
         return None
@@ -101,7 +102,7 @@ class WelcomeDialogMixin:
         body_host.pack(fill=tk.BOTH, expand=True)
         body_host.pack_propagate(False)
 
-        # Load scaled bull-horned 'E' wordmark glyph (64x64 from 256x256 PNG, outer tile stripped for tight kerning)
+        # Load pre-rendered, bicubic-antialiased full-alpha bull-horned 'E' wordmark (54x54)
         def _is_dark_hex(hex_col: str) -> bool:
             c = hex_col.lstrip("#")
             if len(c) != 6:
@@ -110,41 +111,17 @@ class WelcomeDialogMixin:
             return (0.299 * r + 0.587 * g + 0.114 * b) < 128
 
         is_dark_bg = _is_dark_hex(bg_s)
+        wordmark_file = "editorial_wordmark_dark.png" if is_dark_bg else "editorial_wordmark_light.png"
         logo_photo: tk.PhotoImage | None = None
-        logo_path = self._find_welcome_logo_path()
+        logo_path = self._find_asset_path(wordmark_file) or self._find_asset_path("editorial_icon.png")
         if logo_path:
             try:
                 raw = tk.PhotoImage(master=dlg, file=logo_path)
-                w_px = max(1, raw.width())
-                factor = max(1, round(w_px / 64))
-                sub = raw.subsample(factor, factor) if factor > 1 else raw
-                sw, sh = sub.width(), sub.height()
-                # Extract just the bull-horned 'E' glyph (strip outer rounded-square tile & border)
-                margin = max(4, sw // 12)
-                for yy in range(sh):
-                    for xx in range(sw):
-                        if xx < margin or xx >= sw - margin or yy < margin or yy >= sh - margin:
-                            sub.transparency_set(xx, yy, True)
-                            continue
-                        if sub.transparency_get(xx, yy):
-                            continue
-                        rr, gg, bb = sub.get(xx, yy)
-                        # Tile background is dark navy (~#1d1f2f); strip it cleanly
-                        if rr < 58 and gg < 60 and bb < 78:
-                            sub.transparency_set(xx, yy, True)
-                        elif not is_dark_bg:
-                            # On light/sepia surfaces, deepen the icy-blue E stem for crisp contrast
-                            # while preserving the warm golden horn tips (where R > B + 20)
-                            if rr > bb + 18:
-                                nr = max(0, int(rr * 0.78))
-                                ng = max(0, int(gg * 0.62))
-                                nb = max(0, int(bb * 0.25))
-                            else:
-                                nr = max(0, int(rr * 0.22))
-                                ng = max(0, int(gg * 0.34))
-                                nb = max(0, int(bb * 0.58))
-                            sub.put(f"#{nr:02x}{ng:02x}{nb:02x}", to=(xx, yy))
-                logo_photo = sub
+                if raw.width() > 72:
+                    factor = max(1, round(raw.width() / 54))
+                    logo_photo = raw.subsample(factor, factor) if factor > 1 else raw
+                else:
+                    logo_photo = raw
             except tk.TclError:
                 logo_photo = None
         dlg._welcome_logo_ref = logo_photo  # keep Tk PhotoImage alive
@@ -152,36 +129,42 @@ class WelcomeDialogMixin:
         # ------------------------------------------------------------------ Page 1: Welcome & Backup Warning
         page1 = tk.Frame(body_host, bg=bg_s)
 
-        # Brand wordmark rendered on Canvas for exact typographic kerning: [Bull-horned E]ditorial
-        word_font = ("Segoe UI", 34, "bold")
+        # Brand wordmark rendered on Canvas with exact font-ascent baseline & tight kerning
+        word_font = tkfont.Font(root=dlg, family="Segoe UI", size=34, weight="bold")
+        dlg._welcome_word_font_ref = word_font
         if logo_photo is not None:
+            ascent = word_font.metrics("ascent")
+            logo_h = logo_photo.height()
+            # Bottom of E sits ~1px above logo_h; align 'ditorial' alphabetic baseline to exact same row
+            baseline_y = max(ascent, logo_h - 1)
+            img_top_y = baseline_y - (logo_h - 1)
+            text_top_y = baseline_y - ascent
+
             brand_canvas = tk.Canvas(
                 page1,
                 bg=bg_s,
-                height=66,
+                height=baseline_y + 12,
                 width=260,
                 bd=0,
                 highlightthickness=0,
             )
-            brand_canvas.pack(anchor="center", pady=(2, 2))
-            # Bull-horned E lower bar ends around x=43 and bottom at y=53; align 'ditorial' baseline flush
-            img_id = brand_canvas.create_image(0, 0, anchor="nw", image=logo_photo)
+            brand_canvas.pack(anchor="center", pady=(4, 0))
+            # Lower E bar ends at x=41.2 in the 54px wordmark; tuck 'ditorial' tight at x=43
+            img_id = brand_canvas.create_image(0, img_top_y, anchor="nw", image=logo_photo)
             txt_id = brand_canvas.create_text(
-                49,
-                65,
+                43,
+                text_top_y,
                 text="ditorial",
                 fill=fg,
                 font=word_font,
-                anchor="sw",
+                anchor="nw",
             )
-            # Tightly size canvas to exact combined bounding box so wordmark centers cleanly
             bbox = brand_canvas.bbox(img_id, txt_id)
             if bbox:
                 bx0, by0, bx1, by1 = bbox
                 pad_x = 4
-                shift_x = pad_x - bx0
-                brand_canvas.move("all", shift_x, 0)
-                brand_canvas.config(width=(bx1 - bx0) + pad_x * 2, height=max(66, by1 + 2))
+                brand_canvas.move("all", pad_x - bx0, -min(0, by0))
+                brand_canvas.config(width=(bx1 - bx0) + pad_x * 2, height=max(logo_h + 6, by1 - min(0, by0) + 2))
         else:
             tk.Label(
                 page1,

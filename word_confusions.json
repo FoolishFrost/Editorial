@@ -722,5 +722,36 @@
     "pattern": "\\b(?P<target>a\\s+part\\s+from)\\b",
     "suggest": "apart from",
     "explanation": "'Apart from' means aside from or separated from. 'A part of' means a piece or member of something."
+  },
+  {
+    "id": "breech_for_breach_noun",
+    "trigger": "breech",
+    "pattern": "\\b(?:(?:security|hull|data|containment|perimeter|wall|gate|shield|defense|defence|major|massive|critical|minor|serious|direct|clear|flagrant|material|into\\s+the|seal\\s+the|plug\\s+the|patch\\s+the|widen\\s+the|storm\\s+the|charge\\s+the|close\\s+the|through\\s+the)\\s+(?P<target>breech(?:es)?)|(?P<target2>breech(?:es)?)\\s+of\\s+(?:contract|trust|protocol|security|peace|duty|conduct|confidence|faith|promise|etiquette|discipline|orders|law|privacy|confidentiality))\\b",
+    "suggest": "breach",
+    "forms": {
+      "breech": "breach",
+      "breeches": "breaches"
+    },
+    "explanation": "'Breach' means a break, gap, or violation (e.g., 'hull breach', 'breach of trust'). 'Breech' refers to the rear of a firearm barrel, a feet-first birth, or trousers ('breeches')."
+  },
+  {
+    "id": "breech_for_breach_verb",
+    "trigger": "breech",
+    "pattern": "\\b(?P<target>breech(?:ed|es|ing)?)\\s+(?:the|their|our|his|her|its|a|an)\\s+(?:wall|walls|door|doors|gate|gates|hull|perimeter|line|lines|defenses|defences|barrier|barriers|shield|shields|compound|fortress|castle|vault|bunker|airlock|hatch|lock|system|network|security|surface|water|waves|trust|contract|protocol|peace|treaty|agreement|quarantine|containment)\\b",
+    "suggest": "breach",
+    "forms": {
+      "breech": "breach",
+      "breeches": "breaches",
+      "breeched": "breached",
+      "breeching": "breaching"
+    },
+    "explanation": "'Breach' means to break through or violate (e.g., 'breached the door', 'breach the hull'). 'Breech' refers to the rear of a firearm barrel or a breech birth."
+  },
+  {
+    "id": "breach_for_breech",
+    "trigger": "breach",
+    "pattern": "\\b(?:(?P<target>breach)(?:[-\\s]+(?:load(?:ing|er|ed)?|block|bolt|birth|baby|delivery|presentation))|(?:rifle|shotgun|cannon|carbine|musket|barrel|chamber)\\s+(?P<target2>breach))\\b",
+    "suggest": "breech",
+    "explanation": "'Breech' refers to the back end of a firearm/cannon barrel ('breech-loading', 'rifle breech') or a feet-first birth ('breech birth'). 'Breach' means a break, gap, or violation."
   }
 ]

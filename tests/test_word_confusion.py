@@ -158,6 +158,11 @@ def test_word_confusion_expanded_fiction_pairs() -> None:
             ("He wondered weather she would return.", "weather", "whether"),
             ("She vanished from site.", "site", "sight"),
             ("He slipped his arm around her waste.", "waste", "waist"),
+            ("There was a hull breech on deck three.", "breech", "breach"),
+            ("It was a clear breech of trust.", "breech", "breach"),
+            ("The soldiers breeched the gate at dawn.", "breeched", "breached"),
+            ("He loaded the breach-loading rifle.", "breach", "breech"),
+            ("The midwife warned it was a breach birth.", "breach", "breech"),
         ]
 
         for text, expected_target, expected_suggest in cases:
@@ -186,6 +191,10 @@ def test_word_confusion_no_false_positives_on_valid_prose() -> None:
             "She gave him a piece of her mind.",
             "It's a nice day outside.",
             "Their voices echoed down the hall.",
+            "He wore muddy leather breeches and tall boots.",
+            "She snapped the breech-loading rifle shut.",
+            "The crew sealed the hull breach in time.",
+            "They breached the outer wall before sunrise.",
         ]
 
         for sentence in valid_sentences:

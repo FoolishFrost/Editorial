@@ -101,16 +101,50 @@ class WelcomeDialogMixin:
         body_host.pack(fill=tk.BOTH, expand=True)
         body_host.pack_propagate(False)
 
-        # Load scaled logo once for the dialog (64x64 from 256x256 PNG via subsample(4, 4))
+        # Load scaled bull-horned 'E' wordmark glyph (64x64 from 256x256 PNG, outer tile stripped for tight kerning)
+        def _is_dark_hex(hex_col: str) -> bool:
+            c = hex_col.lstrip("#")
+            if len(c) != 6:
+                return True
+            r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+            return (0.299 * r + 0.587 * g + 0.114 * b) < 128
+
+        is_dark_bg = _is_dark_hex(bg_s)
         logo_photo: tk.PhotoImage | None = None
         logo_path = self._find_welcome_logo_path()
         if logo_path:
             try:
                 raw = tk.PhotoImage(master=dlg, file=logo_path)
-                # Scale smoothly to ~56-64px using integer subsample
                 w_px = max(1, raw.width())
-                factor = max(1, round(w_px / 58))
-                logo_photo = raw.subsample(factor, factor) if factor > 1 else raw
+                factor = max(1, round(w_px / 64))
+                sub = raw.subsample(factor, factor) if factor > 1 else raw
+                sw, sh = sub.width(), sub.height()
+                # Extract just the bull-horned 'E' glyph (strip outer rounded-square tile & border)
+                margin = max(4, sw // 12)
+                for yy in range(sh):
+                    for xx in range(sw):
+                        if xx < margin or xx >= sw - margin or yy < margin or yy >= sh - margin:
+                            sub.transparency_set(xx, yy, True)
+                            continue
+                        if sub.transparency_get(xx, yy):
+                            continue
+                        rr, gg, bb = sub.get(xx, yy)
+                        # Tile background is dark navy (~#1d1f2f); strip it cleanly
+                        if rr < 58 and gg < 60 and bb < 78:
+                            sub.transparency_set(xx, yy, True)
+                        elif not is_dark_bg:
+                            # On light/sepia surfaces, deepen the icy-blue E stem for crisp contrast
+                            # while preserving the warm golden horn tips (where R > B + 20)
+                            if rr > bb + 18:
+                                nr = max(0, int(rr * 0.78))
+                                ng = max(0, int(gg * 0.62))
+                                nb = max(0, int(bb * 0.25))
+                            else:
+                                nr = max(0, int(rr * 0.22))
+                                ng = max(0, int(gg * 0.34))
+                                nb = max(0, int(bb * 0.58))
+                            sub.put(f"#{nr:02x}{ng:02x}{nb:02x}", to=(xx, yy))
+                logo_photo = sub
             except tk.TclError:
                 logo_photo = None
         dlg._welcome_logo_ref = logo_photo  # keep Tk PhotoImage alive
@@ -118,28 +152,45 @@ class WelcomeDialogMixin:
         # ------------------------------------------------------------------ Page 1: Welcome & Backup Warning
         page1 = tk.Frame(body_host, bg=bg_s)
 
-        # Brand wordmark: [Bull-horned E logo]ditorial
-        brand_wrap = tk.Frame(page1, bg=bg_s)
-        brand_wrap.pack(anchor="center", pady=(4, 2))
+        # Brand wordmark rendered on Canvas for exact typographic kerning: [Bull-horned E]ditorial
+        word_font = ("Segoe UI", 34, "bold")
         if logo_photo is not None:
-            tk.Label(
-                brand_wrap,
-                image=logo_photo,
+            brand_canvas = tk.Canvas(
+                page1,
                 bg=bg_s,
+                height=66,
+                width=260,
                 bd=0,
                 highlightthickness=0,
-            ).pack(side=tk.LEFT, padx=(0, 2), pady=(0, 2))
-            word_tail = "ditorial"
+            )
+            brand_canvas.pack(anchor="center", pady=(2, 2))
+            # Bull-horned E lower bar ends around x=43 and bottom at y=53; align 'ditorial' baseline flush
+            img_id = brand_canvas.create_image(0, 0, anchor="nw", image=logo_photo)
+            txt_id = brand_canvas.create_text(
+                49,
+                65,
+                text="ditorial",
+                fill=fg,
+                font=word_font,
+                anchor="sw",
+            )
+            # Tightly size canvas to exact combined bounding box so wordmark centers cleanly
+            bbox = brand_canvas.bbox(img_id, txt_id)
+            if bbox:
+                bx0, by0, bx1, by1 = bbox
+                pad_x = 4
+                shift_x = pad_x - bx0
+                brand_canvas.move("all", shift_x, 0)
+                brand_canvas.config(width=(bx1 - bx0) + pad_x * 2, height=max(66, by1 + 2))
         else:
-            word_tail = APP_NAME
-        tk.Label(
-            brand_wrap,
-            text=word_tail,
-            bg=bg_s,
-            fg=fg,
-            font=("Segoe UI", 34, "bold"),
-            bd=0,
-        ).pack(side=tk.LEFT, anchor="s", pady=(4, 0))
+            tk.Label(
+                page1,
+                text=APP_NAME,
+                bg=bg_s,
+                fg=fg,
+                font=word_font,
+                bd=0,
+            ).pack(anchor="center", pady=(4, 2))
 
         tk.Label(
             page1,

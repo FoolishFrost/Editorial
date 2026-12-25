@@ -18,6 +18,14 @@ def _collect_widget_texts(widget: tk.Misc) -> str:
             parts.append(str(txt))
     except Exception:
         pass
+    if isinstance(widget, tk.Canvas):
+        for item_id in widget.find_all():
+            try:
+                ct = widget.itemcget(item_id, "text")
+                if ct:
+                    parts.append(str(ct))
+            except Exception:
+                pass
     for child in widget.winfo_children():
         parts.append(_collect_widget_texts(child))
     return "\n".join(parts)

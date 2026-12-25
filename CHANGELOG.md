@@ -4,6 +4,26 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.6
+
+### Simple Change Notes
+* **Simultaneous Clauses in Sentence Architecture:** Added a toggleable **Simultaneous Clauses** overlay (`as`/`while` action clauses and trailing `, -ing` participial tails) inside Sentence Architecture—using spaCy grammar parsing so similes (*cold as ice*), roles (*worked as a guard*), and idioms (*as if*) are never false-flagged—plus live heatmap & `F3` filtering whenever bottom legend pills are toggled on or off.
+* **Live Heatmap & Hit-Count Refresh in Auto Mode:** **Tools → Live Paragraph Analysis (Auto)** now refreshes both the left-gutter density heatmap (with non-blocking display-line refinement) and the toolbar hit count automatically as you edit paragraphs across all 10 live-capable modes.
+* **Smarter Multi-Word Chapter Outline Learning (`Set Ch.`):** Fixed `Set Ch.` in the Outline panel to infer 1–3 word chapter prefixes (such as `Case File #2: Sister Sister` → `Case File #`) while avoiding ordinary-prose false positives.
+* **Scrivener Cross-Scene Copy Inserts Scene Breaks (`***`):** Copying across Scrivener scene divider bars in Scrivenings view now inserts `***` (or your custom scene-break token) cleanly between scenes in both plain-text and rich `CF_HTML` copies.
+* **New Word Confusion Rules (`breech` / `breach`):** Added bidirectional `breech`/`breach` detection (with inflections) to Spelling Checker & Word Confusion.
+
+### Fixes & Improvements
+* **Sentence Architecture (`mode_sentence_architecture.py`, `editorial_indicators.py`, `editorial_ui/`):**
+  * Added `_find_simultaneous_clauses` with rose-underline overlay across all 5 themes, clickable `Simul. Clause (N)` legend badge, rose density-strip ticks, and persistent toolbar checkbox (`arch_simultaneous_clauses`).
+  * Clicking any Sentence Architecture legend pill on the bottom status bar now redraws the left-gutter heatmap and scopes `F3`/`Shift+F3` navigation to visible archetypes only.
+* **Live Paragraph Analysis (`editorial_ui/mode_runner.py`):** Added `_refresh_density_after_incremental()` so heatmaps, dot bands, and hit-count badges stay in sync live without waiting for `F5`.
+* **Outline Parser (`outline_subsystem.py`):** Extended `_PREFIX_ID_RE` and `infer_chapter_pattern()` to support 1–3 word prefixes scoped to the example's ID family (digits, uppercase Roman numerals, or number words).
+* **Scrivener Clipboard (`editorial_ui/undo_clipboard.py`):** Replaced crossed Scrivener divider lines with `***` (or configured scene break) in both plain and rich clipboard exports while preserving exact inline formatting offsets on every subsequent scene.
+* **Word Confusions (`word_confusions.json`):** Added `breech_for_breach_noun`, `breech_for_breach_verb`, and `breach_for_breech`.
+
+---
+
 ## Release Notes — Editorial v2.1.5
 
 ### Simple Change Notes

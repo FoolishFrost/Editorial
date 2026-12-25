@@ -15,10 +15,10 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 </p>
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/Editorial-Setup-2.1.5.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/Editorial-2.1.5-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.5
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.6/Editorial-Setup-2.1.6.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.6/Editorial-2.1.6-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.6/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.6
 
 ## Screenshots
 ![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)
@@ -43,7 +43,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 
 ### Rhythm & Repetition
 - **Rhythm & Pacing**: Heatmap-style sentence-length analyzer showing Short, Balanced, and Long sentences based on a user-adjustable max threshold slider (5-50 words, default 19).
-- **Sentence Architecture**: Analyzes the structural blueprint of your prose across 5 opening patterns (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous Setup) and Fragments, skipping chapter headings and scene breaks, with 3+ consecutive stacked-run detection and **Ignore Dialogue** enabled by default.
+- **Sentence Architecture**: Analyzes the structural blueprint of your prose across 5 opening patterns (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous Setup) and Fragments—plus an optional **Simultaneous Clauses** toggle for mid-sentence *as/while* action clauses and trailing `, -ing` participial tails—skipping chapter headings and scene breaks, with 3+ consecutive stacked-run detection, live legend-filtered heatmap & `F3` stepping, and **Ignore Dialogue** enabled by default.
 - **Proximity Echo Radar**: Detects nearby word and stem repetitions (`sword`/`swords`, `door`/`doors`) within a configurable sliding window (1-100 words distance, default 20) using a dampened slider + spinbox, with **Ignore POV Names** and **Ignore Dialogue** toggles plus contraction/`said` filtering.
 - **Sticky Sentences**: Surfaces wordy sentences overloaded with structural "glue" words (default 55%+ amber, 65%+ red, minimum 12 words), with adjustable **Glue Limit**, **Min Words**, **Ignore Dialogue**, right-click glue breakdown, and an editable `glue_words.txt` list.
 - **Crutch Words ("Pet Tics")**: Highlights your personal watchlist of habitual gestures and filler phrases (`crutch_words.txt`) in lavender, with an **Ignore Dialogue** toggle, right-click Add/Remove from any editor selection, and right-click promotion of real surface variants straight from **N-gram Scan**.
@@ -53,7 +53,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 ### Copyedit / Mechanics
 - **Dialogue Tags**: Highlights suspect dialogue tag patterns, adverbial tags (`said angrily`), comma-spliced action beats (`"No," she laughed`), inverted tags, and capitalization/punctuation slips, with right-click Quick Fixes.
 - **Punctuation**: Flags dialogue quote anomalies, spaced dashes, double/triple hyphens, spaced or irregular ellipses, and loud punctuation (`!!`, `?!`), with right-click Quick Fixes.
-- **Spelling Checker & Word Confusion**: Highlights typos in red and contextual word confusions in blue using 68 fiction-focused rules plus bidirectional spaCy POS analysis (supporting curly apostrophes, case/tense preservation, custom dictionaries, POV names, instant zero-freeze dictionary/POV additions, and session rule ignores).
+- **Spelling Checker & Word Confusion**: Highlights typos in red and contextual word confusions in blue using 71 fiction-focused rules (including *breech/breach*) plus bidirectional spaCy POS analysis (supporting curly apostrophes, case/tense preservation, custom dictionaries, POV names, instant zero-freeze dictionary/POV additions, and session rule ignores).
 - **Consistency Checker**: Flags places where your manuscript contradicts itself on spelling (`gray/grey`, `toward/towards` — 98 curated pairs), hyphenation/compounds (`door-way/doorway`, `star-ship/starship`), optional mid-sentence capitalization (`Check Capitalization`), and optional near-miss proper-noun typos (`Check Near-Miss Names`, including POV-anchored matching for dictionary names like `Nita`/`Nina`). Right-click any conflict to fix one, standardize all in either direction (`A → B` or `B → A`), or highlight & heatmap every occurrence of that pair across the book.
 
 ### Scrivener 3, `.docx` / `.rtf` Round-Trip, Themes & Manuscript Safety

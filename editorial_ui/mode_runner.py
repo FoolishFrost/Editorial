@@ -2371,6 +2371,137 @@ class ModeRunnerMixin:
             except tk.TclError:
                 pass
 
+    def _refresh_density_after_incremental(self, mode: str) -> None:
+        """Sync left-gutter heatmap fractions and toolbar count after incremental paragraph patching."""
+        if mode not in PARAGRAPH_LOCAL_MODES:
+            return
+
+        def _tag_hit_lines(tag: str) -> list[int]:
+            try:
+                raw = self.text.tag_ranges(tag)
+            except tk.TclError:
+                return []
+            lines_out: list[int] = []
+            for i in range(0, len(raw), 2):
+                try:
+                    lines_out.append(int(str(raw[i]).split(".")[0]))
+                except Exception:
+                    continue
+            return lines_out
+
+        try:
+            total_lines = max(1, int(self.text.index("end-1c").split(".")[0]))
+        except Exception:
+            total_lines = 1
+
+        def _approx_fracs(lns: list[int]) -> list[float]:
+            return [max(0.0, min(0.999999, (ln - 1) / total_lines)) for ln in lns]
+
+        def _map_fracs(lns: list[int], lmap: dict[int, float]) -> list[float]:
+            return [lmap[ln] for ln in lns if ln in lmap]
+
+        if mode == EDITOR_MODE_FILTER:
+            red_lines = _tag_hit_lines("filter_red")
+            purple_lines = _tag_hit_lines("filter_purple")
+            self._filter_hit_fracs = {
+                "red": _approx_fracs(red_lines),
+                "purple": _approx_fracs(purple_lines),
+            }
+            if purple_lines and not getattr(self, "_quote_band_visible", False):
+                self._show_quote_band()
+            elif not purple_lines and getattr(self, "_quote_band_visible", False) and self.filter_active:
+                self._hide_quote_band()
+            total_hits = len(red_lines) + len(purple_lines)
+            if hasattr(self, "_lbl_filter"):
+                if total_hits == 0:
+                    self._lbl_filter.config(text="Filter words: clean")
+                else:
+                    self._lbl_filter.config(
+                        text=f"Filter words: {len(red_lines)} red, {len(purple_lines)} purple"
+                    )
+            self._request_density_redraw()
+            all_lines = sorted(set(red_lines + purple_lines))
+            if all_lines:
+                self._build_displayline_fracs_from_lines_async(
+                    all_lines,
+                    lambda _f, lmap: (
+                        setattr(
+                            self,
+                            "_filter_hit_fracs",
+                            {"red": _map_fracs(red_lines, lmap), "purple": _map_fracs(purple_lines, lmap)},
+                        ),
+                        self._request_density_redraw(),
+                    ),
+                    run_check=lambda: getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) == EDITOR_MODE_FILTER,
+                )
+            return
+
+        if mode == EDITOR_MODE_PUNCT:
+            cls_tags = (
+                ("quote", "punct_quote"),
+                ("dash", "punct_dash"),
+                ("ellipsis", "punct_ellipsis"),
+                ("loud", "punct_loud"),
+            )
+            by_cls: dict[str, list[int]] = {cls: _tag_hit_lines(tag) for cls, tag in cls_tags}
+            self._punct_dot_fracs = {cls: _approx_fracs(lns) for cls, lns in by_cls.items()}
+            total_hits = sum(len(lns) for lns in by_cls.values())
+            if hasattr(self, "_lbl_filter"):
+                self._lbl_filter.config(
+                    text="Punctuation: clean" if total_hits == 0 else f"Punctuation: {total_hits} issue(s)"
+                )
+            self._request_density_redraw()
+            all_lines = sorted({ln for lns in by_cls.values() for ln in lns})
+            if all_lines:
+                self._build_displayline_fracs_from_lines_async(
+                    all_lines,
+                    lambda _f, lmap: (
+                        setattr(
+                            self,
+                            "_punct_dot_fracs",
+                            {cls: _map_fracs(lns, lmap) for cls, lns in by_cls.items()},
+                        ),
+                        self._request_density_redraw(),
+                    ),
+                    run_check=lambda: getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) == EDITOR_MODE_PUNCT,
+                )
+            return
+
+        single_map: dict[str, tuple[tuple[str, ...], str, str]] = {
+            EDITOR_MODE_WEAK: (("filter_orange",), "_weak_hit_fracs", "Weak modifiers"),
+            EDITOR_MODE_EMOTION: (("emotion_hit",), "_emotion_hit_fracs", "Emotion catcher"),
+            EDITOR_MODE_PASSIVE: (("passive_voice_hit",), "_passive_voice_hit_fracs", "Passive voice"),
+            EDITOR_MODE_STICKY: (("sticky_warn", "sticky_high"), "_sticky_hit_fracs", "Sticky sentences"),
+            EDITOR_MODE_CRUTCH: (("crutch_hit",), "_crutch_hit_fracs", "Crutch words"),
+            EDITOR_MODE_CLICHE: (("cliche_hit",), "_cliche_hit_fracs", "Cliches"),
+            EDITOR_MODE_REDUNDANCY: (("redundancy_hit",), "_redundancy_hit_fracs", "Redundancies"),
+            EDITOR_MODE_DTAG: (("dialogue_tag",), "_dialogue_tag_hit_fracs", "Dialogue tags"),
+        }
+        entry = single_map.get(mode)
+        if entry is None:
+            return
+        tag_names, attr_name, label_name = entry
+        hit_lines: list[int] = []
+        for tname in tag_names:
+            hit_lines.extend(_tag_hit_lines(tname))
+        hit_lines.sort()
+        setattr(self, attr_name, _approx_fracs(hit_lines))
+        if hasattr(self, "_lbl_filter"):
+            n_hits = len(hit_lines)
+            self._lbl_filter.config(
+                text=f"{label_name}: clean" if n_hits == 0 else f"{label_name}: {n_hits} hit(s)"
+            )
+        self._request_density_redraw()
+        if hit_lines:
+            self._build_displayline_fracs_from_lines_async(
+                hit_lines,
+                lambda fracs, _lmap: (
+                    setattr(self, attr_name, fracs),
+                    self._request_density_redraw(),
+                ),
+                run_check=lambda: getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) == mode,
+            )
+
     def _rescan_paragraph_sync(self, line_no: int) -> bool:
         """Synchronously re-scan a single paragraph/line for the active paragraph-local mode."""
         mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
@@ -2385,6 +2516,7 @@ class ModeRunnerMixin:
         self._apply_paragraph_spans(line_no, mode, spans)
         if hasattr(self, "_incremental_coordinator"):
             self._incremental_coordinator.mark_scanned(line_no, paragraph_hash(line_text))
+        self._refresh_density_after_incremental(mode)
         return True
 
     def _collect_dirty_paragraphs_for_incremental(self, max_batch: int = 50) -> list[tuple[int, str, str]]:
@@ -2430,6 +2562,7 @@ class ModeRunnerMixin:
                 self._incremental_coordinator.mark_scanned(ln, snap_hash)
         if hasattr(self, "_incremental_dirty_lines"):
             self._incremental_dirty_lines.clear()
+        self._refresh_density_after_incremental(mode)
         return len(dirty)
 
     def _schedule_incremental_paragraph_scan(self, delay_ms: int = 450) -> None:
@@ -2478,6 +2611,7 @@ class ModeRunnerMixin:
                     if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != cur_mode:
                         return
                     all_applied = True
+                    any_applied = False
                     for ln, snap_hash, spans in batch_results:
                         try:
                             latest_text = self.text.get(f"{ln}.0", f"{ln}.end")
@@ -2488,6 +2622,9 @@ class ModeRunnerMixin:
                             continue
                         self._apply_paragraph_spans(ln, cur_mode, spans)
                         self._incremental_coordinator.mark_scanned(ln, snap_hash)
+                        any_applied = True
+                    if any_applied:
+                        self._refresh_density_after_incremental(cur_mode)
                     if all_applied and batch_results and not getattr(self, "_incremental_dirty_lines", None):
                         # Clear stale Refresh state once live incremental pass is up-to-date (BUG-13)
                         for flag in (

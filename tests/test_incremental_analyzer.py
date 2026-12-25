@@ -105,5 +105,36 @@ def test_app_incremental_rescan_patches_only_edited_line():
         assert any(r.startswith("1.") for r in ranges)
         assert any(r.startswith("3.") for r in ranges)
         assert not any(r.startswith("2.") for r in ranges)
+        # Heatmap fractions and toolbar summary must stay in sync with live edits
+        assert len(app._weak_hit_fracs) >= 2
+        assert "hit(s)" in app._lbl_filter.cget("text")
+
+        # Clearing hits via live rescan clears heatmap fractions and marks status clean
+        app.text.delete("1.0", "1.end")
+        app.text.insert("1.0", "He sprinted.")
+        app.text.delete("3.0", "3.end")
+        app.text.insert("3.0", "She leapt.")
+        assert app._rescan_dirty_paragraphs_sync() == 2
+        assert app._weak_hit_fracs == []
+        assert "clean" in app._lbl_filter.cget("text").lower()
+
+        # Filter Words mode: live rescan refreshes red/purple heatmap buckets
+        app._active_editor_mode = EDITOR_MODE_FILTER
+        app._weak_mod_active = False
+        app.filter_active = True
+        app.text.delete("1.0", tk.END)
+        app.text.insert("1.0", "He saw the dark door.\n")
+        assert app._rescan_paragraph_sync(1) is True
+        assert len(app._filter_hit_fracs.get("red", [])) >= 1
+
+        # Punctuation mode: live rescan refreshes _punct_dot_fracs
+        app._active_editor_mode = EDITOR_MODE_PUNCT
+        app.filter_active = False
+        app._punct_active = True
+        app.text.delete("1.0", tk.END)
+        app.text.insert("1.0", "Wait -- what!!\n")
+        assert app._rescan_paragraph_sync(1) is True
+        assert len(app._punct_dot_fracs.get("dash", [])) >= 1
+        assert len(app._punct_dot_fracs.get("loud", [])) >= 1
     finally:
         root.destroy()

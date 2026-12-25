@@ -1,10 +1,14 @@
 <p align="left">
-  <img src="assets/editorial_icon.png" alt="Editorial" width="72" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/editorial_logo_dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/editorial_logo_light.png" />
+    <img alt="Editorial" src="assets/editorial_logo_light.png" width="240" />
+  </picture>
 </p>
 
-# Editorial
+**Editorial** lets you take your draft by the horns and cut the bull out of revision. With distraction-free **Simple View** and native support for **Scrivener, Word, and RTF**, you can focus not just on rewriting, but on spotting flaws and habits in your own manuscript you might never have noticed before. Cut a clear path through the labyrinth between rough draft and finished book.
 
-Editorial is a fiction-focused desktop editor built for drafting and revision. It makes no use of AI, LLM, or similar systems. It uses only algorithmic detection to highlight writing patterns, allowing an editor to quickly correct a manuscript of 100,000 words or more. It does not make changes on its own, instead just highlighting possible issues so a skilled editor can work.
+Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, deterministic algorithmic detection to highlight writing patterns across manuscripts of 100,000+ words—never changing your prose on its own, so you stay in full creative control.
 
 <p align="center">
   <img src="help/img/welcome_dialog.jpg" alt="Editorial Welcome &amp; Safety Overview" width="600" />

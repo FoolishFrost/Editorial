@@ -4,6 +4,21 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.7
+
+### Simple Change Notes
+* **Cleaner Sentence Architecture (`Simultaneous` Unified & Persistent Key Toggles):** Mid-sentence *as/while* action clauses and trailing `, -ing` participial tails are now classified straight under the existing **Simultaneous** archetype (removing the extra toolbar checkbox) so 3+ in a row stack naturally and one bottom legend pill controls all of them together.
+* **Legend Key Filters Persist Across Refreshes:** Turning off archetype pills on the Sentence Architecture bottom status bar now stays preserved across `F5` refreshes, **Ignore Dialogue** toggles, and theme changes—only resetting when you leave Sentence Architecture for another mode.
+* **Smart Filtered `F3` Stepping:** When filtering Sentence Architecture to specific visible legend pills (e.g., spotlighting only **Simultaneous**), `F3` / `Shift+F3` steps directly through every visible match of those archetypes.
+
+### Fixes & Improvements
+* **Sentence Architecture (`mode_sentence_architecture.py`, `editorial_ui/mode_runner.py`, `editorial_ui/file_io.py`, `editorial_ui/chrome.py`):**
+  * Replaced the separate toolbar checkbox and 7th overlay tag with `_has_simultaneous_clause()` inside `_classify_span()`, keeping all 6 archetypes clean and 3+ stack detection unified.
+  * Split `_apply_arch_tag_styles()` (preserves `_arch_visible` on refresh/re-run/theme switch) from `_reset_arch_tag_styles()` (resets to all-visible only when freshly entering Sentence Architecture).
+  * Updated `help/sentence_architecture.html`, `README.md`, and Wiki `Sentence-Architecture.md`.
+
+---
+
 ## Release Notes — Editorial v2.1.6
 
 ### Simple Change Notes

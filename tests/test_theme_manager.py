@@ -27,7 +27,7 @@ def test_theme_manager_resolves_all_modes(monkeypatch):
         assert tm.resolved == tid
         assert pal["bg"].startswith("#")
         assert len(pal["pacing"]) == 7
-        assert len(pal["arch"]) == 6
+        assert len(pal["arch"]) == 7
 
 
 def test_live_theme_switching_updates_widgets_and_tags():

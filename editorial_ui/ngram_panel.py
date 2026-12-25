@@ -193,6 +193,7 @@ class NgramPanelMixin:
         # Perform progressive/asynchronous tagging to keep UI responsive
         total = len(ranges)
         line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
         idx = 0
         step = 200
 
@@ -208,8 +209,8 @@ class NgramPanelMixin:
             for ws, we in ranges[idx:end]:
                 if we <= ws:
                     continue
-                flat_args.append(self._offset_to_tk_index(ws, line_starts))
-                flat_args.append(self._offset_to_tk_index(we, line_starts))
+                flat_args.append(self._offset_to_tk_index(ws, line_starts, pill_map))
+                flat_args.append(self._offset_to_tk_index(we, line_starts, pill_map))
             if flat_args:
                 self.text.tk.call(self.text._w, "tag", "add", "ngram_hit", *flat_args)
             idx = end

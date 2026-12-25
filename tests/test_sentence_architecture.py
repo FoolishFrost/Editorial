@@ -315,3 +315,34 @@ class TestLegendInteractions:
 
         root.destroy()
 
+    def test_embedded_pill_does_not_drift_highlights(self):
+        """Regression test for #88: embedded RTF/DOCX token pills must not shift highlights left by 1 char."""
+        import time
+        import tkinter as tk
+        try:
+            root = tk.Tk()
+        except Exception:
+            pytest.skip("Tkinter is not available in this environment")
+        root.withdraw()
+        try:
+            from editorial import EditorialApp
+            from editorial_config import EDITOR_MODE_ARCH
+
+            app = EditorialApp(root)
+            app.text.insert("1.0", "She grabbed the sword. He ran fast.\n")
+            pill = tk.Label(app.text, text="[FN 1]")
+            app.text.window_create("1.10", window=pill)
+            app._embedded_pills = [pill]
+
+            app.set_editor_mode(EDITOR_MODE_ARCH)
+            t0 = time.perf_counter()
+            while (app._mode_wrapper_processing or not app.text.tag_ranges("arch_subject_first")) and time.perf_counter() - t0 < 5.0:
+                root.update()
+                time.sleep(0.01)
+
+            ranges = app.text.tag_ranges("arch_subject_first")
+            tagged_texts = [app.text.get(ranges[i], ranges[i + 1]) for i in range(0, len(ranges), 2)]
+            assert tagged_texts == ["She grabbed the sword.", "He ran fast."]
+        finally:
+            root.destroy()
+

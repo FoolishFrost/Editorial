@@ -954,6 +954,7 @@ class ModeRunnerMixin:
                 return
 
             line_starts = self._build_line_starts(current_text)
+            pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
             idx = 0
             step = 150
 
@@ -967,8 +968,8 @@ class ModeRunnerMixin:
                 for ws, we, tag in processed_hits[idx:end]:
                     if we <= ws:
                         continue
-                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(ws, line_starts))
-                    by_tag[tag].append(self._offset_to_tk_index(we, line_starts))
+                    by_tag.setdefault(tag, []).append(self._offset_to_tk_index(ws, line_starts, pill_map))
+                    by_tag[tag].append(self._offset_to_tk_index(we, line_starts, pill_map))
                 for tag, flat in by_tag.items():
                     self.text.tk.call(self.text._w, "tag", "add", tag, *flat)
                 idx = end
@@ -1031,13 +1032,22 @@ class ModeRunnerMixin:
             pos = text.find("\n", pos + 1)
         return starts
 
-    @staticmethod
-    def _offset_to_tk_index(offset: int, line_starts: list[int]) -> str:
+    def _offset_to_tk_index(
+        self,
+        offset: int,
+        line_starts: list[int],
+        pill_map: dict[int, list[int]] | None = None,
+    ) -> str:
         line_idx = bisect.bisect_right(line_starts, offset) - 1
         if line_idx < 0:
             line_idx = 0
+        line_no = line_idx + 1
         col = offset - line_starts[line_idx]
-        return f"{line_idx + 1}.{col}"
+        if pill_map is None and getattr(self, "_embedded_pills", None):
+            pill_map = self._get_live_pill_cols_map()
+        if pill_map and line_no in pill_map:
+            col = self._text_col_to_tk_col(line_no, col, pill_map)
+        return f"{line_no}.{col}"
 
     def _apply_tag_ranges_progressive(
         self,
@@ -1054,6 +1064,7 @@ class ModeRunnerMixin:
             return
 
         line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
         idx = 0
         step = 150
 
@@ -1067,8 +1078,8 @@ class ModeRunnerMixin:
             for ws, we in ranges[idx:end]:
                 if we <= ws:
                     continue
-                flat_args.append(self._offset_to_tk_index(ws, line_starts))
-                flat_args.append(self._offset_to_tk_index(we, line_starts))
+                flat_args.append(self._offset_to_tk_index(ws, line_starts, pill_map))
+                flat_args.append(self._offset_to_tk_index(we, line_starts, pill_map))
             if flat_args:
                 self.text.tk.call(self.text._w, "tag", "add", tag_name, *flat_args)
             idx = end
@@ -1832,14 +1843,15 @@ class ModeRunnerMixin:
                 t0 = time.perf_counter()
                 end = min(total, idx + step)
                 by_tag: dict[str, list[str]] = {}
+                pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
                 for start, stop, heat, wc in bands[idx:end]:
                     norm = self._normalize_span(current_text, start, stop)
                     if norm is None:
                         continue
                     start, stop = norm
                     tag = self._pacing_tag_from_heat(heat)
-                    s_tk = self._offset_to_tk_index(start, line_starts)
-                    e_tk = self._offset_to_tk_index(stop, line_starts)
+                    s_tk = self._offset_to_tk_index(start, line_starts, pill_map)
+                    e_tk = self._offset_to_tk_index(stop, line_starts, pill_map)
                     by_tag.setdefault(tag, []).append(s_tk)
                     by_tag[tag].append(e_tk)
                     if wc <= self._pacing_short_words:
@@ -2357,9 +2369,12 @@ class ModeRunnerMixin:
                 self.text.tag_remove(tag, line_start, line_end)
             except tk.TclError:
                 pass
+        pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
         for tag, col_s, col_e in spans:
             try:
-                self.text.tag_add(tag, f"{line_no}.{col_s}", f"{line_no}.{col_e}")
+                tk_s = self._text_col_to_tk_col(line_no, col_s, pill_map) if pill_map else col_s
+                tk_e = self._text_col_to_tk_col(line_no, col_e, pill_map) if pill_map else col_e
+                self.text.tag_add(tag, f"{line_no}.{tk_s}", f"{line_no}.{tk_e}")
             except tk.TclError:
                 pass
 

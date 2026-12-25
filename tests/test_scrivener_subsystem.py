@@ -526,3 +526,42 @@ def test_scrivener_async_loading_overlay_ui_lock_and_cache(tmp_path, monkeypatch
         assert app._scriv_loading_overlay is None
     finally:
         root.destroy()
+
+
+def test_scrivener_copy_across_dividers_inserts_scene_breaks(tmp_path):
+    """Copying across Scrivener scene dividers inserts '***' (or custom scene break) in plain and rich copy."""
+    scriv_dir, _uuids = _create_sample_scriv3_project(tmp_path)
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app._settings_path = str(tmp_path / "settings.json")
+        assert app._open_scrivener_project_path(scriv_dir, async_load=False) is True
+        assert len(app._scriv_divider_marks) == 2
+
+        # Tag a word in Scene 2 (after divider 1) as italic to verify rich span alignment
+        div_lines = sorted(app._get_scrivener_divider_lines())
+        scene2_ln = div_lines[0] + 1
+        app.text.tag_add("fmt_italic", f"{scene2_ln}.0", f"{scene2_ln}.5")
+
+        # 1. Plain copy across entire Manuscript (Simple View)
+        app._formatted_view_var.set(False)
+        app.text.tag_add(tk.SEL, "1.0", "end-1c")
+        app.copy()
+        plain_clip = root.clipboard_get()
+        assert plain_clip.count("\n***\n") == 2
+
+        # 2. Rich extraction (Formatted View): '***' inserted AND Scene 2 italic span stays exact
+        rich = app._extract_rich_selection("1.0", "end-1c")
+        assert rich.text.count("\n***\n") == 2
+        scene2_first5 = app.text.get(f"{scene2_ln}.0", f"{scene2_ln}.5")
+        italic_chunks = [rich.text[a:b] for a, b, tags in rich.inline_spans if "fmt_italic" in tags]
+        assert scene2_first5 in italic_chunks
+
+        # 3. Single-scene copy (does not cross any divider) must NOT insert '***'
+        app.text.tag_remove(tk.SEL, "1.0", tk.END)
+        app.text.tag_add(tk.SEL, "1.0", "1.end")
+        app.copy()
+        assert "***" not in root.clipboard_get()
+    finally:
+        root.destroy()

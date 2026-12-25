@@ -382,15 +382,54 @@ class UndoClipboardMixin:
             if changed:
                 self._refresh_ui_after_undo_redo()
 
+    def _scrivener_copy_scene_break(self) -> str:
+        """Scene-break token inserted between scenes when copying across Scrivener dividers."""
+        tok = getattr(self, "_outline_scene_break_token", None)
+        if isinstance(tok, str) and tok.strip():
+            return tok.strip()
+        return "***"
+
+    def _split_selection_with_scrivener_breaks(self, sel_s: str, sel_e: str) -> tuple[list[str], str]:
+        """Return (paragraphs, joined_text) for [sel_s, sel_e], replacing Scrivener dividers with scene breaks."""
+        sel_s = self.text.index(sel_s)
+        sel_e = self.text.index(sel_e)
+        raw_text = self.text.get(sel_s, sel_e)
+        if not raw_text:
+            return [], ""
+        paragraphs = raw_text.split("\n")
+        div_lines = self._get_scrivener_divider_lines() if hasattr(self, "_get_scrivener_divider_lines") else set()
+        if not div_lines:
+            return paragraphs, raw_text
+        start_ln, start_col = map(int, sel_s.split("."))
+        end_ln, end_col = map(int, sel_e.split("."))
+        scene_break = self._scrivener_copy_scene_break()
+        changed = False
+        for i in range(len(paragraphs)):
+            ln = start_ln + i
+            if ln not in div_lines:
+                continue
+            # Only insert a scene break when the selection actually crosses this divider line
+            if start_ln < ln < end_ln:
+                paragraphs[i] = scene_break
+                changed = True
+            elif ln == start_ln and start_col == 0 and end_ln > start_ln:
+                paragraphs[i] = scene_break
+                changed = True
+            elif ln == end_ln and end_col > 0 and start_ln < end_ln:
+                paragraphs[i] = scene_break
+                changed = True
+        return paragraphs, ("\n".join(paragraphs) if changed else raw_text)
+
     def _extract_rich_selection(self, sel_s: str, sel_e: str) -> RichClipboardData:
         """Extract plain text, inline format spans, and paragraph styles for [sel_s, sel_e]."""
-        text = self.text.get(sel_s, sel_e)
+        sel_s = self.text.index(sel_s)
+        sel_e = self.text.index(sel_e)
+        paragraphs, text = self._split_selection_with_scrivener_breaks(sel_s, sel_e)
         if not text:
             return RichClipboardData(text="")
 
         start_ln, start_col = map(int, sel_s.split("."))
         end_ln, end_col = map(int, sel_e.split("."))
-        paragraphs = text.split("\n")
 
         # Precompute char offset of each line's start within `text`
         line_offsets: dict[int, int] = {}
@@ -663,7 +702,7 @@ class UndoClipboardMixin:
             if write_clipboard_rich(rich.text, html_frag):
                 return
         # Fallback (Simple View or non-Windows): plain text copy
-        plain = self.text.get(s_idx, e_idx)
+        _, plain = self._split_selection_with_scrivener_breaks(s_idx, e_idx)
         self.root.clipboard_clear()
         self.root.clipboard_append(plain)
 

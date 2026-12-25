@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 import gc
+import tkinter as tk
 import pytest
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _silence_tk_bell_during_tests():
+    """Prevent Tk bell() and Windows system chimes from firing during automated pytest runs."""
+    orig_bell = tk.Misc.bell
+    tk.Misc.bell = lambda self, displayof=0: None  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        tk.Misc.bell = orig_bell  # type: ignore[method-assign]
 
 
 @pytest.fixture(autouse=True)

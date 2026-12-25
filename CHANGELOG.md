@@ -4,6 +4,26 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.4
+
+### Simple Change Notes
+* **New Welcome & Tips Startup Window:** Introduces Editorial with a crisp anti-aliased logo wordmark, a clear backup-first safety reminder, a dedicated guide to the `ⓘ` info buttons and manuals, and a quick Tips & Tricks page (with a *Show on startup* toggle and `Help → Welcome & Tips…`).
+* **Full 1-to-1 Offline Help & GitHub Wiki Parity:** Polished all 25 offline Help HTML pages (including consistent sidebar navigation, Format/Edit menu updates, and embedded screenshots) and expanded the GitHub Wiki to 16 dedicated Analysis Tool pages matching the offline manual.
+* **Automated Pre-Release Verification Gate:** Added `PUBLICATION_CHECKLIST.md`, `scripts/verify_release_ready.py`, and `scripts/sync_help_to_wiki.py` so every public release checks version alignment, compiled help parity, screenshot sizes, checksums, and CI status before shipping.
+
+### User-Facing Changes
+* **Welcome & Tips Dialog (`editorial_ui/welcome_dialog.py`):**
+  * 3-page theme-aware dialog (Dark, Light, Sepia, High-Contrast) featuring bicubic anti-aliased `E` wordmark PNGs aligned to the exact font baseline.
+  * Page 1: Philosophy greeting and highlighted backup warning.
+  * Page 2: Explains the `ⓘ` context-help buttons with direct **Open Offline Manual (F1)** and **Open Online Wiki** buttons.
+  * Page 3: Actionable Quick Tips & Tricks.
+  * Persists `show_welcome_on_startup` in `settings.json` and is always reachable via `Help → Welcome & Tips…`.
+* **Documentation & Release Reliability:**
+  * Updated all 25 `help/*.html` sidebar labels, `help/format_menu.html`, `help/edit_menu.html`, `help/help_menu.html`, `EDITORIAL_OVERVIEW.md`, and `TEST.md`.
+  * Added `scripts/sync_help_to_wiki.py` (single-source offline Help → 26-page GitHub Wiki generator), `PUBLICATION_CHECKLIST.md`, `scripts/verify_release_ready.py`, CI help-integrity tests, and spaCy download retries in `.github/workflows/ci.yml`.
+
+---
+
 ## Release Notes — Editorial v2.1.3
 
 ### Simple Change Notes

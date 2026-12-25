@@ -154,6 +154,32 @@ def test_infer_chapter_pattern_families_and_gui_set_chapter(tmp_path):
     nodes = parse_manuscript_outline(text, chapter_pattern=pat)
     assert [n.title for n in nodes] == ["Ch. 1: Dawn", "Ch. 2: Noon", "Ch. 10 — Dusk"]
 
+    # 1b. Multi-word prefix + # + number: "Case File #2: Sister Sister" learns "Case File #"
+    pat_cf, lbl_cf = infer_chapter_pattern("Case File #2: Sister Sister")
+    assert pat_cf is not None and lbl_cf == "Case File #"
+    cf_text = (
+        "Case File #1: Opening Night\nProse one.\n"
+        "Case File #2: Sister Sister\nCase file I left on the desk.\n"
+        "Case File #12 — The Finale\nProse twelve.\n"
+        "Case File 13: Epilogue\nDone.\n"
+    )
+    cf_nodes = parse_manuscript_outline(cf_text, chapter_pattern=pat_cf)
+    assert [n.title for n in cf_nodes] == [
+        "Case File #1: Opening Night",
+        "Case File #2: Sister Sister",
+        "Case File #12 — The Finale",
+        "Case File 13: Epilogue",
+    ]
+
+    # 1c. Multi-word prefix with Roman numerals or number words without false-matching ordinary prose
+    pat_ep, lbl_ep = infer_chapter_pattern("Log Entry IV: Orbit")
+    assert pat_ep is not None and lbl_ep == "Log Entry #"
+    assert [n.title for n in parse_manuscript_outline(
+        "Log Entry I: Launch\nLog entry did not save.\nLog Entry IV: Orbit\n",
+        chapter_pattern=pat_ep,
+    )] == ["Log Entry I: Launch", "Log Entry IV: Orbit"]
+    assert infer_chapter_pattern("The Dim Room")[0] is None
+
     # 2. Leading number + separator + title: "01 - Awakening"
     pat2, _ = infer_chapter_pattern("01 - Awakening")
     assert pat2 is not None

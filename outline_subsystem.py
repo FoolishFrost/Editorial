@@ -36,8 +36,10 @@ _ROMAN_PATTERN = r"[IVXLCDM]{1,7}"
 _ID_GROUP = rf"(?:\d+|{_ROMAN_PATTERN}|{_NUMBER_WORDS_PATTERN})"
 
 _PREFIX_ID_RE = re.compile(
-    rf"^(?P<prefix>[^\d\s]{{1,24}}?)(?P<sep>[\s#\-:\.]+)(?P<id>{_ID_GROUP})(?P<tail>(?:\b.*)?)$",
-    re.IGNORECASE,
+    rf"^(?P<prefix>[A-Za-z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){{0,2}}?)"
+    rf"(?P<sep>[\s#\-:\.]+)"
+    rf"(?P<id>(?:\d+|(?-i:{_ROMAN_PATTERN})|(?i:{_NUMBER_WORDS_PATTERN})))"
+    rf"(?P<tail>(?:$|[\s:\-–—\.\),;].*))$",
 )
 _LEADING_ID_TITLE_RE = re.compile(
     rf"^(?P<id>\d+|{_ROMAN_PATTERN})\s*(?P<sep>[-–—:\.\)])\s*(?P<title>\S.*)$"
@@ -84,14 +86,20 @@ def infer_chapter_pattern(example_line: str) -> tuple[str | None, str]:
             lbl = f"Roman {sep} Title"
         return rf"^{id_pat}\s*{re.escape(sep)}\s*\S.*$", lbl
 
-    # 5. Prefix + identifier + optional title: "Ch. 4 — Storm", "Day 1: Rain", "Episode IV"
+    # 5. Prefix (1–3 words) + identifier + optional title: "Ch. 4 — Storm", "Case File #2: Sister Sister", "Episode IV"
     m_pref = _PREFIX_ID_RE.match(line)
     if m_pref:
         prefix = m_pref.group("prefix").strip()
-        # Avoid matching ordinary prose sentences that happen to contain a number early on
-        if len(prefix.split()) <= 2:
-            esc_pref = re.escape(prefix)
-            return rf"^(?i:{esc_pref})(?:[\s#\-:\.]+)(?:(?i:{_ID_GROUP}))(?:\b.*)?$", f"{prefix} #"
+        id_tok = m_pref.group("id")
+        if 1 <= len(prefix.split()) <= 3:
+            esc_pref = r"\s+".join(re.escape(w) for w in prefix.split())
+            if id_tok.isdigit():
+                id_pat = r"\d+"
+            elif _STANDALONE_ROMAN_RE.match(id_tok):
+                id_pat = rf"(?-i:{_ROMAN_PATTERN})"
+            else:
+                id_pat = rf"(?i:{_NUMBER_WORDS_PATTERN})"
+            return rf"^(?i:{esc_pref})(?:[\s#\-:\.]+){id_pat}(?:$|[\s:\-–—\.\),;].*)$", f"{prefix} #"
 
     # 6. ALL-CAPS short standalone heading: "THE HARBOR", "ASHES OF EDEN"
     letters = [ch for ch in line if ch.isalpha()]

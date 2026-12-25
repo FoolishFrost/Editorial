@@ -15,10 +15,10 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 </p>
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.4/Editorial-Setup-2.1.4.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.4/Editorial-2.1.4-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.4/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.4
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/Editorial-Setup-2.1.5.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/Editorial-2.1.5-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.5/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.5
 
 ## Screenshots
 ![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)
@@ -71,7 +71,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **N-gram Scan**: Analyzes overused single words, word pairs, and word triples in a persistent companion drawer. Clicking any phrase highlights all matches and plots occurrence ticks in the left density gutter.
 - **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript so separate books never cross-contaminate.
 - **Silent Auto-Save & Crash Recovery**: Periodically writes atomic local recovery snapshots every 60 seconds (including rich formatting, preserved tokens, and multi-scene Scrivener drafts) and saves rolling timestamped `.bak` backups in `%APPDATA%\Foolish Designs\Editorial\backups`.
-- **Welcome & Tips Window (`Help → Welcome & Tips…`)**: Multi-page startup guide introducing Editorial's visualization-first workflow, backup safety reminder, `ⓘ` context-help buttons, offline/online manuals, and quick tips (with a *Show on startup* toggle).
+- **6-Page Welcome & Tips Window (`Help → Welcome & Tips…`)**: Guided onboarding covering Editorial's visualization-first philosophy, backup safety reminder, new-book prep checklist, symptom-to-tool lookup table, `ⓘ` context-help buttons and manuals, heatmap scrubbing & middle-mouse rapid scroll shortcuts, and right-click voice customization (with a *Show on startup* toggle).
 - **Full Settings & Reset to Defaults**: Configure all mode thresholds, toggles, and customizable word lists from `File → Settings…`, with a one-click **Reset to Defaults** button.
 
 ## Source & License

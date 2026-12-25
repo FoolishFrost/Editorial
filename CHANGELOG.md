@@ -4,6 +4,25 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.5
+
+### Simple Change Notes
+* **Expanded 6-Page Welcome & Tips Onboarding (`Help → Welcome & Tips…`):** Added three new practical onboarding pages in natural new-user order—*Before Your First Pass*, *Which Tool for Which Problem?*, and *Fast Navigation & Shortcuts*—plus an updated *Making Editorial Fit Your Voice* page so new writers can get productive in minutes without wading through a tutorial.
+* **Heatmap Scrubbing & Middle-Mouse Rapid Scroll Documentation:** Documented left-gutter heatmap click-and-drag scrubbing, viewport frames, multi-color lanes, and accelerated middle-mouse drag-scrolling across the Welcome dialog, offline manual (`help/index.html`), `README.md`, and GitHub Wiki.
+* **Theme-Aware Editorial Wordmark Branding:** Added crisp 2x retina dark/light **Editorial** wordmark banners (`assets/editorial_logo_dark.png`, `assets/editorial_logo_light.png`) and refreshed the GitHub repository and Wiki landing pages.
+
+### User-Facing Changes
+* **6-Page Welcome & Tips Dialog (`editorial_ui/welcome_dialog.py`):**
+  * **Page 1:** Custom horned **`E`** wordmark, hand-editing philosophy, and backup-first safety warning.
+  * **Page 2 (*Before Your First Pass*):** 30-second Character/POV Names setup (upgrading 4 tools at once), Diagnostic Report triage, *"highlights are signals, not errors"* mindset, and why highlights wait until `F5` (or Live Paragraph Analysis).
+  * **Page 3 (*Which Tool for Which Problem?*):** 5-row scannable symptom-to-tool lookup table.
+  * **Page 4 (*Built-In Help & the `ⓘ` Info Buttons*):** Context-sensitive guides + direct **Open Offline Manual (F1)** and **Open Online Wiki** buttons.
+  * **Page 5 (*Fast Navigation & Shortcuts*):** Compact mouse & keyboard cheat sheet highlighting left-gutter heatmap scrubbing, middle-mouse rapid drag-scrolling, `F3`/`Shift+F3`, `F5`, `Ctrl+Shift+O`, `Ctrl+Shift+V`, `Ctrl+Alt+M`, and proportional zoom.
+  * **Page 6 (*Making Editorial Fit Your Voice*):** Right-click teaching for Crutch Words/POV Names/Custom Dictionary, per-book `.editorial.json` sidecars, Simple vs. Formatted View, and Scrivener 3 Binder/Themes.
+* **Offline Manual & Wiki Parity (`help/index.html`, `help/help_menu.html`):** Added matching *Before Your First Pass*, *Which Tool for Which Problem?*, *Navigating Long Manuscripts (Heatmaps & Rapid Scroll)*, *Keyboard & Mouse Shortcuts Cheat Sheet*, and *Making Editorial Fit Your Voice* sections to both the offline manual and the GitHub Wiki.
+
+---
+
 ## Release Notes — Editorial v2.1.4
 
 ### Simple Change Notes

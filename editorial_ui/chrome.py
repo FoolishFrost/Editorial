@@ -666,6 +666,25 @@ class ChromeMixin:
             highlightthickness=0,
         )
 
+        self._arch_simultaneous_clauses_check = tk.Checkbutton(
+            self._toolbar,
+            text="Simultaneous Clauses",
+            variable=self._arch_simultaneous_clauses_var,
+            command=self._on_arch_simultaneous_clauses_changed,
+            bg=BG_SURFACE,
+            fg=TEXT,
+            selectcolor=BG_SURFACE,
+            activebackground=BG_SURFACE,
+            activeforeground=TEXT,
+            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
+        )
+        ToolTip(
+            self._arch_simultaneous_clauses_check,
+            "Highlight mid-sentence 'as' / 'while' action clauses and trailing ', -ing' participial tails",
+        )
+
         self._consistency_check_cap_check = tk.Checkbutton(
             self._toolbar,
             text="Check Capitalization",
@@ -1279,6 +1298,15 @@ class ChromeMixin:
             )
         for tag_tuple in ARCH_TAG_STYLES:
             tag_name, bg, fg = tag_tuple[:3]
+            if tag_name == "arch_simultaneous_clause":
+                self.text.tag_configure(
+                    tag_name,
+                    background=bg,
+                    foreground=fg,
+                    underline=1,
+                )
+                self.text.tag_raise(tag_name)
+                continue
             self.text.tag_configure(
                 tag_name,
                 background=bg,
@@ -1797,6 +1825,13 @@ class ChromeMixin:
                 except tk.TclError:
                     pass
             for a_tag, a_bg, a_fg in pal["arch"]:
+                if a_tag == "arch_simultaneous_clause":
+                    try:
+                        self.text.tag_configure(a_tag, background=a_bg, foreground=a_fg, underline=1)
+                        self.text.tag_raise(a_tag)
+                    except tk.TclError:
+                        pass
+                    continue
                 for suffix in ("", "_stacked"):
                     try:
                         self.text.tag_configure(a_tag + suffix, background=a_bg, foreground=a_fg)
@@ -2075,6 +2110,11 @@ class ChromeMixin:
             ).pack(side=tk.LEFT)
 
             for base_tag, default_bg, default_fg in items:
+                if base_tag == "arch_simultaneous_clause" and not (
+                    getattr(self, "_arch_simultaneous_clauses_var", None)
+                    and self._arch_simultaneous_clauses_var.get()
+                ):
+                    continue
                 friendly = ARCH_FRIENDLY_LABELS.get(base_tag, base_tag)
                 count = self._arch_counts.get(base_tag, 0)
                 is_visible = self._arch_visible.get(base_tag, True)

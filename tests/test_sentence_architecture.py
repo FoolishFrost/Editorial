@@ -70,6 +70,53 @@ class TestSimultaneousSetup:
         assert _contains_tag("When the smoke cleared, Kindra gasped.", "arch_simultaneous_setup")
 
 
+class TestSimultaneousClauses:
+    def test_mid_sentence_as_while_and_trailing_ing_detected(self):
+        text = (
+            "He smiled as he opened the heavy oak door. "
+            "She grabbed her coat while she ran down the stairs. "
+            "He slammed the door, storming down the corridor."
+        )
+        hits = analyze_sentence_architecture(text, flag_simultaneous_clauses=True)
+        clauses = [text[s:e] for s, e, t in hits if t == "arch_simultaneous_clause"]
+        assert "as he opened the heavy oak door" in clauses
+        assert "while she ran down the stairs" in clauses
+        assert "storming down the corridor" in clauses
+
+    def test_similes_roles_idioms_and_openers_not_false_flagged(self):
+        clean_cases = [
+            "As he stepped inside, the lights flickered.",
+            "Walking down the lane, she spotted the red barn.",
+            "Her hands were cold as ice.",
+            "He ran as fast as he could.",
+            "She worked as a detective for ten years.",
+            "He stared at her as if she had lost her mind.",
+            "She left without looking back.",
+            "He was running late for the meeting.",
+            "She enjoyed painting landscapes on Sunday mornings.",
+            "The boy running down the street dropped his hat.",
+            "It looked as though rain was coming.",
+        ]
+        for sentence in clean_cases:
+            hits = analyze_sentence_architecture(sentence, flag_simultaneous_clauses=True)
+            clauses = [sentence[s:e] for s, e, t in hits if t == "arch_simultaneous_clause"]
+            assert clauses == [], f"Unexpected simultaneous clause in {sentence!r}: {clauses}"
+
+    def test_disabled_by_default_and_preserves_opener_stacking(self):
+        text = (
+            "She grabbed the sword. "
+            "She lunged forward as he ducked. "
+            "Ali missed the beast."
+        )
+        # Default flag_simultaneous_clauses=False emits no clause overlay tags
+        default_hits = analyze_sentence_architecture(text)
+        assert not any(t == "arch_simultaneous_clause" for _, _, t in default_hits)
+        # Enabling simultaneous clauses still detects the mid-sentence 'as' clause cleanly
+        enabled_hits = analyze_sentence_architecture(text, flag_simultaneous_clauses=True)
+        clauses = [text[s:e] for s, e, t in enabled_hits if t == "arch_simultaneous_clause"]
+        assert clauses == ["as he ducked"]
+
+
 class TestFragment:
     def test_various_fragments(self):
         assert _contains_tag("Right.", "arch_fragment")

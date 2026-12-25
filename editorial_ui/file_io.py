@@ -409,6 +409,14 @@ class FileIOMixin:
         if self._arch_ignore_dialogue_check.winfo_manager():
             self._arch_ignore_dialogue_check.pack_forget()
 
+        if hasattr(self, "_arch_simultaneous_clauses_check"):
+            if mode == EDITOR_MODE_ARCH:
+                if not self._arch_simultaneous_clauses_check.winfo_manager():
+                    self._arch_simultaneous_clauses_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+            else:
+                if self._arch_simultaneous_clauses_check.winfo_manager():
+                    self._arch_simultaneous_clauses_check.pack_forget()
+
         if mode == EDITOR_MODE_CONSISTENCY:
             if not self._consistency_check_cap_check.winfo_manager():
                 self._consistency_check_cap_check.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
@@ -514,6 +522,7 @@ class FileIOMixin:
             return ("crutch_hit",)
         if mode == EDITOR_MODE_ARCH:
             return (
+                "arch_simultaneous_clause",
                 "arch_subject_first_stacked",
                 "arch_participial_launch_stacked",
                 "arch_contextual_lead_stacked",

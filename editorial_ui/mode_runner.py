@@ -596,6 +596,11 @@ class ModeRunnerMixin:
                 "echo_ignore_pov": bool(self._echo_ignore_pov_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
+                "arch_simultaneous_clauses": bool(
+                    self._arch_simultaneous_clauses_var.get()
+                    if hasattr(self, "_arch_simultaneous_clauses_var")
+                    else True
+                ),
                 "consistency_check_capitalization": bool(self._consistency_check_cap_var.get()),
                 "consistency_check_fuzzy_names": bool(self._consistency_check_fuzzy_var.get()),
                 "cliche_ignore_dialogue": bool(self._cliche_ignore_dialogue_var.get()),
@@ -887,8 +892,23 @@ class ModeRunnerMixin:
             "arch_echoing_hinge": True,
             "arch_simultaneous_setup": True,
             "arch_fragment": True,
+            "arch_simultaneous_clause": True,
         }
         for base_tag, bg, fg in self._get_active_arch_styles():
+            if base_tag == "arch_simultaneous_clause":
+                self.text.tag_configure(
+                    base_tag,
+                    background=bg,
+                    foreground=fg,
+                    underline=1,
+                    relief="flat",
+                    borderwidth=0,
+                )
+                try:
+                    self.text.tag_raise(base_tag)
+                except tk.TclError:
+                    pass
+                continue
             for tag_name in (base_tag, f"{base_tag}_stacked"):
                 self.text.tag_configure(
                     tag_name,
@@ -909,7 +929,16 @@ class ModeRunnerMixin:
                 break
 
         is_visible = self._arch_visible[base_tag]
-        if is_visible:
+        if base_tag == "arch_simultaneous_clause":
+            if is_visible:
+                self.text.tag_configure(base_tag, background=normal_bg, foreground=normal_fg, underline=1, relief="flat", borderwidth=0)
+                try:
+                    self.text.tag_raise(base_tag)
+                except tk.TclError:
+                    pass
+            else:
+                self.text.tag_configure(base_tag, background="", foreground="", underline=0, relief="flat", borderwidth=0)
+        elif is_visible:
             self.text.tag_configure(base_tag, background=normal_bg, foreground=normal_fg, relief="flat", borderwidth=0)
             self.text.tag_configure(base_tag + "_stacked", background=normal_bg, foreground=normal_fg, relief="solid", borderwidth=1)
         else:
@@ -930,6 +959,10 @@ class ModeRunnerMixin:
         ignore_dialogue = bool(
             getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get()
         )
+        flag_simul = bool(
+            getattr(self, "_arch_simultaneous_clauses_var", None)
+            and self._arch_simultaneous_clauses_var.get()
+        )
 
         def analyze_worker(content: str, progress_cb):
             if not content.strip():
@@ -938,7 +971,11 @@ class ModeRunnerMixin:
             if ignore_dialogue:
                 content = self._mask_dialogue_text(content)
             from filter_analyzer import analyze_sentence_architecture
-            return analyze_sentence_architecture(content, progress_callback=progress_cb)
+            return analyze_sentence_architecture(
+                content,
+                progress_callback=progress_cb,
+                flag_simultaneous_clauses=flag_simul,
+            )
 
         def apply_worker(run_id: int, hits: list[tuple[int, int, str]], done) -> None:
             current_text = self.text.get("1.0", "end-1c")
@@ -2252,6 +2289,8 @@ class ModeRunnerMixin:
 
         arch_ignore = data.get("arch_ignore_dialogue", True)
         self._arch_ignore_dialogue_var.set(bool(arch_ignore))
+        if hasattr(self, "_arch_simultaneous_clauses_var"):
+            self._arch_simultaneous_clauses_var.set(bool(data.get("arch_simultaneous_clauses", True)))
 
         sticky_pct = data.get("sticky_threshold_pct", DEFAULT_STICKY_THRESHOLD_PCT)
         if isinstance(sticky_pct, (int, float)):
@@ -2314,6 +2353,11 @@ class ModeRunnerMixin:
                 "echo_ignore_dialogue": bool(self._echo_ignore_dialogue_var.get()),
                 "pacing_limit": int(self._pacing_long_words),
                 "arch_ignore_dialogue": bool(self._arch_ignore_dialogue_var.get()),
+                "arch_simultaneous_clauses": bool(
+                    self._arch_simultaneous_clauses_var.get()
+                    if hasattr(self, "_arch_simultaneous_clauses_var")
+                    else True
+                ),
                 "sticky_threshold_pct": int(self._sticky_threshold_pct),
                 "sticky_min_words": int(self._sticky_min_words),
                 "sticky_ignore_dialogue": bool(self._sticky_ignore_dialogue_var.get()),
@@ -2749,6 +2793,12 @@ class ModeRunnerMixin:
             self._mark_pacing_needs_update()
 
     def _on_arch_ignore_dialogue_changed(self) -> None:
+        if getattr(self, "_arch_active", False):
+            self._arch_update_needed = True
+            self._run_arch_mode()
+
+    def _on_arch_simultaneous_clauses_changed(self) -> None:
+        self._save_user_settings()
         if getattr(self, "_arch_active", False):
             self._arch_update_needed = True
             self._run_arch_mode()

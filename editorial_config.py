@@ -114,6 +114,7 @@ ARCH_TAG_STYLES: tuple[tuple[str, str, str, bool], ...] = (
     ("arch_echoing_hinge",          "#542817", "#ffd4c0", False),  # terracotta
     ("arch_simultaneous_setup",     "#23422a", "#d3ffd9", False),  # sage green
     ("arch_fragment",               "#303040", "#c0c0d8", False),  # slate grey
+    ("arch_simultaneous_clause",    "#5c1f3a", "#ffd6e7", False),  # rose overlay for mid-sentence as/while & -ing
 
     # Stacked tags (styled identically to normal tags)
     ("arch_subject_first_stacked",          "#253a52", "#c6e0ff", False),
@@ -137,6 +138,7 @@ ARCH_EXPORT_LABELS: dict[str, str] = {
     "arch_simultaneous_setup_stacked": "SIMULTANEOUS_SETUP_STACKED",
     "arch_fragment":               "FRAGMENT",
     "arch_fragment_stacked":       "FRAGMENT_STACKED",
+    "arch_simultaneous_clause":    "SIMULTANEOUS_CLAUSE",
 }
 
 ARCH_FRIENDLY_LABELS: dict[str, str] = {
@@ -146,4 +148,5 @@ ARCH_FRIENDLY_LABELS: dict[str, str] = {
     "arch_echoing_hinge": "Echoing Hinge",
     "arch_simultaneous_setup": "Simultaneous",
     "arch_fragment": "Fragment",
+    "arch_simultaneous_clause": "Simul. Clause",
 }

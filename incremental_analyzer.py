@@ -7,6 +7,8 @@ import hashlib
 from typing import Any
 
 from editorial_config import (
+    ARCH_TAG_STYLES,
+    EDITOR_MODE_ARCH,
     EDITOR_MODE_CLICHE,
     EDITOR_MODE_CRUTCH,
     EDITOR_MODE_DTAG,
@@ -20,7 +22,7 @@ from editorial_config import (
 )
 
 # Modes whose results depend strictly on a single paragraph/line (safe for incremental patching).
-# Document-wide modes (Echo Radar, Consistency, Rhythm & Pacing, Sentence Architecture) stay manual F5.
+# Document-wide modes (Echo Radar, Consistency, Rhythm & Pacing) stay manual F5.
 PARAGRAPH_LOCAL_MODES: frozenset[str] = frozenset(
     {
         EDITOR_MODE_FILTER,
@@ -36,6 +38,11 @@ PARAGRAPH_LOCAL_MODES: frozenset[str] = frozenset(
     }
 )
 
+# Modes that can be patched live using a small local neighborhood window (prev + edited + next paragraphs).
+LOCAL_WINDOW_MODES: frozenset[str] = frozenset({EDITOR_MODE_ARCH})
+
+LIVE_INCREMENTAL_MODES: frozenset[str] = PARAGRAPH_LOCAL_MODES | LOCAL_WINDOW_MODES
+
 MODE_TAGS: dict[str, tuple[str, ...]] = {
     EDITOR_MODE_FILTER: ("filter_red", "filter_purple"),
     EDITOR_MODE_WEAK: ("filter_orange",),
@@ -47,6 +54,7 @@ MODE_TAGS: dict[str, tuple[str, ...]] = {
     EDITOR_MODE_REDUNDANCY: ("redundancy_hit",),
     EDITOR_MODE_PUNCT: ("punct_quote", "punct_dash", "punct_ellipsis", "punct_loud"),
     EDITOR_MODE_DTAG: ("dialogue_tag",),
+    EDITOR_MODE_ARCH: tuple(t[0] for t in ARCH_TAG_STYLES),
 }
 
 

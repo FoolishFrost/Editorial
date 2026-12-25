@@ -138,3 +138,58 @@ def test_app_incremental_rescan_patches_only_edited_line():
         assert len(app._punct_dot_fracs.get("loud", [])) >= 1
     finally:
         root.destroy()
+
+
+def test_sentence_architecture_live_local_window_and_heatmap_patch():
+    """Live Paragraph Analysis updates Sentence Architecture locally (tags, legend counts, heatmap, stacking)."""
+    import time
+    from editorial_config import EDITOR_MODE_ARCH
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = EditorialApp(root)
+        app.apply_theme("dark")
+        app._live_analysis_var.set(True)
+        app.text.insert(
+            "1.0",
+            "She grabbed the lantern. As the wind howled, he stepped back.\n"
+            "He opened the gate.\n"
+            "Beyond the harbor, fog rolled inland.\n",
+        )
+        app.set_editor_mode(EDITOR_MODE_ARCH)
+        t0 = time.perf_counter()
+        while (app._mode_wrapper_processing or not app._arch_line_fracs) and time.perf_counter() - t0 < 5.0:
+            root.update()
+            time.sleep(0.01)
+
+        orig_line3_entries = list(app._arch_line_fracs.get(3, []))
+        assert orig_line3_entries, "Expected initial full scan to populate _arch_line_fracs"
+
+        # 1. Repro 2: retype first char of sentence 2 -> drifts to 's the wind howled...' -> live rescan snaps it back!
+        app.text.delete("1.25", "1.26")
+        app.text.insert("1.25", "A")
+        assert app._rescan_paragraph_sync(1) is True
+        sim_ranges = app.text.tag_ranges("arch_simultaneous_setup")
+        sim_texts = [app.text.get(sim_ranges[i], sim_ranges[i + 1]) for i in range(0, len(sim_ranges), 2)]
+        assert "As the wind howled, he stepped back." in sim_texts
+
+        # 2. Edit line 2 from Subject-First to Simultaneous -> local heatmap & counts update, line 3 untouched!
+        prev_sim_count = app._arch_counts.get("arch_simultaneous_setup", 0)
+        app.text.delete("2.0", "2.end")
+        app.text.insert("2.0", "He smiled as he opened the gate.")
+        assert app._rescan_dirty_paragraphs_sync() >= 1
+        assert app._arch_counts.get("arch_simultaneous_setup", 0) == prev_sim_count + 1
+        assert any(t.startswith("arch_simultaneous_setup") for _f, t in app._arch_line_fracs.get(2, []))
+        assert app._arch_line_fracs.get(3, []) == orig_line3_entries
+
+        # 3. Bottom legend toggle persists across live local arch updates
+        app._toggle_arch_tag("arch_simultaneous_setup")
+        assert app._arch_visible["arch_simultaneous_setup"] is False
+        app.text.delete("2.0", "2.end")
+        app.text.insert("2.0", "He frowned as he shut the gate.")
+        assert app._rescan_dirty_paragraphs_sync() >= 1
+        assert app._arch_visible["arch_simultaneous_setup"] is False
+        assert app.text.tag_configure("arch_simultaneous_setup")["background"][-1] in ("", "None")
+    finally:
+        root.destroy()

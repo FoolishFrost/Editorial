@@ -339,6 +339,8 @@ class EditorialApp(
         self._pacing_viewport_id: int | None = None
         self._arch_hits: list[tuple[int, int, str]] = []
         self._arch_hit_fracs: list[tuple[float, str]] = []
+        self._arch_line_fracs: dict[int, list[tuple[float, str]]] = {}
+        self._arch_last_total_lines: int = 0
         self._search_subsystem = SearchSubsystem(self)
         self._pov_choice = tk.StringVar(value="All Pronouns (Broad Scan)")
         self._pov_names_var = tk.StringVar()

@@ -59,6 +59,7 @@ from editorial_config import (
 )
 from editorial_ui._compat import messagebox
 from incremental_analyzer import (
+    LIVE_INCREMENTAL_MODES,
     MODE_TAGS,
     PARAGRAPH_LOCAL_MODES,
     analyze_single_paragraph,
@@ -915,6 +916,8 @@ class ModeRunnerMixin:
             self.text.tag_remove(tag_tuple[0], "1.0", tk.END)
         self._arch_hits = []
         self._arch_hit_fracs = []
+        self._arch_line_fracs = {}
+        self._arch_last_total_lines = 0
 
     def _run_arch_mode(self) -> None:
         self._apply_arch_tag_styles()
@@ -996,10 +999,16 @@ class ModeRunnerMixin:
                     def finish_arch_fracs(disp_fracs: list[float]) -> None:
                         if run_id != self._mode_wrapper_run_seq or not self._arch_active:
                             return
-                        self._arch_hit_fracs = [
-                            (frac, tag)
-                            for frac, (_, _, tag) in zip(disp_fracs, processed_hits)
-                        ]
+                        line_fracs: dict[int, list[tuple[float, str]]] = {}
+                        hit_fracs: list[tuple[float, str]] = []
+                        for frac, (ws, we, tag) in zip(disp_fracs, processed_hits):
+                            hit_fracs.append((frac, tag))
+                            mid = (ws + we) // 2
+                            ln = max(1, bisect.bisect_right(line_starts, mid))
+                            line_fracs.setdefault(ln, []).append((frac, tag))
+                        self._arch_line_fracs = line_fracs
+                        self._arch_last_total_lines = len(line_starts)
+                        self._arch_hit_fracs = hit_fracs
                         if self._density_visible:
                             self._request_density_redraw()
 
@@ -2509,9 +2518,204 @@ class ModeRunnerMixin:
                 run_check=lambda: getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) == mode,
             )
 
+    def _build_arch_local_window(
+        self, raw_lines: list[str], dirty_line_nos: list[int]
+    ) -> tuple[list[int], int, str]:
+        """Build a small local paragraph neighborhood around *dirty_line_nos* for live Sentence Architecture."""
+        total = len(raw_lines)
+        if total == 0 or not dirty_line_nos:
+            return [], 1, ""
+
+        clean_dirty = sorted({ln for ln in dirty_line_nos if 1 <= ln <= total})
+        if not clean_dirty:
+            return [], 1, ""
+
+        patch_set: set[int] = set(clean_dirty)
+        # Include 1 non-empty neighbor above and below each dirty span so 3-in-a-row stacking updates locally
+        lo_dirty, hi_dirty = clean_dirty[0], clean_dirty[-1]
+        ln = lo_dirty - 1
+        while ln >= 1:
+            if raw_lines[ln - 1].strip():
+                patch_set.add(ln)
+                break
+            ln -= 1
+        ln = hi_dirty + 1
+        while ln <= total:
+            if raw_lines[ln - 1].strip():
+                patch_set.add(ln)
+                break
+            ln += 1
+
+        patch_lines = sorted(patch_set)
+        # Expand context by up to 2 additional non-empty paragraphs on each side for accurate stack boundaries
+        ctx_start = patch_lines[0]
+        found_above = 0
+        ln = ctx_start - 1
+        while ln >= 1 and found_above < 2:
+            if raw_lines[ln - 1].strip():
+                ctx_start = ln
+                found_above += 1
+            ln -= 1
+
+        ctx_end = patch_lines[-1]
+        found_below = 0
+        ln = ctx_end + 1
+        while ln <= total and found_below < 2:
+            if raw_lines[ln - 1].strip():
+                ctx_end = ln
+                found_below += 1
+            ln += 1
+
+        window_text = "\n".join(raw_lines[ctx_start - 1 : ctx_end])
+        return patch_lines, ctx_start, window_text
+
+    def _analyze_arch_local_window(
+        self,
+        window_text: str,
+        ctx_start: int,
+        patch_lines: list[int],
+        ignore_dialogue: bool,
+    ) -> dict[int, list[tuple[str, int, int]]]:
+        """Run Sentence Architecture on a small local window and return {line_no: [(tag, col_s, col_e)]}."""
+        per_line: dict[int, list[tuple[str, int, int]]] = {ln: [] for ln in patch_lines}
+        if not window_text.strip():
+            return per_line
+
+        masked = self._mask_dialogue_text(window_text) if ignore_dialogue else window_text
+        from filter_analyzer import analyze_sentence_architecture
+
+        raw_hits = analyze_sentence_architecture(masked)
+        line_starts = self._build_line_starts(window_text)
+        win_lines = window_text.split("\n")
+        patch_set = set(patch_lines)
+
+        for ws, we, tag in raw_hits:
+            norm = self._normalize_span(window_text, ws, we)
+            if norm is None:
+                continue
+            ws, we = norm
+            if ignore_dialogue:
+                ws, we = self._trim_dialogue_from_span(window_text, ws, we)
+            if we <= ws:
+                continue
+            s_li = max(0, bisect.bisect_right(line_starts, ws) - 1)
+            e_li = max(0, bisect.bisect_right(line_starts, max(ws, we - 1)) - 1)
+            for li in range(s_li, e_li + 1):
+                abs_ln = ctx_start + li
+                if abs_ln not in patch_set:
+                    continue
+                c0 = (ws - line_starts[li]) if li == s_li else 0
+                c1 = (we - line_starts[li]) if li == e_li else len(win_lines[li])
+                if c1 > c0:
+                    per_line[abs_ln].append((tag, c0, c1))
+        return per_line
+
+    def _apply_arch_local_window(
+        self,
+        patch_lines: list[int],
+        per_line_spans: dict[int, list[tuple[str, int, int]]],
+        raw_total_lines: int,
+    ) -> None:
+        """Apply local Sentence Architecture tags, legend counts, and local heatmap patch without full-book walk."""
+        if not patch_lines:
+            return
+        pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
+        arch_tags = MODE_TAGS[EDITOR_MODE_ARCH]
+
+        for ln in patch_lines:
+            line_start = f"{ln}.0"
+            line_end = f"{ln}.end"
+            for tag in arch_tags:
+                try:
+                    self.text.tag_remove(tag, line_start, line_end)
+                except tk.TclError:
+                    pass
+            for tag, col_s, col_e in per_line_spans.get(ln, ()):
+                try:
+                    tk_s = self._text_col_to_tk_col(ln, col_s, pill_map) if pill_map else col_s
+                    tk_e = self._text_col_to_tk_col(ln, col_e, pill_map) if pill_map else col_e
+                    self.text.tag_add(tag, f"{ln}.{tk_s}", f"{ln}.{tk_e}")
+                except tk.TclError:
+                    pass
+
+        # Reconcile line-index shifts if newlines were inserted/deleted since last arch pass
+        line_fracs: dict[int, list[tuple[float, str]]] = getattr(self, "_arch_line_fracs", {})
+        prev_total = int(getattr(self, "_arch_last_total_lines", 0) or 0)
+        delta = (raw_total_lines - prev_total) if prev_total > 0 else 0
+        if delta != 0 and line_fracs:
+            pivot = max(patch_lines) - max(0, delta)
+            shifted: dict[int, list[tuple[float, str]]] = {}
+            for k, v in line_fracs.items():
+                if k > pivot:
+                    nk = k + delta
+                    if 1 <= nk <= raw_total_lines:
+                        shifted[nk] = v
+                elif 1 <= k <= raw_total_lines:
+                    shifted[k] = v
+            line_fracs = shifted
+
+        # Update _arch_counts incrementally in O(window)
+        counts: dict[str, int] = dict(getattr(self, "_arch_counts", {}))
+        for ln in patch_lines:
+            for _frac, old_tag in line_fracs.get(ln, ()):
+                base = old_tag.replace("_stacked", "")
+                counts[base] = max(0, counts.get(base, 0) - 1)
+
+        # Compute exact displayline fraction ONLY for the small patch_lines window (< 1 ms)
+        try:
+            cnt_res = self.text.count("1.0", "end-1c", "displaylines")
+            total_disp = int(cnt_res[0]) if cnt_res else 0
+        except Exception:
+            total_disp = 0
+        total_logical = max(1, raw_total_lines)
+
+        for ln in patch_lines:
+            spans = per_line_spans.get(ln, ())
+            if not spans:
+                line_fracs.pop(ln, None)
+                continue
+            if total_disp > 0:
+                try:
+                    d_res = self.text.count("1.0", f"{ln}.0", "displaylines")
+                    disp = int(d_res[0]) if d_res else 0
+                    frac = max(0.0, min(0.999999, disp / total_disp))
+                except Exception:
+                    frac = max(0.0, min(0.999999, (ln - 1) / total_logical))
+            else:
+                frac = max(0.0, min(0.999999, (ln - 1) / total_logical))
+            line_fracs[ln] = [(frac, tag) for tag, _s, _e in spans]
+            for tag, _s, _e in spans:
+                base = tag.replace("_stacked", "")
+                counts[base] = counts.get(base, 0) + 1
+
+        self._arch_line_fracs = line_fracs
+        self._arch_last_total_lines = raw_total_lines
+        self._arch_counts = counts
+        self._arch_hit_fracs = [item for entries in line_fracs.values() for item in entries]
+        self._apply_arch_tag_styles()
+        self._update_status_legend()
+        if hasattr(self, "_lbl_filter"):
+            self._lbl_filter.config(text="Sentence Architecture")
+        if getattr(self, "_density_visible", False):
+            self._request_density_redraw()
+
     def _rescan_paragraph_sync(self, line_no: int) -> bool:
-        """Synchronously re-scan a single paragraph/line for the active paragraph-local mode."""
+        """Synchronously re-scan a single paragraph/line (or local arch window) for the active live mode."""
         mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
+        if mode == EDITOR_MODE_ARCH:
+            try:
+                raw_lines = self.text.get("1.0", "end-1c").split("\n")
+            except tk.TclError:
+                return False
+            if not (1 <= line_no <= len(raw_lines)):
+                return False
+            patch_lines, ctx_start, window_text = self._build_arch_local_window(raw_lines, [line_no])
+            ignore_dlg = bool(getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get())
+            per_line = self._analyze_arch_local_window(window_text, ctx_start, patch_lines, ignore_dlg)
+            self._apply_arch_local_window(patch_lines, per_line, len(raw_lines))
+            if hasattr(self, "_incremental_coordinator"):
+                self._incremental_coordinator.mark_scanned(line_no, paragraph_hash(raw_lines[line_no - 1]))
+            return True
         if mode not in PARAGRAPH_LOCAL_MODES:
             return False
         try:
@@ -2556,11 +2760,27 @@ class ModeRunnerMixin:
     def _rescan_dirty_paragraphs_sync(self) -> int:
         """Synchronously re-scan all dirty paragraphs (returns count patched)."""
         mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
-        if mode not in PARAGRAPH_LOCAL_MODES:
+        if mode not in LIVE_INCREMENTAL_MODES:
             return 0
         dirty = self._collect_dirty_paragraphs_for_incremental()
         if not dirty:
             return 0
+        if mode == EDITOR_MODE_ARCH:
+            try:
+                raw_lines = self.text.get("1.0", "end-1c").split("\n")
+            except tk.TclError:
+                return 0
+            dirty_lns = [ln for ln, _txt, _h in dirty]
+            patch_lines, ctx_start, window_text = self._build_arch_local_window(raw_lines, dirty_lns)
+            ignore_dlg = bool(getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get())
+            per_line = self._analyze_arch_local_window(window_text, ctx_start, patch_lines, ignore_dlg)
+            self._apply_arch_local_window(patch_lines, per_line, len(raw_lines))
+            if hasattr(self, "_incremental_coordinator"):
+                for ln, _txt, snap_hash in dirty:
+                    self._incremental_coordinator.mark_scanned(ln, snap_hash)
+            if hasattr(self, "_incremental_dirty_lines"):
+                self._incremental_dirty_lines.clear()
+            return len(dirty)
         opts = self._collect_incremental_opts()
         for ln, txt, snap_hash in dirty:
             spans = analyze_single_paragraph(mode, txt, opts)
@@ -2577,7 +2797,7 @@ class ModeRunnerMixin:
         if not getattr(self, "_live_analysis_var", None) or not self._live_analysis_var.get():
             return
         mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
-        if mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
+        if mode not in LIVE_INCREMENTAL_MODES or self._mode_wrapper_processing:
             return
         try:
             cur_ln = int(self.text.index(tk.INSERT).split(".")[0])
@@ -2595,7 +2815,7 @@ class ModeRunnerMixin:
         def _launch() -> None:
             self._incremental_scan_job = None
             cur_mode = getattr(self, "_active_editor_mode", EDITOR_MODE_OFF)
-            if cur_mode not in PARAGRAPH_LOCAL_MODES or self._mode_wrapper_processing:
+            if cur_mode not in LIVE_INCREMENTAL_MODES or self._mode_wrapper_processing:
                 return
             dirty = self._collect_dirty_paragraphs_for_incremental()
             if hasattr(self, "_incremental_dirty_lines"):
@@ -2603,6 +2823,55 @@ class ModeRunnerMixin:
             if not dirty:
                 return
             gen = self._incremental_coordinator.generation
+
+            if cur_mode == EDITOR_MODE_ARCH:
+                try:
+                    raw_lines = self.text.get("1.0", "end-1c").split("\n")
+                except tk.TclError:
+                    return
+                dirty_lns = [ln for ln, _txt, _h in dirty]
+                patch_lines, ctx_start, window_text = self._build_arch_local_window(raw_lines, dirty_lns)
+                if not patch_lines or len(patch_lines) > 30:
+                    return
+                ignore_dlg = bool(
+                    getattr(self, "_arch_ignore_dialogue_var", None) and self._arch_ignore_dialogue_var.get()
+                )
+                patch_hashes = {ln: paragraph_hash(raw_lines[ln - 1]) for ln in patch_lines}
+                snap_total_lines = len(raw_lines)
+
+                def _arch_worker() -> None:
+                    try:
+                        per_line = self._analyze_arch_local_window(window_text, ctx_start, patch_lines, ignore_dlg)
+                    except Exception:
+                        return
+
+                    def _apply_arch_if_fresh() -> None:
+                        if getattr(self, "_active_editor_mode", EDITOR_MODE_OFF) != EDITOR_MODE_ARCH:
+                            return
+                        for ln, expected_h in patch_hashes.items():
+                            try:
+                                latest_txt = self.text.get(f"{ln}.0", f"{ln}.end")
+                            except tk.TclError:
+                                return
+                            if not self._incremental_coordinator.is_result_fresh(gen, latest_txt, expected_h):
+                                return
+                        try:
+                            cur_total = int(self.text.index("end-1c").split(".")[0])
+                        except Exception:
+                            cur_total = snap_total_lines
+                        self._apply_arch_local_window(patch_lines, per_line, cur_total)
+                        for ln, _txt, snap_hash in dirty:
+                            self._incremental_coordinator.mark_scanned(ln, snap_hash)
+                        if not getattr(self, "_incremental_dirty_lines", None):
+                            self._arch_update_needed = False
+                            if hasattr(self, "_hide_filter_refresh_button"):
+                                self._hide_filter_refresh_button()
+
+                    self._safe_after(0, _apply_arch_if_fresh)
+
+                threading.Thread(target=_arch_worker, daemon=True).start()
+                return
+
             opts = self._collect_incremental_opts()
 
             def _worker() -> None:

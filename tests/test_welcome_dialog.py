@@ -53,14 +53,17 @@ def test_welcome_dialog_pages_navigation_and_singleton(tmp_path):
         assert "not an automagical cleaner" in all_text
         assert "never edit the original file" in all_text
         assert "Always have a backup" in all_text
+        assert "Before Your First Pass" in all_text
+        assert "Which Tool for Which Problem?" in all_text
         assert "ⓘ" in all_text
         assert "Open Offline Manual" in all_text
-        assert "Quick Tips & Tricks" in all_text
+        assert "Fast Navigation & Shortcuts" in all_text
+        assert "Middle-Click + Drag" in all_text
+        assert "Making Editorial Fit Your Voice" in all_text
 
-        # Navigate across all 3 pages cleanly
-        app._welcome_set_page(0)
-        app._welcome_set_page(1)
-        app._welcome_set_page(2)
+        # Navigate across all 6 pages cleanly
+        for page_idx in range(6):
+            app._welcome_set_page(page_idx)
 
         dlg.destroy()
     finally:

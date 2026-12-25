@@ -97,8 +97,8 @@ class WelcomeDialogMixin:
         outer = tk.Frame(dlg, bg=bg_s, padx=24, pady=20)
         outer.pack(fill=tk.BOTH, expand=True)
 
-        # Fixed-size body host so all 3 pages have identical calm geometry
-        body_host = tk.Frame(outer, bg=bg_s, width=560, height=385)
+        # Fixed-size body host so all 6 pages have identical calm geometry
+        body_host = tk.Frame(outer, bg=bg_s, width=584, height=404)
         body_host.pack(fill=tk.BOTH, expand=True)
         body_host.pack_propagate(False)
 
@@ -237,11 +237,177 @@ class WelcomeDialogMixin:
             wraplength=512,
         ).pack(anchor="w")
 
-        # ------------------------------------------------------------------ Page 2: The (i) Buttons & User Manual
+        # ------------------------------------------------------------------ Page 2: Before Your First Pass
         page2 = tk.Frame(body_host, bg=bg_s)
 
         tk.Label(
             page2,
+            text="Before Your First Pass",
+            bg=bg_s,
+            fg=accent,
+            font=("Segoe UI", 15, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(2, 10))
+
+        prep_items: list[tuple[str, str]] = [
+            (
+                "Add Character & POV Names First  (Tools → Character / POV Names…)",
+                "Spend 30 seconds entering character and place names. One list upgrades four tools at once: "
+                "Spell Checking, POV-aware Filter Words, Echo Radar (Ignore POV Names), and Consistency "
+                "Checker's near-miss name typo alerts.",
+            ),
+            (
+                "Triage with a Diagnostic Report  (Tools → Diagnostic Summary Report…)",
+                "Run a quick overview report to see which 2–3 prose habits actually show up heavy in "
+                "this manuscript instead of feeling pressured to run all 15 modes.",
+            ),
+            (
+                "Highlights Are Signals, Not Errors",
+                "You are not trying to reach zero highlights. Look for dense clusters and repeating "
+                "habits where tightening a line will sharpen the scene.",
+            ),
+            (
+                "Why Highlights Wait While You Type",
+                "Editorial avoids keystroke lag on 100k+ word books. Press F5 to rescan after editing, "
+                "or enable Tools → Live Paragraph Analysis (Auto) if you prefer live updates.",
+            ),
+        ]
+
+        prep_card = tk.Frame(
+            page2,
+            bg=bg,
+            highlightbackground=bg_o,
+            highlightthickness=1,
+            padx=16,
+            pady=12,
+        )
+        prep_card.pack(fill=tk.BOTH, expand=True)
+
+        for heading, desc in prep_items:
+            row = tk.Frame(prep_card, bg=bg)
+            row.pack(fill=tk.X, pady=(0, 10))
+            tk.Label(
+                row,
+                text=f"▸  {heading}",
+                bg=bg,
+                fg=accent,
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ).pack(fill=tk.X)
+            tk.Label(
+                row,
+                text=desc,
+                bg=bg,
+                fg=fg,
+                font=("Segoe UI", 8),
+                justify=tk.LEFT,
+                wraplength=536,
+            ).pack(anchor="w", padx=(14, 0), pady=(2, 0))
+
+        # ------------------------------------------------------------------ Page 3: Which Tool for Which Problem?
+        page3 = tk.Frame(body_host, bg=bg_s)
+
+        tk.Label(
+            page3,
+            text="Which Tool for Which Problem?",
+            bg=bg_s,
+            fg=accent,
+            font=("Segoe UI", 15, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(2, 10))
+
+        symptom_card = tk.Frame(
+            page3,
+            bg=bg,
+            highlightbackground=bg_o,
+            highlightthickness=1,
+            padx=14,
+            pady=10,
+        )
+        symptom_card.pack(fill=tk.X, pady=(0, 12))
+
+        symptom_rows: list[tuple[str, str]] = [
+            ("Prose feels distant or \"told\"", "Filter Words  ·  Emotion Catcher  ·  Passive Voice"),
+            ("Pacing drags or feels choppy", "Rhythm & Pacing  ·  Sentence Architecture  ·  Sticky Sentences"),
+            ("Repeating words or pet tics", "N-gram Scan  ·  Crutch Words  ·  Proximity Echo Radar"),
+            ("Dialogue reads stiff or messy", "Dialogue Tags  ·  Punctuation Mode"),
+            ("Final proof before beta / print", "Spell Checking  ·  Consistency Checker  ·  Punctuation Mode"),
+        ]
+
+        hdr = tk.Frame(symptom_card, bg=bg)
+        hdr.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            hdr,
+            text="If your draft feels…",
+            bg=bg,
+            fg=fg_sub,
+            font=("Segoe UI", 8, "bold"),
+            width=26,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            hdr,
+            text="Start with these tools",
+            bg=bg,
+            fg=fg_sub,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        tk.Frame(symptom_card, bg=bg_o, height=1).pack(fill=tk.X, pady=(0, 6))
+
+        for i_row, (symptom, tools_str) in enumerate(symptom_rows):
+            r_bg = bg if i_row % 2 == 0 else bg_s
+            srow = tk.Frame(symptom_card, bg=r_bg, padx=6, pady=7)
+            srow.pack(fill=tk.X, pady=(0, 3))
+            tk.Label(
+                srow,
+                text=symptom,
+                bg=r_bg,
+                fg=fg,
+                font=("Segoe UI", 9, "bold"),
+                width=24,
+                anchor="w",
+            ).pack(side=tk.LEFT, padx=(0, 8))
+            tk.Label(
+                srow,
+                text=tools_str,
+                bg=r_bg,
+                fg=accent,
+                font=("Segoe UI", 8),
+                justify=tk.LEFT,
+                wraplength=310,
+                anchor="w",
+            ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        tip_strip = tk.Frame(
+            page3,
+            bg=bg,
+            highlightbackground=bg_o,
+            highlightthickness=1,
+            padx=14,
+            pady=10,
+        )
+        tip_strip.pack(fill=tk.X)
+        tk.Label(
+            tip_strip,
+            text=(
+                "One pass at a time: Pick a single mode from the top Editorial Mode dropdown "
+                "(or Tools menu) so you stay focused on one craft layer instead of drowning in "
+                "competing underlines."
+            ),
+            bg=bg,
+            fg=fg,
+            font=("Segoe UI", 9),
+            justify=tk.LEFT,
+            wraplength=540,
+        ).pack(anchor="w")
+
+        # ------------------------------------------------------------------ Page 4: The (i) Buttons & User Manual
+        page4 = tk.Frame(body_host, bg=bg_s)
+
+        tk.Label(
+            page4,
             text="Built-In Help & the ⓘ Info Buttons",
             bg=bg_s,
             fg=accent,
@@ -250,7 +416,7 @@ class WelcomeDialogMixin:
         ).pack(fill=tk.X, pady=(2, 10))
 
         info_card = tk.Frame(
-            page2,
+            page4,
             bg=bg,
             highlightbackground=bg_o,
             highlightthickness=1,
@@ -291,11 +457,11 @@ class WelcomeDialogMixin:
             fg=fg,
             font=("Segoe UI", 9),
             justify=tk.LEFT,
-            wraplength=520,
+            wraplength=540,
         ).pack(anchor="w")
 
         manual_card = tk.Frame(
-            page2,
+            page4,
             bg=bg,
             highlightbackground=bg_o,
             highlightthickness=1,
@@ -326,7 +492,7 @@ class WelcomeDialogMixin:
             fg=fg,
             font=("Segoe UI", 9),
             justify=tk.LEFT,
-            wraplength=520,
+            wraplength=540,
         ).pack(anchor="w", pady=(0, 12))
 
         btn_row = tk.Frame(manual_card, bg=bg)
@@ -360,28 +526,86 @@ class WelcomeDialogMixin:
             cursor="hand2",
         ).pack(side=tk.LEFT)
 
-        # ------------------------------------------------------------------ Page 3: Quick Tips & Tricks
-        page3 = tk.Frame(body_host, bg=bg_s)
+        # ------------------------------------------------------------------ Page 5: Fast Navigation & Shortcuts
+        page5 = tk.Frame(body_host, bg=bg_s)
 
         tk.Label(
-            page3,
-            text="Quick Tips & Tricks",
+            page5,
+            text="Fast Navigation & Shortcuts",
             bg=bg_s,
             fg=accent,
             font=("Segoe UI", 15, "bold"),
             anchor="w",
         ).pack(fill=tk.X, pady=(2, 10))
 
-        tips: list[tuple[str, str]] = [
+        shortcuts_card = tk.Frame(
+            page5,
+            bg=bg,
+            highlightbackground=bg_o,
+            highlightthickness=1,
+            padx=14,
+            pady=10,
+        )
+        shortcuts_card.pack(fill=tk.BOTH, expand=True)
+
+        shortcut_rows: list[tuple[str, str]] = [
+            ("Click / Drag Heatmap", "Click or hold-drag the left density bar to scrub anywhere in the book"),
+            ("Middle-Click + Drag", "Hold scroll wheel and drag in text for rapid accelerated scroll (Win/Linux)"),
+            ("F3  /  Shift+F3", "Step forward or backward from hit to hit (◀ / ▶)"),
+            ("F5", "Rescan and refresh highlights after making edits"),
+            ("Ctrl+Shift+O", "Toggle Manuscript Outline / Scrivener Binder sidebar"),
+            ("Ctrl+Shift+V", "Paste Plain Text (strips formatting from clipboard)"),
+            ("Ctrl+Alt+M", "Add or edit an inline Note / Word or Scrivener Comment"),
+            ("Ctrl+= / - / Wheel", "Zoom text proportionally  (F1 opens the Offline Manual)"),
+        ]
+
+        for key_label, action_desc in shortcut_rows:
+            krow = tk.Frame(shortcuts_card, bg=bg)
+            krow.pack(fill=tk.X, pady=(0, 6))
+            tk.Label(
+                krow,
+                text=key_label,
+                bg=bg_o,
+                fg=accent,
+                font=("Consolas", 8, "bold"),
+                width=20,
+                padx=6,
+                pady=3,
+                anchor="center",
+            ).pack(side=tk.LEFT, padx=(0, 12))
+            tk.Label(
+                krow,
+                text=action_desc,
+                bg=bg,
+                fg=fg,
+                font=("Segoe UI", 8),
+                justify=tk.LEFT,
+                wraplength=378,
+                anchor="w",
+            ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # ------------------------------------------------------------------ Page 6: Making Editorial Fit Your Voice
+        page6 = tk.Frame(body_host, bg=bg_s)
+
+        tk.Label(
+            page6,
+            text="Making Editorial Fit Your Voice",
+            bg=bg_s,
+            fg=accent,
+            font=("Segoe UI", 15, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(2, 10))
+
+        voice_tips: list[tuple[str, str]] = [
             (
-                "Right-Click Everywhere",
-                "Right-click flagged words for one-click Quick Fixes, or select any 1–5 word phrase "
-                "and right-click to add it to POV Names, Custom Dictionary, or Crutch Words.",
+                "Teach Editorial with Right-Click",
+                "Right-click flagged words for one-click Quick Fixes, or highlight any 1–5 word phrase "
+                "and right-click to add it straight to Crutch Words, POV Names, or Custom Dictionary.",
             ),
             (
-                "Fast Navigation: Heatmaps & Rapid Scroll",
-                "Step hits with F3 / Shift+F3, click-drag the left heatmap to scrub your draft, or "
-                "hold middle-click and drag in the editor for rapid scroll. Press F5 to rescan.",
+                "Per-Book Settings (.editorial.json)",
+                "Each manuscript automatically saves its own POV names, ignored consistency pairs, "
+                "and mode thresholds beside your file so separate books never cross-contaminate.",
             ),
             (
                 "Simple View vs. Formatted View",
@@ -389,30 +613,25 @@ class WelcomeDialogMixin:
                 "keeping every underlying .docx, .rtf, and Scrivener style intact.",
             ),
             (
-                "Scrivener 3 Binder & Scrivenings",
+                "Scrivener 3 Binder & Built-In Themes",
                 "Open .scriv folders via File → Open Scrivener Project (.scriv)… (close in Scrivener "
-                "first). Click any scene, folder, or Manuscript to edit seamlessly across scenes.",
-            ),
-            (
-                "Themes, Outline & Per-Book Settings",
-                "Switch themes under View → Theme, toggle the Outline/Binder with Ctrl+Shift+O, "
-                "and let Editorial remember each book's POV names in <manuscript>.editorial.json.",
+                "first) to edit scenes or whole folders seamlessly, and pick a theme under View → Theme.",
             ),
         ]
 
         tips_card = tk.Frame(
-            page3,
+            page6,
             bg=bg,
             highlightbackground=bg_o,
             highlightthickness=1,
             padx=16,
-            pady=10,
+            pady=12,
         )
         tips_card.pack(fill=tk.BOTH, expand=True)
 
-        for heading, desc in tips:
+        for heading, desc in voice_tips:
             row = tk.Frame(tips_card, bg=bg)
-            row.pack(fill=tk.X, pady=(0, 8))
+            row.pack(fill=tk.X, pady=(0, 10))
             tk.Label(
                 row,
                 text=f"▸  {heading}",
@@ -428,10 +647,10 @@ class WelcomeDialogMixin:
                 fg=fg,
                 font=("Segoe UI", 8),
                 justify=tk.LEFT,
-                wraplength=516,
-            ).pack(anchor="w", padx=(14, 0))
+                wraplength=536,
+            ).pack(anchor="w", padx=(14, 0), pady=(2, 0))
 
-        pages = [page1, page2, page3]
+        pages = [page1, page2, page3, page4, page5, page6]
         state = {"page": max(0, min(len(pages) - 1, int(start_page)))}
 
         # ------------------------------------------------------------------ Footer Navigation Bar

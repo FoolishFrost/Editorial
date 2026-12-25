@@ -33,7 +33,7 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 - Full changelog: [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
-Editorial keeps the writing experience focused on fiction work while letting you run 15 targeted analysis passes grouped by editing stage, with **`◀`/`▶` (`F3`/`Shift+F3`) hit navigation**, a **consistent toolbar `Ignore Dialogue` toggle** across all 10 applicable modes, **`F5` refresh**, a **non-blocking progressive left-gutter density map**, and **right-click Quick Fixes**:
+Editorial keeps the writing experience focused on fiction work while letting you run 15 targeted analysis passes grouped by editing stage, with **`◀`/`▶` (`F3`/`Shift+F3`) hit navigation**, a **consistent toolbar `Ignore Dialogue` toggle** across all 10 applicable modes, **`F5` refresh**, a **clickable & draggable left-gutter density heatmap**, **accelerated middle-mouse drag-scrolling** for quick sweeps through long drafts, and **right-click Quick Fixes**:
 
 ### Line Edit / Immersion
 - **Filter Words**: Highlights sensory filter verbs (`saw`, `heard`, `noticed`, plus infinitive frames like `began to notice`) to bring the reader closer to the character's direct experience. Supports POV-aware character filtering.

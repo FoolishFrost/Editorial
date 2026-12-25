@@ -379,9 +379,9 @@ class WelcomeDialogMixin:
                 "and right-click to add it to POV Names, Custom Dictionary, or Crutch Words.",
             ),
             (
-                "Navigate & Refresh Without Typing Lag",
-                "Step from hit to hit with F3 / Shift+F3 (or click the left density heatmap). "
-                "Press F5 to rescan after editing, or toggle Tools → Live Paragraph Analysis (Auto).",
+                "Fast Navigation: Heatmaps & Rapid Scroll",
+                "Step hits with F3 / Shift+F3, click-drag the left heatmap to scrub your draft, or "
+                "hold middle-click and drag in the editor for rapid scroll. Press F5 to rescan.",
             ),
             (
                 "Simple View vs. Formatted View",

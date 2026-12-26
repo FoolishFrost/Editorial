@@ -4,6 +4,22 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.8
+
+### Simple Change Notes
+* **Live Paragraph Analysis & Local Heatmap Patching for Sentence Architecture:** When **Tools → Live Paragraph Analysis (Auto)** is enabled, Sentence Architecture now re-analyzes your edited paragraph neighborhood off the UI thread and patches text highlights, bottom legend counts, and the left-gutter heatmap locally—without scanning the whole book or resetting your toggled bottom legend filters.
+* **Pill-Aware Highlight Offsets Across All 15 Modes (#88):** Fixed a 1-character leftward highlight drift on lines containing embedded RTF/DOCX token pills (`[FN]`, `[Image]`, `[Table]`, `[Object]`) across all analysis modes and N-gram Scan.
+* **Same-Hash Edge-Edit Live Rescan Fix (#88):** Deleting and retyping the same edge character (such as a sentence's opening letter or closing period) now still triggers a live rescan across all 11 live modes so Tk tag edges snap back cleanly and the Refresh button clears automatically.
+
+### Fixes & Improvements
+* **Sentence Architecture Live Window (`incremental_analyzer.py`, `editorial_ui/mode_runner.py`, `editorial.py`):**
+  * Added `LOCAL_WINDOW_MODES` / `LIVE_INCREMENTAL_MODES` and local neighborhood re-analysis (`_build_arch_local_window`, `_analyze_arch_local_window`, `_apply_arch_local_window`) with O(window) `_arch_line_fracs` heatmap and `_arch_counts` updates.
+  * Updated `_offset_to_tk_index()` and `_apply_paragraph_spans()` (`editorial_ui/mode_runner.py`, `editorial_ui/ngram_panel.py`) to convert plain-text columns via `_text_col_to_tk_col()` whenever embedded token pills are present.
+  * Merged `_incremental_dirty_lines` into `_collect_dirty_paragraphs_for_incremental()` so edits whose final hash matches the baseline still refresh Tk tag boundaries cleanly.
+  * Silenced `tk.Misc.bell()` during automated `pytest` sessions (`tests/conftest.py`).
+
+---
+
 ## Release Notes — Editorial v2.1.7
 
 ### Simple Change Notes

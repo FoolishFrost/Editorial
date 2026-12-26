@@ -5,7 +5,7 @@
 #define MyAppVersion "2.3.0"
 #define MyAppPublisher "Foolish Designs"
 #define MyAppCreator "John Bowden"
-#define MyAppSupportEmail "johnbowden@foolishdesigns.com"
+#define MyAppSupportEmail "FoolishFrost@gmail.com"
 #define MyAppExeName "Editorial.exe"
 
 [Setup]

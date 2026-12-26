@@ -100,6 +100,8 @@ def _compile_worker(python_exe: str, build_dir: str, out_dir: str) -> str:
         "--workpath", work_dir,
         "--specpath", spec_dir,
         "--collect-all", "onnxruntime",
+        "--collect-all", "sounddevice",
+        "--collect-all", "_sounddevice_data",
         "--hidden-import", "numpy",
         worker_src,
     ]

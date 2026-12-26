@@ -1,9 +1,11 @@
-"""tts_worker.py — Standalone, zero-GPL Kokoro-82M ONNX inference worker (JSON-lines over stdio).
+"""tts_worker.py — Standalone, zero-GPL Kokoro-82M ONNX inference & persistent-stream audio worker.
 
-Designed to run either:
-  1. Compiled as a standalone binary inside Editorial's optional Read-Aloud add-on pack
-     (``editorial_tts_worker.exe`` on Windows, ``editorial_tts_worker`` on Linux/macOS), or
-  2. Directly via Python in development environments that have ``onnxruntime`` + ``numpy``.
+Speaks newline-delimited JSON over stdio and supports two modes:
+  1. Persistent gapless audio streaming (``stream_start`` / ``stream_enqueue`` / ``stream_end`` /
+     ``stream_pause_ms`` / ``stream_stop``) using one continuously open PortAudio ``sounddevice``
+     output stream (MIT-licensed) for zero per-sentence device warmup and exact sample-accurate
+     inter-sentence pauses.
+  2. Single-shot WAV synthesis (``synth``) for tests, local diagnostics, and fallback playback.
 
 Zero dependency on ``espeak-ng`` (GPLv3), ``torch``, ``spacy``, ``soundfile``, or ``kokoro-onnx``.
 """
@@ -12,7 +14,10 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
+import threading
+import time
 import wave
 from typing import Any
 
@@ -39,6 +44,16 @@ KOKORO_VOCAB: dict[str, int] = {
     "\u02c8": 156, "\u02cc": 157, "\u02d0": 158, "\u02b0": 162, "\u02b2": 164, "\u2193": 169,
     "\u2192": 171, "\u2197": 172, "\u2198": 173, "\u1d7b": 177,
 }
+
+
+def _check_sounddevice() -> bool:
+    try:
+        import sounddevice as sd
+        # Confirm an output device can be queried
+        sd.query_devices(kind="output")
+        return True
+    except Exception:
+        return False
 
 
 def _split_phoneme_chunks(phonemes: str, max_len: int = 480) -> list[str]:
@@ -69,8 +84,8 @@ def _split_phoneme_chunks(phonemes: str, max_len: int = 480) -> list[str]:
     return chunks
 
 
-def _trim_silence(audio: Any, threshold: float = 0.008, pad_samples: int = 240) -> Any:
-    """Trim excessive leading/trailing near-silence while keeping a tight 10ms fade-safe guard."""
+def _trim_silence(audio: Any, threshold: float = 0.018, pad_samples: int = 144, fade_samples: int = 96) -> Any:
+    """Trim leading/trailing low-level breath/hiss tightly (~6ms pad) with a 4ms click-free fade."""
     import numpy as np
 
     if audio.size == 0:
@@ -80,7 +95,13 @@ def _trim_silence(audio: Any, threshold: float = 0.008, pad_samples: int = 240) 
         return audio
     first = max(0, int(np.argmax(mask)) - pad_samples)
     last = min(audio.size, audio.size - int(np.argmax(mask[::-1])) + pad_samples)
-    return audio[first:last]
+    trimmed = np.array(audio[first:last], dtype=np.float32, copy=True)
+    n = trimmed.size
+    if n > fade_samples * 2 and fade_samples > 0:
+        ramp = np.linspace(0.0, 1.0, fade_samples, dtype=np.float32)
+        trimmed[:fade_samples] *= ramp
+        trimmed[-fade_samples:] *= ramp[::-1]
+    return trimmed
 
 
 def _write_pcm16_wav(path: str, audio: Any, sample_rate: int = SAMPLE_RATE) -> float:
@@ -99,7 +120,7 @@ def _write_pcm16_wav(path: str, audio: Any, sample_rate: int = SAMPLE_RATE) -> f
 
 
 class KokoroOnnxEngine:
-    """Minimal pure ``onnxruntime`` + ``numpy`` Kokoro-82M synthesizer."""
+    """Minimal pure ``onnxruntime`` + ``numpy`` Kokoro-82M synthesizer (auto-tuned CPU threading)."""
 
     def __init__(self, model_path: str, voices_path: str) -> None:
         import numpy as np
@@ -111,28 +132,24 @@ class KokoroOnnxEngine:
             raise FileNotFoundError(f"Kokoro voices archive not found: {voices_path}")
 
         opts = ort.SessionOptions()
-        cpu_count = os.cpu_count() or 4
-        opts.intra_op_num_threads = max(1, min(cpu_count, 8))
+        # intra_op_num_threads=0 lets ONNX Runtime pick the optimal physical-core count
+        opts.intra_op_num_threads = 0
         opts.inter_op_num_threads = 1
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.session = ort.InferenceSession(
             model_path,
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
-        # Support both 'tokens' (kokoro-onnx v1.0) and 'input_ids' (alternate ONNX exports)
         in_names = [inp.name for inp in self.session.get_inputs()]
         self._tokens_input_name = "tokens" if "tokens" in in_names else in_names[0]
 
         npz = np.load(voices_path)
         self.voices: dict[str, Any] = {k: npz[k].astype(np.float32) for k in npz.files}
+        self._infer_lock = threading.Lock()
 
-    def synthesize_to_wav(
-        self,
-        phonemes: str,
-        voice: str,
-        speed: float,
-        out_wav: str,
-    ) -> float:
+    def synthesize_array(self, phonemes: str, voice: str, speed: float) -> Any:
+        """Synthesize *phonemes* into a trimmed 24 kHz mono float32 numpy waveform."""
         import numpy as np
 
         if voice not in self.voices:
@@ -145,48 +162,308 @@ class KokoroOnnxEngine:
 
         chunks = _split_phoneme_chunks(phonemes, max_len=480)
         if not chunks:
-            return _write_pcm16_wav(out_wav, np.zeros(int(SAMPLE_RATE * 0.05), dtype=np.float32))
+            return np.zeros(int(SAMPLE_RATE * 0.03), dtype=np.float32)
 
         audio_parts: list[Any] = []
-        inter_pause = np.zeros(int(SAMPLE_RATE * 0.08), dtype=np.float32)
-        for idx, chunk in enumerate(chunks):
-            token_ids = [KOKORO_VOCAB[c] for c in chunk if c in KOKORO_VOCAB][:MAX_TOKENS]
-            if not token_ids:
-                continue
-            style_idx = min(len(token_ids), voice_arr.shape[0] - 1)
-            style = voice_arr[style_idx]
-            if style.ndim == 1:
-                style = style.reshape(1, -1)
-            tokens = np.array([[0, *token_ids, 0]], dtype=np.int64)
-            outputs = self.session.run(
-                None,
-                {
-                    self._tokens_input_name: tokens,
-                    "style": style,
-                    "speed": speed_arr,
-                },
-            )
-            wav = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
-            wav = _trim_silence(wav)
-            audio_parts.append(wav)
-            if idx < len(chunks) - 1:
-                audio_parts.append(inter_pause)
+        inter_pause = np.zeros(int(SAMPLE_RATE * 0.06), dtype=np.float32)
+        with self._infer_lock:
+            for idx, chunk in enumerate(chunks):
+                token_ids = [KOKORO_VOCAB[c] for c in chunk if c in KOKORO_VOCAB][:MAX_TOKENS]
+                if not token_ids:
+                    continue
+                style_idx = min(len(token_ids), voice_arr.shape[0] - 1)
+                style = voice_arr[style_idx]
+                if style.ndim == 1:
+                    style = style.reshape(1, -1)
+                tokens = np.array([[0, *token_ids, 0]], dtype=np.int64)
+                outputs = self.session.run(
+                    None,
+                    {
+                        self._tokens_input_name: tokens,
+                        "style": style,
+                        "speed": speed_arr,
+                    },
+                )
+                wav = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+                wav = _trim_silence(wav)
+                audio_parts.append(wav)
+                if idx < len(chunks) - 1:
+                    audio_parts.append(inter_pause)
 
         if not audio_parts:
-            full = np.zeros(int(SAMPLE_RATE * 0.05), dtype=np.float32)
-        else:
-            full = np.concatenate(audio_parts)
-        return _write_pcm16_wav(out_wav, full, SAMPLE_RATE)
+            return np.zeros(int(SAMPLE_RATE * 0.03), dtype=np.float32)
+        return np.clip(np.concatenate(audio_parts), -1.0, 1.0)
+
+    def synthesize_to_wav(self, phonemes: str, voice: str, speed: float, out_wav: str) -> float:
+        audio = self.synthesize_array(phonemes, voice, speed)
+        return _write_pcm16_wav(out_wav, audio, SAMPLE_RATE)
+
+
+_STDOUT_LOCK = threading.Lock()
 
 
 def _send(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=True) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(payload, ensure_ascii=True) + "\n"
+    with _STDOUT_LOCK:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+class PersistentStreamPlayer:
+    """Runs background synthesis + continuously open PortAudio OutputStream for sample-accurate pauses."""
+
+    def __init__(self, get_engine) -> None:
+        self._get_engine = get_engine
+        self._lock = threading.Lock()
+        self._session_id: int = 0
+        self._pause_ms: int = 120
+        self._prebuffer_segments: int = 2
+        self._stop_ev = threading.Event()
+        self._synth_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._audio_q: queue.Queue[tuple[int, Any] | None] = queue.Queue(maxsize=12)
+        self._synth_thread: threading.Thread | None = None
+        self._play_thread: threading.Thread | None = None
+        self._active_stream: Any = None
+        self._stream_lock = threading.Lock()
+
+    def set_pause_ms(self, pause_ms: int) -> None:
+        with self._lock:
+            self._pause_ms = max(0, min(2000, int(pause_ms)))
+
+    def stop(self) -> None:
+        with self._lock:
+            self._session_id += 1
+            self._stop_ev.set()
+            try:
+                self._synth_q.put_nowait(None)
+            except Exception:
+                pass
+            try:
+                self._audio_q.put_nowait(None)
+            except Exception:
+                pass
+        with self._stream_lock:
+            st = self._active_stream
+            if st is not None:
+                try:
+                    st.abort()
+                except Exception:
+                    pass
+
+    def start_session(self, session_id: int, pause_ms: int, prebuffer_segments: int = 2) -> None:
+        self.stop()
+        with self._lock:
+            self._session_id = session_id
+            self._pause_ms = max(0, min(2000, int(pause_ms)))
+            self._prebuffer_segments = max(1, min(4, int(prebuffer_segments)))
+            stop_ev = threading.Event()
+            self._stop_ev = stop_ev
+            synth_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
+            audio_q: queue.Queue[tuple[int, Any] | None] = queue.Queue(maxsize=12)
+            self._synth_q = synth_q
+            self._audio_q = audio_q
+
+        self._synth_thread = threading.Thread(
+            target=self._synth_loop,
+            args=(session_id, stop_ev, synth_q, audio_q),
+            daemon=True,
+        )
+        self._play_thread = threading.Thread(
+            target=self._play_loop,
+            args=(session_id, stop_ev, audio_q),
+            daemon=True,
+        )
+        self._synth_thread.start()
+        self._play_thread.start()
+
+    def enqueue(self, session_id: int, seg_id: int, phonemes: str, voice: str, speed: float) -> None:
+        with self._lock:
+            if session_id != self._session_id or self._stop_ev.is_set():
+                return
+            self._synth_q.put({
+                "seg_id": seg_id,
+                "phonemes": phonemes,
+                "voice": voice,
+                "speed": speed,
+            })
+
+    def finish_enqueue(self, session_id: int) -> None:
+        with self._lock:
+            if session_id != self._session_id:
+                return
+            self._synth_q.put(None)
+
+    def _synth_loop(
+        self,
+        session_id: int,
+        stop_ev: threading.Event,
+        synth_q: queue.Queue[dict[str, Any] | None],
+        audio_q: queue.Queue[tuple[int, Any] | None],
+    ) -> None:
+        try:
+            engine = self._get_engine()
+            if engine is None:
+                raise RuntimeError("Worker not loaded yet")
+            while not stop_ev.is_set():
+                try:
+                    job = synth_q.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if job is None or stop_ev.is_set():
+                    break
+                audio = engine.synthesize_array(
+                    phonemes=str(job["phonemes"]),
+                    voice=str(job["voice"]),
+                    speed=float(job["speed"]),
+                )
+                if stop_ev.is_set():
+                    break
+                while not stop_ev.is_set():
+                    try:
+                        audio_q.put((int(job["seg_id"]), audio), timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
+        except Exception as exc:
+            if not stop_ev.is_set():
+                _send({"event": "error", "session_id": session_id, "error": str(exc)})
+        finally:
+            while not stop_ev.is_set():
+                try:
+                    audio_q.put(None, timeout=0.1)
+                    break
+                except queue.Full:
+                    continue
+
+    def _write_interruptible(self, stream: Any, samples: Any, stop_ev: threading.Event) -> bool:
+        """Write float32 mono samples to an open OutputStream in 40ms slices; returns False if stopped."""
+        block = int(SAMPLE_RATE * 0.04)  # 40ms chunks -> instant <40ms cancel
+        n = samples.shape[0]
+        pos = 0
+        while pos < n:
+            if stop_ev.is_set():
+                return False
+            end = min(n, pos + block)
+            chunk = samples[pos:end].reshape(-1, 1)
+            try:
+                stream.write(chunk)
+            except Exception:
+                return False
+            pos = end
+        return not stop_ev.is_set()
+
+    def _play_loop(
+        self,
+        session_id: int,
+        stop_ev: threading.Event,
+        audio_q: queue.Queue[tuple[int, Any] | None],
+    ) -> None:
+        import numpy as np
+        import sounddevice as sd
+
+        # Pre-buffer initial 1-2 sentences (or until EOF) so Sentence 0 -> Sentence 1 never stalls
+        pending: list[tuple[int, Any]] = []
+        eof = False
+        target_pre = self._prebuffer_segments
+        while not stop_ev.is_set() and len(pending) < target_pre and not eof:
+            try:
+                item = audio_q.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if item is None:
+                eof = True
+            else:
+                pending.append(item)
+
+        if stop_ev.is_set():
+            return
+        if not pending:
+            _send({"event": "finished", "session_id": session_id})
+            return
+
+        stream = None
+        try:
+            stream = sd.OutputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="float32",
+                blocksize=960,
+            )
+            with self._stream_lock:
+                self._active_stream = stream
+            stream.start()
+            # Tiny 15ms silent device prime once at session start (never between sentences)
+            self._write_interruptible(stream, np.zeros(int(SAMPLE_RATE * 0.015), dtype=np.float32), stop_ev)
+
+            played_any = False
+            while not stop_ev.is_set():
+                if pending:
+                    seg_id, audio = pending.pop(0)
+                elif eof:
+                    break
+                else:
+                    # Try non-blocking first; only emit 'buffering' if synthesis is genuinely behind
+                    try:
+                        item = audio_q.get_nowait()
+                    except queue.Empty:
+                        _send({"event": "buffering", "session_id": session_id})
+                        item = None
+                        while not stop_ev.is_set():
+                            try:
+                                item = audio_q.get(timeout=0.1)
+                                break
+                            except queue.Empty:
+                                continue
+                    if stop_ev.is_set():
+                        break
+                    if item is None:
+                        eof = True
+                        break
+                    seg_id, audio = item
+
+                if played_any:
+                    with self._lock:
+                        pms = self._pause_ms
+                    if pms > 0:
+                        sil = np.zeros(int(SAMPLE_RATE * (pms / 1000.0)), dtype=np.float32)
+                        if not self._write_interruptible(stream, sil, stop_ev):
+                            break
+
+                _send({"event": "playing", "session_id": session_id, "seg_id": seg_id})
+                if not self._write_interruptible(stream, audio, stop_ev):
+                    break
+                played_any = True
+
+            if not stop_ev.is_set():
+                # Drain final 40ms buffer cleanly before closing stream
+                time.sleep(0.05)
+                _send({"event": "finished", "session_id": session_id})
+        except Exception as exc:
+            if not stop_ev.is_set():
+                _send({"event": "error", "session_id": session_id, "error": str(exc)})
+        finally:
+            with self._stream_lock:
+                if self._active_stream is stream:
+                    self._active_stream = None
+            if stream is not None:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
 
 
 def main() -> int:
-    engine: KokoroOnnxEngine | None = None
-    _send({"ok": True, "ready": True, "sample_rate": SAMPLE_RATE})
+    engine_holder: dict[str, KokoroOnnxEngine | None] = {"engine": None}
+    stream_ok = _check_sounddevice()
+    streamer = PersistentStreamPlayer(lambda: engine_holder["engine"]) if stream_ok else None
+
+    _send({
+        "ok": True,
+        "ready": True,
+        "sample_rate": SAMPLE_RATE,
+        "stream_supported": stream_ok,
+    })
 
     for raw_line in sys.stdin:
         line = raw_line.strip()
@@ -202,14 +479,16 @@ def main() -> int:
         req_id = req.get("id")
         try:
             if cmd == "ping":
-                _send({"ok": True, "id": req_id, "pong": True})
+                _send({"ok": True, "id": req_id, "pong": True, "stream_supported": stream_ok})
             elif cmd == "load":
-                engine = KokoroOnnxEngine(req["model"], req["voices"])
-                _send({"ok": True, "id": req_id, "voices": sorted(engine.voices.keys())})
+                eng = KokoroOnnxEngine(req["model"], req["voices"])
+                engine_holder["engine"] = eng
+                _send({"ok": True, "id": req_id, "voices": sorted(eng.voices.keys()), "stream_supported": stream_ok})
             elif cmd == "synth":
-                if engine is None:
+                eng = engine_holder["engine"]
+                if eng is None:
                     raise RuntimeError("Worker not loaded yet; send 'load' first")
-                dur = engine.synthesize_to_wav(
+                dur = eng.synthesize_to_wav(
                     phonemes=str(req.get("phonemes", "")),
                     voice=str(req.get("voice", "af_heart")),
                     speed=float(req.get("speed", 1.0)),
@@ -222,7 +501,43 @@ def main() -> int:
                     "duration": round(dur, 3),
                     "sample_rate": SAMPLE_RATE,
                 })
+            elif cmd == "stream_start":
+                if streamer is None:
+                    raise RuntimeError("Persistent audio streaming unavailable in this worker")
+                if engine_holder["engine"] is None:
+                    raise RuntimeError("Worker not loaded yet; send 'load' first")
+                streamer.start_session(
+                    session_id=int(req["session_id"]),
+                    pause_ms=int(req.get("pause_ms", 120)),
+                    prebuffer_segments=int(req.get("prebuffer_segments", 2)),
+                )
+                _send({"ok": True, "id": req_id})
+            elif cmd == "stream_enqueue":
+                if streamer is None:
+                    raise RuntimeError("Persistent audio streaming unavailable")
+                streamer.enqueue(
+                    session_id=int(req["session_id"]),
+                    seg_id=int(req["seg_id"]),
+                    phonemes=str(req.get("phonemes", "")),
+                    voice=str(req.get("voice", "af_heart")),
+                    speed=float(req.get("speed", 1.0)),
+                )
+                _send({"ok": True, "id": req_id})
+            elif cmd == "stream_end":
+                if streamer is not None:
+                    streamer.finish_enqueue(int(req["session_id"]))
+                _send({"ok": True, "id": req_id})
+            elif cmd == "stream_pause_ms":
+                if streamer is not None:
+                    streamer.set_pause_ms(int(req.get("pause_ms", 120)))
+                _send({"ok": True, "id": req_id})
+            elif cmd == "stream_stop":
+                if streamer is not None:
+                    streamer.stop()
+                _send({"ok": True, "id": req_id})
             elif cmd == "quit":
+                if streamer is not None:
+                    streamer.stop()
                 _send({"ok": True, "id": req_id, "bye": True})
                 break
             else:

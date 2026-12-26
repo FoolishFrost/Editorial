@@ -577,24 +577,69 @@ def _play_wav_interruptible(wav_path: str, duration_sec: float, stop_event: thre
 
 
 class ReadAloudWorkerClient:
-    """Manages the persistent ``tts_worker`` child process (JSON-lines over stdio)."""
+    """Manages the persistent ``tts_worker`` child process (async JSON-lines over stdio)."""
 
-    def __init__(self, status: AddonStatus) -> None:
+    def __init__(self, status: AddonStatus, on_event: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.status = status
+        self._on_event = on_event
         self._proc: subprocess.Popen[str] | None = None
-        self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._pending: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
+        self._reader_thread: threading.Thread | None = None
         self._req_seq = 0
         self._loaded = False
+        self.stream_supported: bool = False
+
+    def set_event_callback(self, cb: Callable[[dict[str, Any]], None] | None) -> None:
+        self._on_event = cb
+
+    def _reader_loop(self, proc: subprocess.Popen[str]) -> None:
+        assert proc.stdout is not None
+        try:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except Exception:
+                    continue
+                if "event" in msg:
+                    cb = self._on_event
+                    if cb is not None:
+                        try:
+                            cb(msg)
+                        except Exception:
+                            pass
+                    continue
+                req_id = msg.get("id")
+                if req_id is not None:
+                    with self._state_lock:
+                        waiter = self._pending.pop(int(req_id), None)
+                    if waiter is not None:
+                        ev, box = waiter
+                        box.update(msg)
+                        ev.set()
+        finally:
+            # Wake any pending callers if the worker exited unexpectedly
+            with self._state_lock:
+                pending_items = list(self._pending.values())
+                self._pending.clear()
+            for ev, box in pending_items:
+                box.setdefault("ok", False)
+                box.setdefault("error", "Read-Aloud worker closed unexpectedly")
+                ev.set()
 
     def ensure_started(self) -> None:
-        with self._lock:
+        with self._write_lock:
             if self._proc is not None and self._proc.poll() is None and self._loaded:
                 return
             self._close_locked()
             creationflags = 0
             if sys.platform == "win32":
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self._proc = subprocess.Popen(
+            proc = subprocess.Popen(
                 self.status.worker_cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -604,49 +649,118 @@ class ReadAloudWorkerClient:
                 errors="replace",
                 creationflags=creationflags,
             )
-            ready_line = self._proc.stdout.readline() if self._proc.stdout else ""
+            self._proc = proc
+            ready_line = proc.stdout.readline() if proc.stdout else ""
             if not ready_line:
-                err_out = self._proc.stderr.read() if self._proc.stderr else ""
+                err_out = proc.stderr.read() if proc.stderr else ""
+                self._close_locked()
                 raise RuntimeError(f"Read-Aloud worker failed to start: {err_out.strip()}")
             ready = json.loads(ready_line)
             if not ready.get("ok"):
+                self._close_locked()
                 raise RuntimeError(str(ready.get("error", "Worker handshake failed")))
+            self.stream_supported = bool(ready.get("stream_supported", False))
+
+            self._reader_thread = threading.Thread(target=self._reader_loop, args=(proc,), daemon=True)
+            self._reader_thread.start()
 
             resp = self._call_locked({
                 "cmd": "load",
                 "model": self.status.model_path,
                 "voices": self.status.voices_path,
-            })
+            }, timeout=60.0)
             if not resp.get("ok"):
+                self._close_locked()
                 raise RuntimeError(str(resp.get("error", "Failed to load Kokoro model")))
+            if "stream_supported" in resp:
+                self.stream_supported = bool(resp["stream_supported"])
             self._loaded = True
 
-    def _call_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _call_locked(self, payload: dict[str, Any], timeout: float = 120.0) -> dict[str, Any]:
         if self._proc is None or self._proc.poll() is not None:
             raise RuntimeError("Read-Aloud worker is not running")
         self._req_seq += 1
-        payload["id"] = self._req_seq
-        assert self._proc.stdin is not None and self._proc.stdout is not None
+        req_id = self._req_seq
+        payload["id"] = req_id
+        ev = threading.Event()
+        box: dict[str, Any] = {}
+        with self._state_lock:
+            self._pending[req_id] = (ev, box)
+        assert self._proc.stdin is not None
         self._proc.stdin.write(json.dumps(payload, ensure_ascii=True) + "\n")
         self._proc.stdin.flush()
-        line = self._proc.stdout.readline()
-        if not line:
-            raise RuntimeError("Read-Aloud worker closed unexpectedly")
-        return json.loads(line)
+        if not ev.wait(timeout=timeout):
+            with self._state_lock:
+                self._pending.pop(req_id, None)
+            raise TimeoutError(f"Read-Aloud worker timed out on command: {payload.get('cmd')}")
+        return box
+
+    def _call(self, payload: dict[str, Any], timeout: float = 120.0) -> dict[str, Any]:
+        self.ensure_started()
+        with self._write_lock:
+            return self._call_locked(payload, timeout=timeout)
 
     def synthesize(self, phonemes: str, voice: str, speed: float, out_wav: str) -> float:
-        self.ensure_started()
-        with self._lock:
-            resp = self._call_locked({
-                "cmd": "synth",
-                "phonemes": phonemes,
-                "voice": voice,
-                "speed": float(speed),
-                "out_wav": out_wav,
-            })
+        resp = self._call({
+            "cmd": "synth",
+            "phonemes": phonemes,
+            "voice": voice,
+            "speed": float(speed),
+            "out_wav": out_wav,
+        })
         if not resp.get("ok"):
             raise RuntimeError(str(resp.get("error", "Synthesis failed")))
         return float(resp.get("duration", 0.0))
+
+    def stream_start(self, session_id: int, pause_ms: int, prebuffer_segments: int = 2) -> None:
+        resp = self._call({
+            "cmd": "stream_start",
+            "session_id": int(session_id),
+            "pause_ms": int(pause_ms),
+            "prebuffer_segments": int(prebuffer_segments),
+        }, timeout=15.0)
+        if not resp.get("ok"):
+            raise RuntimeError(str(resp.get("error", "stream_start failed")))
+
+    def stream_enqueue(self, session_id: int, seg_id: int, phonemes: str, voice: str, speed: float) -> None:
+        resp = self._call({
+            "cmd": "stream_enqueue",
+            "session_id": int(session_id),
+            "seg_id": int(seg_id),
+            "phonemes": phonemes,
+            "voice": voice,
+            "speed": float(speed),
+        }, timeout=15.0)
+        if not resp.get("ok"):
+            raise RuntimeError(str(resp.get("error", "stream_enqueue failed")))
+
+    def stream_end(self, session_id: int) -> None:
+        if self._proc is None or self._proc.poll() is not None:
+            return
+        with self._write_lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return
+            self._call_locked({"cmd": "stream_end", "session_id": int(session_id)}, timeout=10.0)
+
+    def stream_pause_ms(self, pause_ms: int) -> None:
+        if self._proc is None or self._proc.poll() is not None or not self.stream_supported:
+            return
+        try:
+            with self._write_lock:
+                if self._proc is not None and self._proc.poll() is None:
+                    self._call_locked({"cmd": "stream_pause_ms", "pause_ms": int(pause_ms)}, timeout=5.0)
+        except Exception:
+            pass
+
+    def stream_stop(self) -> None:
+        if self._proc is None or self._proc.poll() is not None or not self.stream_supported:
+            return
+        try:
+            with self._write_lock:
+                if self._proc is not None and self._proc.poll() is None:
+                    self._call_locked({"cmd": "stream_stop"}, timeout=5.0)
+        except Exception:
+            pass
 
     def _close_locked(self) -> None:
         self._loaded = False
@@ -665,12 +779,12 @@ class ReadAloudWorkerClient:
         self._proc = None
 
     def close(self) -> None:
-        with self._lock:
+        with self._write_lock:
             self._close_locked()
 
 
 class ReadAloudSession:
-    """Streaming sentence-by-sentence Read-Aloud engine with 2-sentence background lookahead."""
+    """Streaming sentence-by-sentence Read-Aloud engine with persistent gapless audio & 12-sentence lookahead."""
 
     def __init__(
         self,
@@ -734,8 +848,32 @@ class ReadAloudSession:
         if self._worker is None or self._worker.status.addon_dir != status.addon_dir:
             if self._worker is not None:
                 self._worker.close()
-            self._worker = ReadAloudWorkerClient(status)
+            self._worker = ReadAloudWorkerClient(status, on_event=self._on_worker_event)
+        else:
+            self._worker.set_event_callback(self._on_worker_event)
         return status, self._worker
+
+    def _on_worker_event(self, msg: dict[str, Any]) -> None:
+        seq = int(msg.get("session_id", -1))
+        if seq != self._run_seq or self._stop_event.is_set():
+            return
+        ev = msg.get("event", "")
+        if ev == "playing":
+            idx = int(msg.get("seg_id", 0))
+            if 0 <= idx < len(self._sentences):
+                self._cur_idx = idx
+                s_char, e_char, _t = self._sentences[idx]
+                if self.on_sentence_start:
+                    self.on_sentence_start(idx, s_char, e_char, len(self._sentences))
+                self._emit_state("playing", f"Read Aloud - sentence {idx + 1}/{len(self._sentences)}")
+        elif ev == "buffering":
+            self._emit_state("playing", "Read Aloud - buffering next sentence...")
+        elif ev == "finished":
+            self._emit_state("stopped", "Read Aloud - finished")
+        elif ev == "error":
+            if self.on_error:
+                self.on_error(str(msg.get("error", "Read-Aloud playback error")))
+            self._emit_state("stopped", "Read Aloud - error")
 
     def _emit_state(self, state: str, message: str) -> None:
         self._state = state
@@ -761,7 +899,7 @@ class ReadAloudSession:
         self._voice = voice
         self._speed = speed
         if sentence_pause_ms is not None:
-            self._sentence_pause_ms = max(0, min(600, int(sentence_pause_ms)))
+            self._sentence_pause_ms = max(0, min(1000, int(sentence_pause_ms)))
         self._launch_from_index(0)
         return True
 
@@ -774,6 +912,8 @@ class ReadAloudSession:
             return
         self._run_seq += 1
         self._stop_event.set()
+        if self._worker is not None:
+            self._worker.stream_stop()
         self._emit_state(
             "paused",
             f"Read Aloud - paused at sentence {self._cur_idx + 1}/{len(self._sentences)}",
@@ -782,6 +922,8 @@ class ReadAloudSession:
     def stop(self, silent: bool = False) -> None:
         self._run_seq += 1
         self._stop_event.set()
+        if self._worker is not None:
+            self._worker.stream_stop()
         self._state = "stopped"
         if not silent:
             self._emit_state("stopped", "Read Aloud - stopped")
@@ -809,7 +951,7 @@ class ReadAloudSession:
         sentence_pause_ms: int | None = None,
     ) -> None:
         if sentence_pause_ms is not None:
-            self._sentence_pause_ms = max(0, min(600, int(sentence_pause_ms)))
+            self.set_sentence_pause_ms(sentence_pause_ms)
         changed = (voice != self._voice) or (abs(speed - self._speed) > 1e-4)
         self._voice = voice
         self._speed = speed
@@ -817,7 +959,10 @@ class ReadAloudSession:
             self._launch_from_index(self._cur_idx)
 
     def set_sentence_pause_ms(self, pause_ms: int) -> None:
-        self._sentence_pause_ms = max(0, min(600, int(pause_ms)))
+        clamped = max(0, min(1000, int(pause_ms)))
+        self._sentence_pause_ms = clamped
+        if self._worker is not None:
+            self._worker.stream_pause_ms(clamped)
 
     def speak_sample(self, text: str, voice: str = "af_heart", speed: float = 1.0) -> None:
         """Synthesize and play a short sample phrase (used by Pronunciation Overrides 'Test')."""
@@ -830,14 +975,20 @@ class ReadAloudSession:
         def _worker_fn() -> None:
             try:
                 status, worker = self._ensure_worker()
+                worker.ensure_started()
                 ph = self._get_phonemizer(status, self._is_british_voice(voice))
                 phonemes = ph.phonemize(text)
                 if not phonemes or stop_ev.is_set():
                     return
-                wav_path = os.path.join(self._wav_dir, f"sample_{seq}.wav")
-                dur = worker.synthesize(phonemes, voice, speed, wav_path)
-                if not stop_ev.is_set():
-                    _play_wav_interruptible(wav_path, dur, stop_ev)
+                if worker.stream_supported:
+                    worker.stream_start(seq, pause_ms=0, prebuffer_segments=1)
+                    worker.stream_enqueue(seq, 0, phonemes, voice, speed)
+                    worker.stream_end(seq)
+                else:
+                    wav_path = os.path.join(self._wav_dir, f"sample_{seq}.wav")
+                    dur = worker.synthesize(phonemes, voice, speed, wav_path)
+                    if not stop_ev.is_set():
+                        _play_wav_interruptible(wav_path, dur, stop_ev)
             except Exception as exc:
                 if self.on_error:
                     self.on_error(str(exc))
@@ -854,53 +1005,115 @@ class ReadAloudSession:
 
         voice = self._voice
         speed = self._speed
+        pause_ms = self._sentence_pause_ms
         sentences = list(self._sentences)
-        audio_q: queue.Queue[tuple[int, int, int, str, float] | None] = queue.Queue(maxsize=2)
 
-        def _synth_loop() -> None:
+        def _launch_runner() -> None:
             try:
                 status, worker = self._ensure_worker()
-                ph = self._get_phonemizer(status, self._is_british_voice(voice))
-                for idx in range(start_idx, len(sentences)):
-                    if stop_ev.is_set() or seq != self._run_seq:
-                        break
-                    s_char, e_char, s_text = sentences[idx]
-                    phonemes = ph.phonemize(s_text)
-                    if not phonemes:
-                        continue
-                    wav_path = os.path.join(self._wav_dir, f"seg_{seq}_{idx}.wav")
-                    dur = worker.synthesize(phonemes, voice, speed, wav_path)
-                    if stop_ev.is_set() or seq != self._run_seq:
-                        break
-                    # Backpressure: keep up to 2 pre-rendered sentences ahead
-                    while not stop_ev.is_set() and seq == self._run_seq:
-                        try:
-                            audio_q.put((idx, s_char, e_char, wav_path, dur), timeout=0.1)
-                            break
-                        except queue.Full:
-                            continue
+                worker.ensure_started()
+                if stop_ev.is_set() or seq != self._run_seq:
+                    return
+                if worker.stream_supported:
+                    self._run_persistent_stream(seq, stop_ev, status, worker, sentences, start_idx, voice, speed, pause_ms)
+                else:
+                    self._run_wav_fallback(seq, stop_ev, status, worker, sentences, start_idx, voice, speed)
             except Exception as exc:
                 if not stop_ev.is_set() and seq == self._run_seq:
                     if self.on_error:
                         self.on_error(str(exc))
                     self._emit_state("stopped", "Read Aloud - error")
-            finally:
-                try:
-                    audio_q.put(None, timeout=0.2)
-                except queue.Full:
-                    pass
+
+        self._synth_thread = threading.Thread(target=_launch_runner, daemon=True)
+        self._synth_thread.start()
+
+    def _run_persistent_stream(
+        self,
+        seq: int,
+        stop_ev: threading.Event,
+        status: AddonStatus,
+        worker: ReadAloudWorkerClient,
+        sentences: list[tuple[int, int, str]],
+        start_idx: int,
+        voice: str,
+        speed: float,
+        pause_ms: int,
+    ) -> None:
+        """Feed sentences into the worker's gapless PortAudio stream with 2-sentence initial prebuffer."""
+        ph = self._get_phonemizer(status, self._is_british_voice(voice))
+        remaining = len(sentences) - start_idx
+        prebuf = 2 if remaining >= 2 else 1
+        worker.stream_start(seq, pause_ms=pause_ms, prebuffer_segments=prebuf)
+        for idx in range(start_idx, len(sentences)):
+            if stop_ev.is_set() or seq != self._run_seq:
+                return
+            # Throttle phonemizer feeder so it stays up to ~16 sentences ahead of playback
+            while (idx - self._cur_idx) > 16 and not stop_ev.is_set() and seq == self._run_seq:
+                time.sleep(0.08)
+            if stop_ev.is_set() or seq != self._run_seq:
+                return
+            _s_char, _e_char, s_text = sentences[idx]
+            phonemes = ph.phonemize(s_text)
+            if not phonemes:
+                continue
+            worker.stream_enqueue(seq, idx, phonemes, voice, speed)
+        if not stop_ev.is_set() and seq == self._run_seq:
+            worker.stream_end(seq)
+
+    def _run_wav_fallback(
+        self,
+        seq: int,
+        stop_ev: threading.Event,
+        status: AddonStatus,
+        worker: ReadAloudWorkerClient,
+        sentences: list[tuple[int, int, str]],
+        start_idx: int,
+        voice: str,
+        speed: float,
+    ) -> None:
+        """Fallback WAV-queue playback when PortAudio/sounddevice is unavailable (12-sentence buffer)."""
+        audio_q: queue.Queue[tuple[int, int, int, str, float] | None] = queue.Queue(maxsize=12)
 
         def _play_loop() -> None:
             total = len(sentences)
-            completed_all = False
-            while not stop_ev.is_set() and seq == self._run_seq:
+            # Prebuffer up to 2 sentences before starting playback
+            pending: list[tuple[int, int, int, str, float]] = []
+            eof = False
+            target_pre = 2 if (total - start_idx) >= 2 else 1
+            while not stop_ev.is_set() and seq == self._run_seq and len(pending) < target_pre and not eof:
                 try:
                     item = audio_q.get(timeout=0.1)
                 except queue.Empty:
                     continue
                 if item is None:
+                    eof = True
+                else:
+                    pending.append(item)
+
+            completed_all = False
+            while not stop_ev.is_set() and seq == self._run_seq:
+                if pending:
+                    item = pending.pop(0)
+                elif eof:
                     completed_all = True
                     break
+                else:
+                    try:
+                        item = audio_q.get_nowait()
+                    except queue.Empty:
+                        self._emit_state("playing", "Read Aloud - buffering next sentence...")
+                        item = None
+                        while not stop_ev.is_set() and seq == self._run_seq:
+                            try:
+                                item = audio_q.get(timeout=0.1)
+                                break
+                            except queue.Empty:
+                                continue
+                    if stop_ev.is_set() or seq != self._run_seq:
+                        break
+                    if item is None:
+                        completed_all = True
+                        break
                 idx, s_char, e_char, wav_path, dur = item
                 if stop_ev.is_set() or seq != self._run_seq:
                     break
@@ -915,7 +1128,6 @@ class ReadAloudSession:
                         os.remove(wav_path)
                     except OSError:
                         pass
-                # Configurable inter-sentence pause (interruptible immediately on stop/pause)
                 pause_sec = max(0, int(self._sentence_pause_ms)) / 1000.0
                 if pause_sec > 0.0 and idx < total - 1 and not stop_ev.is_set() and seq == self._run_seq:
                     pause_end = time.monotonic() + pause_sec
@@ -926,10 +1138,33 @@ class ReadAloudSession:
             if completed_all and not stop_ev.is_set() and seq == self._run_seq:
                 self._emit_state("stopped", "Read Aloud - finished")
 
-        self._synth_thread = threading.Thread(target=_synth_loop, daemon=True)
         self._play_thread = threading.Thread(target=_play_loop, daemon=True)
-        self._synth_thread.start()
         self._play_thread.start()
+
+        try:
+            ph = self._get_phonemizer(status, self._is_british_voice(voice))
+            for idx in range(start_idx, len(sentences)):
+                if stop_ev.is_set() or seq != self._run_seq:
+                    break
+                s_char, e_char, s_text = sentences[idx]
+                phonemes = ph.phonemize(s_text)
+                if not phonemes:
+                    continue
+                wav_path = os.path.join(self._wav_dir, f"seg_{seq}_{idx}.wav")
+                dur = worker.synthesize(phonemes, voice, speed, wav_path)
+                if stop_ev.is_set() or seq != self._run_seq:
+                    break
+                while not stop_ev.is_set() and seq == self._run_seq:
+                    try:
+                        audio_q.put((idx, s_char, e_char, wav_path, dur), timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
+        finally:
+            try:
+                audio_q.put(None, timeout=0.2)
+            except queue.Full:
+                pass
 
     def shutdown(self) -> None:
         self.stop(silent=True)

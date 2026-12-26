@@ -61,7 +61,7 @@ class ReadAloudMixin:
 
     def _selected_tts_pause_ms(self) -> int:
         try:
-            return max(0, min(600, int(self._tts_pause_ms_var.get())))
+            return max(0, min(1000, int(self._tts_pause_ms_var.get())))
         except Exception:
             return 120
 
@@ -75,7 +75,7 @@ class ReadAloudMixin:
             self._tts_speed_var.set(round(max(0.75, min(1.75, float(spd))), 2))
         pms = data.get("tts_sentence_pause_ms")
         if isinstance(pms, (int, float)):
-            self._tts_pause_ms_var.set(max(0, min(600, int(pms))))
+            self._tts_pause_ms_var.set(max(0, min(1000, int(pms))))
 
     def _ensure_tts_session(self) -> ReadAloudSession:
         if self._tts_session is None:
@@ -459,12 +459,12 @@ class ReadAloudMixin:
             pause_lbl.config(text=_format_pause(ms))
             self._on_tts_settings_changed(restart_audio=False)
 
-        pause_scale = ttk.Scale(sec_pause, from_=0, to=600, variable=self._tts_pause_ms_var, command=_on_pause_slide, length=320)
+        pause_scale = ttk.Scale(sec_pause, from_=0, to=1000, variable=self._tts_pause_ms_var, command=_on_pause_slide, length=340)
         pause_scale.pack(fill=tk.X, pady=(4, 4))
 
         p_preset_row = tk.Frame(sec_pause, bg=pal["bg_surface"])
         p_preset_row.pack(fill=tk.X)
-        for p_ms, p_txt in ((0, "None (0ms)"), (60, "Short (60ms)"), (120, "Default (120ms)"), (250, "Long (250ms)")):
+        for p_ms, p_txt in ((0, "0ms"), (60, "60ms"), (120, "120ms"), (300, "300ms"), (600, "600ms"), (1000, "1.0s")):
             def _pick_p(m: int = p_ms) -> None:
                 self._tts_pause_ms_var.set(m)
                 pause_lbl.config(text=_format_pause(m))

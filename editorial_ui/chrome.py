@@ -2627,21 +2627,196 @@ class ChromeMixin:
 
         return commit or None, tag or None
 
-    def show_about_dialog(self) -> None:
-        commit, tag = self._get_git_metadata()
-        git_lines = ""
-        if commit:
-            git_lines += f"\nGit commit: {commit}"
-        if tag:
-            git_lines += f"\nGit tag: {tag}"
+    def _read_bundled_license_file(self, filename: str) -> str:
+        """Locate and read a bundled license text file (LICENSE or THIRD_PARTY_LICENSES.txt)."""
+        candidates: list[str] = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(os.path.join(meipass, filename))
+        if getattr(sys, "frozen", False):
+            candidates.append(os.path.join(os.path.dirname(sys.executable), filename))
+        candidates.append(os.path.join(_SCRIPT_DIR, filename))
+        for path in candidates:
+            try:
+                if os.path.isfile(path):
+                    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                        return fh.read()
+            except OSError:
+                continue
+        return f"{filename} not found in this installation."
 
-        messagebox.showinfo(
-            f"About {APP_NAME}",
-            f"{APP_NAME} {APP_VERSION}\n"
-            f"Created by {COMPANY_NAME}\n\n"
-            f"Creator: {CREATOR_NAME}\n"
-            f"Contact: {SUPPORT_EMAIL}{git_lines}",
+    def _show_license_text_dialog(self, title: str, filename: str, parent: tk.Misc | None = None) -> tk.Toplevel:
+        """Open a clean, scrollable read-only viewer for LICENSE or THIRD_PARTY_LICENSES.txt."""
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else THEMES["dark"]
+        dlg = tk.Toplevel(parent or self.root)
+        dlg.withdraw()
+        dlg.title(title)
+        dlg.configure(bg=pal["bg_surface"])
+        dlg.transient(parent or self.root)
+        dlg.geometry("760x540")
+        dlg.minsize(520, 360)
+
+        wrap = tk.Frame(dlg, bg=pal["bg_surface"], padx=14, pady=12)
+        wrap.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            wrap,
+            text=title,
+            bg=pal["bg_surface"],
+            fg=pal["accent"],
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        box_frame = tk.Frame(wrap, bg=pal["bg_overlay"], bd=1, relief="flat")
+        box_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+        scroll = ttk.Scrollbar(box_frame, orient=tk.VERTICAL)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        txt = tk.Text(
+            box_frame,
+            bg=pal["bg"],
+            fg=pal["text"],
+            font=("Consolas", 9),
+            wrap=tk.WORD,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=8,
+            yscrollcommand=scroll.set,
         )
+        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.config(command=txt.yview)
+        txt.insert("1.0", self._read_bundled_license_file(filename))
+        txt.config(state="disabled")
+
+        tk.Button(
+            wrap,
+            text="Close",
+            command=dlg.destroy,
+            bg=pal["bg_overlay"],
+            fg=pal["text"],
+            activebackground=pal["accent"],
+            activeforeground=pal["bg"],
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="e")
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._center_popup(dlg)
+        return dlg
+
+    def show_about_dialog(self) -> tk.Toplevel:
+        pal = self._theme_manager.palette if hasattr(self, "_theme_manager") else THEMES["dark"]
+        commit, tag = self._get_git_metadata()
+        meta_lines = [
+            f"Created by {COMPANY_NAME}",
+            f"Creator: {CREATOR_NAME}",
+            f"Contact: {SUPPORT_EMAIL}",
+        ]
+        if commit:
+            meta_lines.append(f"Git commit: {commit}")
+        if tag:
+            meta_lines.append(f"Git tag: {tag}")
+
+        dlg = tk.Toplevel(self.root)
+        dlg.withdraw()
+        dlg.title(f"About {APP_NAME}")
+        dlg.configure(bg=pal["bg_surface"])
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+
+        wrap = tk.Frame(dlg, bg=pal["bg_surface"], padx=20, pady=16)
+        wrap.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            wrap,
+            text=f"{APP_NAME} {APP_VERSION}",
+            bg=pal["bg_surface"],
+            fg=pal["accent"],
+            font=("Segoe UI", 14, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        tk.Label(
+            wrap,
+            text="\n".join(meta_lines),
+            bg=pal["bg_surface"],
+            fg=pal["text"],
+            font=("Segoe UI", 9),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 12))
+
+        tk.Label(
+            wrap,
+            text=(
+                "Copyright \u00a9 2026 John Bowden / Foolish Designs. All rights reserved.\n\n"
+                "Scrivener is a registered trademark of Literature & Latte Ltd. "
+                "Microsoft Word is a trademark of Microsoft Corporation. "
+                "Editorial is an independent product and is not affiliated with, "
+                "endorsed by, or sponsored by Literature & Latte Ltd. or Microsoft Corporation."
+            ),
+            bg=pal["bg_surface"],
+            fg=pal["text_subtle"],
+            font=("Segoe UI", 8),
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=440,
+        ).pack(fill=tk.X, pady=(0, 14))
+
+        btn_row = tk.Frame(wrap, bg=pal["bg_surface"])
+        btn_row.pack(fill=tk.X)
+        bkw: dict[str, Any] = dict(
+            bg=pal["bg_overlay"],
+            fg=pal["text"],
+            activebackground=pal["accent"],
+            activeforeground=pal["bg"],
+            relief="flat",
+            bd=0,
+            padx=11,
+            pady=5,
+            cursor="hand2",
+            font=("Segoe UI", 9),
+        )
+        tk.Button(
+            btn_row,
+            text="License & Terms\u2026",
+            command=lambda: self._show_license_text_dialog(f"{APP_NAME} License & Terms", "LICENSE", parent=dlg),
+            **bkw,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(
+            btn_row,
+            text="Third-Party Licenses\u2026",
+            command=lambda: self._show_license_text_dialog(
+                f"{APP_NAME} — Third-Party Licenses", "THIRD_PARTY_LICENSES.txt", parent=dlg
+            ),
+            **bkw,
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            btn_row,
+            text="Close",
+            command=dlg.destroy,
+            bg=pal["accent"],
+            fg=pal["bg"],
+            activebackground=pal["bg_overlay"],
+            activeforeground=pal["text"],
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side=tk.RIGHT)
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        self._center_popup(dlg)
+        return dlg
 
     # -------------------------------------------------------- event handlers
 

@@ -23,6 +23,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\release
 OutputBaseFilename=Editorial-Setup-{#MyAppVersion}
+LicenseFile=..\LICENSE
 SetupIconFile=..\assets\editorial.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma
@@ -48,6 +49,8 @@ Source: "..\dist\dictionary.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\cliches.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\redundancies.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\word_confusions.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\THIRD_PARTY_LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\help\*"; DestDir: "{app}\help"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

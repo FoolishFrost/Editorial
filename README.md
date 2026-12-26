@@ -77,4 +77,5 @@ Editorial keeps the writing experience focused on fiction work while letting you
 
 ## Source & License
 - Repository: https://github.com/FoolishFrost/Editorial
-- License: Proprietary / All Rights Reserved (free for personal and commercial writing/editing use — see [LICENSE](LICENSE))
+- License: Proprietary / All Rights Reserved — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) (zero GPLv3 runtime dependencies)
+- Trademarks: Scrivener is a registered trademark of Literature & Latte Ltd. Microsoft Word is a trademark of Microsoft Corporation. Editorial is an independent product and is not affiliated with, endorsed by, or sponsored by Literature & Latte Ltd. or Microsoft Corporation.

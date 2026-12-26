@@ -1,25 +1,42 @@
-Editorial — Proprietary License (All Rights Reserved)
+Editorial — Proprietary Software License & End-User Terms (All Rights Reserved)
 
 Copyright (c) 2026 John Bowden / Foolish Designs. All rights reserved.
 
-PERMITTED USE
-You may download, install, and use the compiled Editorial application free of
-charge for personal and commercial writing, editing, and manuscript revision
-(including freelance and professional editorial work).
+GRANT OF LICENSE
+Subject to your valid purchase, license grant, or authorized evaluation of
+Editorial, Foolish Designs grants you a non-exclusive, non-transferable license
+to install and use the compiled Editorial application for personal and
+commercial writing, editing, and manuscript revision (including freelance and
+professional editorial work).
 
 RESTRICTIONS
-All source code, assets, icons, and documentation in this repository are
-proprietary and copyright John Bowden / Foolish Designs. Except as expressly
-permitted above, you may not copy, modify, redistribute, sublicense, sell, or
-create derivative works from the source code or binaries without prior written
-permission from the copyright holder.
+All source code, assets, icons, wordmark artwork, and documentation for
+Editorial are proprietary and copyright John Bowden / Foolish Designs. Except
+as expressly permitted above, you may not copy, modify, decompile, reverse
+engineer, redistribute, sublicense, rent, sell, or create derivative works from
+the Editorial source code or compiled binaries without prior written permission
+from the copyright holder.
 
-DISCLAIMER
-THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
-FROM THE USE OF THIS SOFTWARE.
+THIRD-PARTY OPEN-SOURCE COMPONENTS
+Editorial bundles permissive third-party open-source libraries, models, and
+lexicons (MIT, BSD, Apache-2.0, MPL-2.0, ISC, and PSF-2.0; zero GPLv3 runtime
+components). Their copyright notices and full license texts are provided in
+THIRD_PARTY_LICENSES.txt alongside this application and inside Help -> About
+Editorial -> Third-Party Licenses.
+
+TRADEMARKS
+Scrivener is a registered trademark of Literature & Latte Ltd. Microsoft Word
+is a trademark of Microsoft Corporation. Editorial is an independent product
+and is not affiliated with, endorsed by, or sponsored by Literature & Latte
+Ltd. or Microsoft Corporation.
+
+DATA SAFETY & DISCLAIMER
+Always maintain independent backups of your original manuscripts and Scrivener
+projects. THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, DATA LOSS,
+OR OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
 
 CONTACT
 John Bowden — johnbowden@foolishdesigns.com

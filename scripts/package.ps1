@@ -12,7 +12,7 @@ if (-not (Test-Path $venvActivate)) {
 }
 
 & $venvActivate
-pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --add-data "assets\editorial_wordmark_dark.png;assets" --add-data "assets\editorial_wordmark_light.png;assets" --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
+pyinstaller --noconfirm --clean --onefile --windowed --name Editorial --icon assets\editorial.ico --add-data "assets\editorial.ico;assets" --add-data "assets\editorial_icon.png;assets" --add-data "assets\editorial_wordmark_dark.png;assets" --add-data "assets\editorial_wordmark_light.png;assets" --add-data "LICENSE;." --add-data "THIRD_PARTY_LICENSES.txt;." --collect-all en_core_web_sm --collect-all pyspellchecker --collect-all docx --hidden-import regex._regex editorial.py
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed with exit code $LASTEXITCODE (close any running Editorial.exe first)."
 }
@@ -30,10 +30,12 @@ if (-not (Test-Path $distDict)) {
     Write-Warning "Could not extract dictionary.json from spellchecker"
 }
 
-# Copy cliches.txt, redundancies.txt, word_confusions.json, and help/ directory to dist/
+# Copy cliches.txt, redundancies.txt, word_confusions.json, license files, and help/ directory to dist/
 Copy-Item -Path (Join-Path $repo "cliches.txt") -Destination (Join-Path $repo "dist\cliches.txt") -Force
 Copy-Item -Path (Join-Path $repo "redundancies.txt") -Destination (Join-Path $repo "dist\redundancies.txt") -Force
 Copy-Item -Path (Join-Path $repo "word_confusions.json") -Destination (Join-Path $repo "dist\word_confusions.json") -Force
+Copy-Item -Path (Join-Path $repo "LICENSE") -Destination (Join-Path $repo "dist\LICENSE") -Force
+Copy-Item -Path (Join-Path $repo "THIRD_PARTY_LICENSES.txt") -Destination (Join-Path $repo "dist\THIRD_PARTY_LICENSES.txt") -Force
 if (Test-Path (Join-Path $repo "dist\help")) {
     Remove-Item -Path (Join-Path $repo "dist\help") -Recurse -Force
 }
@@ -67,6 +69,12 @@ if (Test-Path $distRedundancies) {
 $distConfusions = Join-Path $repo "dist\word_confusions.json"
 if (Test-Path $distConfusions) {
     Copy-Item -Path $distConfusions -Destination (Join-Path $portableStage "word_confusions.json") -Force
+}
+foreach ($licFile in @("LICENSE", "THIRD_PARTY_LICENSES.txt")) {
+    $srcLic = Join-Path $repo $licFile
+    if (Test-Path $srcLic) {
+        Copy-Item -Path $srcLic -Destination (Join-Path $portableStage $licFile) -Force
+    }
 }
 if (Test-Path (Join-Path $portableStage "help")) {
     Remove-Item -Path (Join-Path $portableStage "help") -Recurse -Force

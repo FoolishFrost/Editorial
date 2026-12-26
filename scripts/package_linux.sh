@@ -22,6 +22,8 @@ python3 -m PyInstaller \
   --add-data "cliches.txt:." \
   --add-data "redundancies.txt:." \
   --add-data "word_confusions.json:." \
+  --add-data "LICENSE:." \
+  --add-data "THIRD_PARTY_LICENSES.txt:." \
   --add-data "${SPACY_MODEL_DIR}:en_core_web_sm" \
   --add-data "${SPELL_RES_DIR}:spellchecker/resources" \
   --collect-all docx \
@@ -29,7 +31,7 @@ python3 -m PyInstaller \
   --hidden-import regex._regex \
   editorial.py
 
-cp -f cliches.txt redundancies.txt word_confusions.json dist/Editorial/
+cp -f cliches.txt redundancies.txt word_confusions.json LICENSE THIRD_PARTY_LICENSES.txt dist/Editorial/
 
 ARCHIVE="release/Editorial-${VERSION}-linux-x86_64.tar.gz"
 tar -C dist -czf "$ARCHIVE" Editorial

@@ -158,7 +158,10 @@ def main() -> int:
     if not args.skip_worker_build:
         _compile_worker(args.python, os.path.join(args.cache_dir, "build"), stage_root)
 
-    # 4. Write manifest.json
+    # 4. Write manifest.json & bundle third-party licenses (Apache-2.0 / MIT)
+    lic_src = os.path.join(REPO_ROOT, "THIRD_PARTY_LICENSES.txt")
+    if os.path.isfile(lic_src):
+        shutil.copy2(lic_src, os.path.join(stage_root, "THIRD_PARTY_LICENSES.txt"))
     manifest = {
         "name": "Editorial Read-Aloud Add-On",
         "version": args.version,

@@ -15,10 +15,10 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 </p>
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/Editorial-Setup-2.2.1.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/Editorial-2.2.1-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.2.1
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.2.2/Editorial-Setup-2.2.2.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.2/Editorial-2.2.2-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.2/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.2.2
 
 ## Screenshots
 ![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)

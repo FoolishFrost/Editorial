@@ -4,6 +4,23 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.2.2
+
+### Simple Change Notes
+* **Instant Sentence Highlight Tracking During Read Aloud:** Fixed a bug where the spoken-sentence underline trailed half a sentence behind the voice on long manuscripts. Highlighting and vertical centering now paint in ~3 ms instead of scanning the entire book on every sentence (~200× faster on 85k+ word novels).
+* **Tight Audio-to-Highlight Synchronization:** Tuned the optional Read-Aloud worker's PortAudio stream to low latency (`~120 ms` vs `200 ms`) and synchronized sentence highlight transitions with the audio output buffer so the underline switches right as each new sentence hits your speakers—never lagging behind and never jumping early.
+
+### Fixes & Technical Details
+* **O(1) Highlighting & Pixel Centering (`editorial_ui/read_aloud_bar.py`):**
+  * Replaced three full-document `text.count("1.0", ..., "displaylines")` calls per sentence with O(1) viewport-local `dlineinfo()` + `yview_scroll(delta_px, "pixels")` centering (falling back to `see()` + `update_idletasks()` only for off-screen jumps).
+  * Cached `line_starts` and embedded pill column maps once per Play session and cleared only the previous sentence's tag range instead of scanning `1.0..end`.
+  * Added monotonic `_tts_highlight_seq` cancellation so pending highlight timers never paint after Pause, Stop, or Step.
+* **Low-Latency DAC Sync (`tts_worker.py`, `tts_addon_manager.py`, `tests/test_read_aloud_addon.py`):**
+  * Opened `sounddevice.OutputStream` with `latency="low"` and emitted hardware buffer `delay_ms` on subsequent sentence transitions (`0 ms` on the initial sentence for instant Play response).
+  * Added regression tests forbidding O(N) `displaylines` scans during Read-Aloud highlighting and verifying stale-timer cancellation.
+
+---
+
 ## Release Notes — Editorial v2.2.1
 
 ### Simple Change Notes

@@ -1768,13 +1768,24 @@ class ModeRunnerMixin:
 
     def _clear_echo_highlights(self) -> None:
         self.text.tag_remove("echo_hit", "1.0", tk.END)
+        self.text.tag_remove("echo_hit_warn", "1.0", tk.END)
+        self.text.tag_remove("echo_hit_severe", "1.0", tk.END)
         self.text.tag_remove("echo_focus", "1.0", tk.END)
         self.text.tag_remove("echo_focus_cursor", "1.0", tk.END)
         self._echo_hits = []
         self._echo_hit_fracs = []
+        self._echo_warn_fracs = []
+        self._echo_severe_fracs = []
         self._echo_groups = {}
         self._echo_token_hits = []
         self._echo_token_starts = []
+        self._echo_span_severity = {}
+        self._echo_span_nearest_gap = {}
+        self._echo_sentence_start_runs = []
+        self._echo_sentence_start_map = {}
+        self._echo_focus_entries = []
+        self._echo_focus_starts = []
+        self._echo_counts = {"mild": 0, "warn": 0, "severe": 0, "sentence_start_runs": 0}
         self._echo_focus_word = ""
         if self._echo_focus_refresh_job is not None:
             try:
@@ -2066,26 +2077,91 @@ class ModeRunnerMixin:
             word_counts = dict(result.get("word_counts", {}))
             token_hits = list(result.get("token_hits", []))
             groups = dict(result.get("groups", {}))
+            sev_ranges = dict(result.get("severity_ranges", {}))
+            mild_ranges = list(sev_ranges.get("mild", []))
+            warn_ranges = list(sev_ranges.get("warn", []))
+            severe_ranges = list(sev_ranges.get("severe", []))
+            span_severity = dict(result.get("span_severity", {}))
+            span_nearest_gap = dict(result.get("span_nearest_gap", {}))
+            ss_runs = list(result.get("sentence_start_runs", []))
+            counts = dict(result.get("counts", {}))
+
             self._echo_hits = ranges
             self._echo_hit_fracs = []
+            self._echo_warn_fracs = []
+            self._echo_severe_fracs = []
             self._echo_token_hits = token_hits
             self._echo_groups = groups
             self._echo_token_starts = [start for _word, start, _end, _token_idx in token_hits]
+            self._echo_span_severity = span_severity
+            self._echo_span_nearest_gap = span_nearest_gap
+            self._echo_sentence_start_runs = ss_runs
+            self._echo_counts = counts
+
+            ss_map: dict[tuple[int, int], int] = {}
+            for r_idx, run in enumerate(ss_runs):
+                for sp in run.get("spans", []):
+                    ss_map[sp] = r_idx
+            self._echo_sentence_start_map = ss_map
+
+            # Unified focus lookup covering both proximity word echoes and 3+ consecutive sentence starts
+            tok_by_span: dict[tuple[int, int], tuple[str, int]] = {
+                (s, e): (w, tidx) for w, s, e, tidx in token_hits
+            }
+            focus_entries: list[tuple[int, int, str, int, int]] = []
+            for s, e in ranges:
+                tok_info = tok_by_span.get((s, e))
+                run_idx = ss_map.get((s, e), -1)
+                if tok_info is not None:
+                    w, tidx = tok_info
+                elif run_idx >= 0:
+                    w = str(ss_runs[run_idx].get("word", ""))
+                    tidx = -1
+                else:
+                    w, tidx = "", -1
+                focus_entries.append((s, e, w, tidx, run_idx))
+            self._echo_focus_entries = focus_entries
+            self._echo_focus_starts = [entry[0] for entry in focus_entries]
+
+            def _format_echo_summary() -> str:
+                if not ranges:
+                    return "Echo radar - no nearby repeats with current sensitivity"
+                n_sev = int(counts.get("severe", len(severe_ranges)))
+                n_warn = int(counts.get("warn", len(warn_ranges)))
+                n_mild = int(counts.get("mild", len(mild_ranges)))
+                n_runs = int(counts.get("sentence_start_runs", len(ss_runs)))
+                parts: list[str] = []
+                if n_sev:
+                    parts.append(f"{n_sev} severe")
+                if n_warn:
+                    parts.append(f"{n_warn} tight")
+                if n_mild:
+                    parts.append(f"{n_mild} mild")
+                tier_str = ", ".join(parts) if parts else f"{len(ranges)} hit(s)"
+                extra = f"; {n_runs} sentence-start run(s)" if n_runs else ""
+                return f"Echo radar - {len(ranges)} hit(s) ({tier_str}{extra})"
 
             def wrapped_done() -> None:
                 self._refresh_echo_focus_highlights(force=True)
-                if word_counts:
-                    done(
-                        f"Echo radar - tracking {len(ranges)} local echo hit(s) "
-                        f"across {len(word_counts)} word(s)"
-                    )
-                else:
-                    done("Echo radar - no nearby repeats with current sensitivity")
+                done(_format_echo_summary())
 
                 def finish_fracs(fracs: list[float]) -> None:
                     if run_id != self._mode_wrapper_run_seq:
                         return
-                    self._echo_hit_fracs = fracs
+                    mild_f: list[float] = []
+                    warn_f: list[float] = []
+                    sev_f: list[float] = []
+                    for sp, fr in zip(ranges, fracs):
+                        sev = span_severity.get(sp, "mild")
+                        if sev == "severe":
+                            sev_f.append(fr)
+                        elif sev == "warn":
+                            warn_f.append(fr)
+                        else:
+                            mild_f.append(fr)
+                    self._echo_hit_fracs = mild_f
+                    self._echo_warn_fracs = warn_f
+                    self._echo_severe_fracs = sev_f
                     if self._density_visible:
                         self._request_density_redraw()
 
@@ -2094,7 +2170,13 @@ class ModeRunnerMixin:
                     lambda: self._build_displayline_midpoint_fracs_async(run_id, ranges, finish_fracs, on_progress=finish_fracs),
                 )
 
-            self._apply_tag_ranges_progressive(run_id, "Echo", ranges, "echo_hit", wrapped_done)
+            def apply_severe() -> None:
+                self._apply_tag_ranges_progressive(run_id, "Echo", severe_ranges, "echo_hit_severe", wrapped_done)
+
+            def apply_warn() -> None:
+                self._apply_tag_ranges_progressive(run_id, "Echo", warn_ranges, "echo_hit_warn", apply_severe)
+
+            self._apply_tag_ranges_progressive(run_id, "Echo", mild_ranges, "echo_hit", apply_warn)
 
         self._echo_update_needed = False
         self._hide_filter_refresh_button()
@@ -2125,53 +2207,90 @@ class ModeRunnerMixin:
         self.text.tag_remove("echo_focus", "1.0", tk.END)
         self.text.tag_remove("echo_focus_cursor", "1.0", tk.END)
 
-        if not self._echo_token_hits:
+        focus_entries = getattr(self, "_echo_focus_entries", [])
+        focus_starts = getattr(self, "_echo_focus_starts", [])
+        if not focus_entries:
             return
 
         try:
-            caret = int(self.text.count("1.0", "insert", "chars")[0])
+            # text.get("1.0", "insert") omits embedded pill widgets, matching content char offsets
+            caret = len(self.text.get("1.0", "insert"))
         except Exception:
             caret = 0
 
-        idx = bisect.bisect_right(self._echo_token_starts, caret) - 1
+        idx = bisect.bisect_right(focus_starts, caret) - 1
         candidate_indexes = [idx, idx + 1]
-        active_token: tuple[str, int, int, int] | None = None
+        active_entry: tuple[int, int, str, int, int] | None = None
         for cand in candidate_indexes:
-            if cand < 0 or cand >= len(self._echo_token_hits):
+            if cand < 0 or cand >= len(focus_entries):
                 continue
-            word, start, end, token_idx = self._echo_token_hits[cand]
+            start, end, word, token_idx, run_idx = focus_entries[cand]
             if start - 1 <= caret <= end + 1:
-                active_token = (word, start, end, token_idx)
+                active_entry = (start, end, word, token_idx, run_idx)
                 break
 
-        if active_token is None:
+        if active_entry is None:
             if force:
                 self._lbl_filter.config(
-                    text=f"Echo radar - tracking {len(self._echo_hits)} local hit(s); place cursor on a highlighted word"
+                    text=f"Echo radar - tracking {len(self._echo_hits)} hit(s); place cursor on a highlighted word"
                 )
             return
 
-        word, start, end, token_idx = active_token
+        start, end, word, token_idx, run_idx = active_entry
         self._echo_focus_word = word
 
-        candidates = self._echo_groups.get(word, [])
         window = self._echo_focus_window_words
-        nearby: list[tuple[int, int]] = []
-        for ws, we, widx in candidates:
-            if abs(widx - token_idx) <= window:
-                nearby.append((ws, we))
+        nearby_set: set[tuple[int, int]] = set()
+        prox_count = 0
+        if token_idx >= 0 and word:
+            candidates = self._echo_groups.get(word, [])
+            for ws, we, widx in candidates:
+                if abs(widx - token_idx) <= window:
+                    nearby_set.add((ws, we))
+                    prox_count += 1
 
-        for ws, we in nearby:
-            self.text.tag_add("echo_focus", f"1.0 + {ws}c", f"1.0 + {we}c")
-        self.text.tag_remove("echo_focus", f"1.0 + {start}c", f"1.0 + {end}c")
-        self.text.tag_add("echo_focus_cursor", f"1.0 + {start}c", f"1.0 + {end}c")
+        ss_count = 0
+        if run_idx >= 0 and run_idx < len(self._echo_sentence_start_runs):
+            run_spans = list(self._echo_sentence_start_runs[run_idx].get("spans", []))
+            ss_count = len(run_spans)
+            for ws, we in run_spans:
+                nearby_set.add((ws, we))
 
-        self._lbl_filter.config(
-            text=(
-                f"Echo radar - \"{word}\" nearby echoes: {len(nearby)} "
-                f"(window {window} words)"
+        line_starts = self._build_line_starts(self.text.get("1.0", "end-1c"))
+        pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
+        for ws, we in sorted(nearby_set):
+            if ws == start and we == end:
+                continue
+            s_idx = self._offset_to_tk_index(ws, line_starts, pill_map)
+            e_idx = self._offset_to_tk_index(we, line_starts, pill_map)
+            self.text.tag_add("echo_focus", s_idx, e_idx)
+
+        c_start = self._offset_to_tk_index(start, line_starts, pill_map)
+        c_end = self._offset_to_tk_index(end, line_starts, pill_map)
+        self.text.tag_add("echo_focus_cursor", c_start, c_end)
+
+        sev = self._echo_span_severity.get((start, end), "mild")
+        sev_label = {"severe": "Severe", "warn": "Tight", "mild": "Mild"}.get(sev, "Mild")
+        nearest_gap = self._echo_span_nearest_gap.get((start, end))
+        if ss_count >= 3 and prox_count >= 2:
+            self._lbl_filter.config(
+                text=(
+                    f"Echo radar - \"{word}\" [{sev_label}]: "
+                    f"{ss_count} consecutive sentence starts + {prox_count} nearby echoes (window {window})"
+                )
             )
-        )
+        elif ss_count >= 3:
+            self._lbl_filter.config(
+                text=f"Echo radar - \"{word}\" [{sev_label}]: {ss_count} consecutive sentence starts"
+            )
+        else:
+            gap_note = f", nearest: {nearest_gap}w" if nearest_gap is not None else ""
+            self._lbl_filter.config(
+                text=(
+                    f"Echo radar - \"{word}\" [{sev_label}]: {prox_count} nearby echoes "
+                    f"(window {window}w{gap_note})"
+                )
+            )
 
     def select_all(self) -> None:
         self.text.tag_add(tk.SEL, "1.0", tk.END)

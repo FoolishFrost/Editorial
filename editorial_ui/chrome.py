@@ -1193,20 +1193,32 @@ class ChromeMixin:
         )
         self.text.tag_configure(
             "echo_hit",
-            background="#3b4f6f",
-            foreground="#eef6ff",
+            background=BLUE_BG,
+            foreground=BLUE_FG,
+            underline=0,
+        )
+        self.text.tag_configure(
+            "echo_hit_warn",
+            background=ORANGE_BG,
+            foreground=ORANGE_FG,
+            underline=0,
+        )
+        self.text.tag_configure(
+            "echo_hit_severe",
+            background=RED_BG,
+            foreground=RED_FG,
             underline=0,
         )
         self.text.tag_configure(
             "echo_focus",
-            background="#35567f",
-            foreground="#e6f3ff",
+            background=PURPLE_BG,
+            foreground=PURPLE_FG,
             underline=1,
         )
         self.text.tag_configure(
             "echo_focus_cursor",
-            background="#4d79ad",
-            foreground="#ffffff",
+            background=ACCENT,
+            foreground=BG,
             underline=1,
         )
         self.text.tag_configure(
@@ -1769,8 +1781,10 @@ class ChromeMixin:
                 "punct_loud": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
                 "dialogue_tag": dict(foreground=pal["orange_fg"], background=pal["orange_bg"]),
                 "emotion_hit": dict(foreground=pal["red_fg"], background=pal["red_bg"]),
-                "echo_hit": dict(foreground=pal["blue_fg"], background=pal["blue_bg"]),
-                "echo_focus": dict(foreground=pal["blue_fg"], background=pal["blue_bg"], underline=1),
+                "echo_hit": dict(foreground=pal["blue_fg"], background=pal["blue_bg"], underline=0),
+                "echo_hit_warn": dict(foreground=pal["orange_fg"], background=pal["orange_bg"], underline=0),
+                "echo_hit_severe": dict(foreground=pal["red_fg"], background=pal["red_bg"], underline=0),
+                "echo_focus": dict(foreground=pal["purple_fg"], background=pal["purple_bg"], underline=1),
                 "echo_focus_cursor": dict(foreground=pal["bg"], background=pal["accent"], underline=1),
                 "cliche_hit": dict(foreground=pal["cliche_fg"], background=pal["cliche_bg"]),
                 "redundancy_hit": dict(foreground=pal["redundancy_fg"], background=pal["redundancy_bg"]),

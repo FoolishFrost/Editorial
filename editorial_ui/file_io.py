@@ -495,7 +495,7 @@ class FileIOMixin:
         if mode == EDITOR_MODE_EMOTION:
             return ("emotion_hit",)
         if mode == EDITOR_MODE_ECHO:
-            return ("echo_hit", "echo_focus")
+            return ("echo_hit", "echo_hit_warn", "echo_hit_severe", "echo_focus", "echo_focus_cursor")
         if mode == EDITOR_MODE_CLICHE:
             return ("cliche_hit",)
         if mode == EDITOR_MODE_REDUNDANCY:

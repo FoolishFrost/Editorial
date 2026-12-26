@@ -218,26 +218,36 @@ code {
         <p><strong>Revision Stage:</strong> Rhythm &amp; Repetition &nbsp;|&nbsp; <strong>Shortcut:</strong> <span class="shortcut">Ctrl+Shift+R</span></p>
 
         <h2>What It Looks For</h2>
-        <p>Proximity Echo Radar scans a sliding word window across your prose and flags words (and simple word stems like <em>door/doors</em> or <em>sword/swords</em>) repeated too close together. Common invisible words, contractions (<em>didn't, won't</em>), and basic tags (<em>said, asked</em>) are filtered out automatically so only noticeable echoes light up.</p>
+        <p>Proximity Echo Radar scans two kinds of repetition at once:</p>
+        <ul>
+            <li><strong>Word &amp; Stem Proximity Echoes:</strong> Scans a sliding word window across your prose and flags words (and simple word stems like <em>door/doors</em> or <em>sword/swords</em>) repeated too close together. Common invisible words, contractions (<em>didn't, won't</em>), and basic tags (<em>said, asked</em>) are filtered out automatically so only noticeable echoes light up.</li>
+            <li><strong>Consecutive Sentence-Start Echoes (3+ in a row):</strong> Flags runs of <strong>three or more consecutive sentences</strong> that open with the exact same word—including short words and pronouns like <em>He</em>, <em>She</em>, <em>The</em>, or <em>I</em>—across paragraphs (resetting at scene breaks or blank-line gaps).</li>
+        </ul>
 
         <h2>Why It Matters in Fiction</h2>
-        <p>Accidental word repetition within a paragraph or two creates a subtle verbal stutter that jars readers out of the story—especially with distinctive nouns, verbs, or adjectives.</p>
+        <p>Accidental word repetition within a paragraph or two creates a subtle verbal stutter that jars readers out of the story—especially with distinctive nouns, verbs, or adjectives. Opening three or more sentences in a row with the same word produces a mechanical cadence unless used intentionally for dramatic effect.</p>
         <div class="example-box">
-            <p><span class="ex-before">Echo:</span> She shoved the heavy oak <strong>door</strong> open, stepped through the <strong>door</strong>, and checked behind the <strong>door</strong>.</p>
+            <p><span class="ex-before">Word Echo:</span> She shoved the heavy oak <strong>door</strong> open, stepped through the <strong>door</strong>, and checked behind the <strong>door</strong>.</p>
             <p><span class="ex-after">Clean:</span> She shoved the heavy oak <strong>door</strong> open, stepped across the threshold, and checked the shadows behind it.</p>
+            <p><span class="ex-before">Sentence-Start Echo (Red):</span> <strong>He</strong> opened the latch. <strong>He</strong> peered into the dark. <strong>He</strong> took one slow step forward.</p>
+            <p><span class="ex-after">Clean:</span> <strong>He</strong> opened the latch and peered into the dark before taking one slow step forward.</p>
         </div>
 
         <h2>Reading the Highlights</h2>
         <ul>
-            <li><span class="swatch" style="background:#89b4fa;"></span><strong>Blue:</strong> Words or stems that echo another occurrence within your chosen word distance.</li>
+            <li><span class="swatch" style="background:#89b4fa;"></span><strong>Blue (Mild):</strong> Standard two-occurrence echo within your chosen Echo Range.</li>
+            <li><span class="swatch" style="background:#fab387;"></span><strong>Amber / Orange (Tight):</strong> Tightly spaced echoes (within a few content words) or three occurrences of the same word/stem in a local cluster.</li>
+            <li><span class="swatch" style="background:#f38ba8;"></span><strong>Red (Severe):</strong> Four or more occurrences in a local cluster, immediate back-to-back repeats, or <strong>three or more consecutive sentences starting with the same word</strong>.</li>
+            <li><span class="swatch" style="background:#f9e2af;"></span><strong>Yellow + Underline (Cursor Focus):</strong> Place your cursor on any highlighted echo to light up all of its nearby siblings—or every sentence opener in that consecutive run—in high-contrast yellow while showing the exact severity and spacing in the status bar.</li>
         </ul>
 
         <h2>How to Use It</h2>
         <ul>
             <li><strong>Echo Range (1–100 words, default 20):</strong> Adjust with the dampened toolbar slider or type an exact distance in the numeric spinbox. Try <code>20–30</code> for paragraph-level echoes, or <code>50–70</code> for page-level echoes.</li>
-            <li><strong>Ignore POV Names:</strong> Enabled by default so your protagonist's name isn't flagged as an echo.</li>
-            <li><strong>Ignore Dialogue:</strong> Toggle on the toolbar if characters intentionally repeat each other's words in conversation.</li>
-            <li><strong>Navigate &amp; Refresh:</strong> Step through echoes with <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span> and re-scan with <span class="shortcut">F5</span>.</li>
+            <li><strong>Stacked Heatmap:</strong> The left-gutter density heatmap mirrors all three tiers in stacked <strong>Red / Amber / Blue</strong> bars so you can click directly to severe repetition and sentence-start hotspots anywhere in a long manuscript.</li>
+            <li><strong>Ignore POV Names:</strong> Enabled by default so your protagonist's name isn't flagged as a mid-sentence word echo.</li>
+            <li><strong>Ignore Dialogue:</strong> Toggle on the toolbar if characters intentionally repeat each other's words or sentence starts in conversation.</li>
+            <li><strong>Navigate &amp; Refresh:</strong> Step through all echo tiers with <span class="shortcut">F3</span> / <span class="shortcut">Shift+F3</span> and re-scan with <span class="shortcut">F5</span>.</li>
         </ul>
         <div class="tip-box">
             <strong>When to Keep an Echo:</strong> Intentional repetition for rhetorical punch or poetic cadence (anaphora) should stay—Echo Radar simply ensures every repetition is a deliberate choice.

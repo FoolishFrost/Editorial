@@ -172,8 +172,51 @@ class IndicatorSubsystem:
                 source_fracs = self.app._emotion_hit_fracs
                 fill_color = self.colors["RED_FG"]
             elif self.app._echo_active:
-                source_fracs = self.app._echo_hit_fracs
-                fill_color = self.colors["ACCENT"]
+                # 3-tier stacked echo heatmap: Red (severe / 3+ sentence starts), Orange (tight/3x), Blue (mild)
+                sev_fracs = getattr(self.app, "_echo_severe_fracs", [])
+                warn_fracs = getattr(self.app, "_echo_warn_fracs", [])
+                mild_fracs = getattr(self.app, "_echo_hit_fracs", [])
+                sev_counts = [0 for _ in range(pages)]
+                warn_counts = [0 for _ in range(pages)]
+                mild_counts = [0 for _ in range(pages)]
+                for frac in sev_fracs:
+                    page_idx = min(pages - 1, max(0, int(frac * pages)))
+                    sev_counts[page_idx] += 1
+                for frac in warn_fracs:
+                    page_idx = min(pages - 1, max(0, int(frac * pages)))
+                    warn_counts[page_idx] += 1
+                for frac in mild_fracs:
+                    page_idx = min(pages - 1, max(0, int(frac * pages)))
+                    mild_counts[page_idx] += 1
+                totals = [sev_counts[i] + warn_counts[i] + mild_counts[i] for i in range(pages)]
+                max_total = max(totals, default=0)
+                avail_w = max(1, width - 2)
+                for i in range(pages):
+                    y1 = int((i * height) / pages)
+                    y2 = max(y1 + 1, int(((i + 1) * height) / pages))
+                    total = totals[i]
+                    if total <= 0 or max_total <= 0:
+                        continue
+                    row_w = max(1, int((total / max_total) * avail_w))
+                    sev_w = int(row_w * (sev_counts[i] / total))
+                    if sev_counts[i] > 0 and sev_w == 0:
+                        sev_w = 1
+                    warn_w = int(row_w * (warn_counts[i] / total))
+                    if warn_counts[i] > 0 and warn_w == 0:
+                        warn_w = 1
+                    # Keep total drawn width within avail_w while preserving red & amber visibility
+                    if sev_w + warn_w > row_w:
+                        row_w = min(avail_w, sev_w + warn_w)
+                    mild_w = max(0, row_w - sev_w - warn_w)
+                    x = 1
+                    if sev_w > 0:
+                        self.app._density.create_rectangle(x, y1, x + sev_w, y2, fill=self.colors["RED_FG"], outline="")
+                        x += sev_w
+                    if warn_w > 0:
+                        self.app._density.create_rectangle(x, y1, x + warn_w, y2, fill=self.colors["ORANGE_FG"], outline="")
+                        x += warn_w
+                    if mild_w > 0:
+                        self.app._density.create_rectangle(x, y1, x + mild_w, y2, fill=self.colors["ACCENT"], outline="")
             elif self.app._dialogue_tag_active:
                 source_fracs = self.app._dialogue_tag_hit_fracs
                 fill_color = self.colors["ORANGE_FG"]
@@ -315,6 +358,7 @@ class IndicatorSubsystem:
                 fill_color = self.colors["ACCENT"]
 
             if (not getattr(self.app, "_arch_active", False) and 
+                not getattr(self.app, "_echo_active", False) and
                 not getattr(self.app, "_spellcheck_active", False) and 
                 not (getattr(self.app, "_consistency_active", False) and getattr(self.app, "_consistency_focused_group", None)) and
                 getattr(self.app, "_selected_ngram", None) is None):

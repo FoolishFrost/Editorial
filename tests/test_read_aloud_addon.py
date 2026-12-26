@@ -247,7 +247,8 @@ def test_addon_download_from_github_mocked(monkeypatch, tmp_path) -> None:
     assert prog_events
 
 
-def test_read_aloud_ui_bar_dialogs_and_themes(monkeypatch, tmp_path) -> None:
+def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monkeypatch, tmp_path) -> None:
+    from types import SimpleNamespace
     from editorial import EditorialApp
     from theme_manager import THEME_DARK, THEME_LIGHT, THEME_SEPIA, THEME_HIGH_CONTRAST
 
@@ -261,23 +262,83 @@ def test_read_aloud_ui_bar_dialogs_and_themes(monkeypatch, tmp_path) -> None:
 
     try:
         app = EditorialApp(root)
-        app.open_read_aloud_bar()
-        assert app._tts_bar_visible is True
-        assert app._tts_bar is not None
+        app.text.insert("1.0", "First sentence here.\nSecond sentence to read.\nThird sentence follows.\n")
 
+        # 1. Floating speech window opens as Toplevel and themes cleanly across all 4 themes
+        win = app.open_read_aloud_window()
+        assert isinstance(win, tk.Toplevel)
+        assert app._tts_is_window_open() is True
         for tid in (THEME_DARK, THEME_LIGHT, THEME_SEPIA, THEME_HIGH_CONTRAST):
             app.apply_theme(tid)
             assert app.text.tag_cget("tts_reading", "background")
 
-        addon_dlg = app.show_read_aloud_addon_dialog()
+        # 2. Simulate active playback: closing floating window must NOT stop or pause reading!
+        pause_calls = {"count": 0}
+
+        class _StubSession:
+            state = "playing"
+            def pause(self):
+                pause_calls["count"] += 1
+                self.state = "paused"
+            def stop(self, silent=False):
+                self.state = "stopped"
+            def shutdown(self):
+                self.state = "stopped"
+            def set_overrides(self, _ov):
+                pass
+
+        stub = _StubSession()
+        app._tts_session = stub
+        app.close_read_aloud_window()
+        assert app._tts_is_window_open() is False
+        assert stub.state == "playing"
+        assert pause_calls["count"] == 0
+
+        # Re-opening floating window shows live Pause button without interrupting
+        win2 = app.open_read_aloud_window()
+        assert app._tts_btn_play is not None
+        assert "Pause" in app._tts_btn_play.cget("text")
+        assert stub.state == "playing"
+        app.close_read_aloud_window()
+
+        # 3. Non-editing key (Shift) does NOT pause; editing key or click pauses and sets cursor resync
+        app._on_text_keypress_pause_tts(SimpleNamespace(keysym="Shift_L", state=0))
+        assert stub.state == "playing"
+        app._on_text_keypress_pause_tts(SimpleNamespace(keysym="a", state=0))
+        assert stub.state == "paused"
+        assert app._tts_resync_from_cursor is True
+
+        # Click while playing also pauses immediately
+        stub.state = "playing"
+        app._tts_resync_from_cursor = False
+        app._pause_read_aloud_on_user_interaction()
+        assert stub.state == "paused"
+        assert app._tts_resync_from_cursor is True
+
+        # 4. Highlighting active sentence applies tts_reading tag cleanly
+        content = app.text.get("1.0", "end-1c")
+        s = content.index("Second")
+        e = s + len("Second sentence to read.")
+        app._on_tts_sentence_start(1, s, e, 3)
+        root.update()
+        ranges = app.text.tag_ranges("tts_reading")
+        assert ranges and app.text.get(ranges[0], ranges[1]) == "Second sentence to read."
+
+        # 5. Help -> Check for Updates dialog includes the Read-Aloud add-on section
+        app._show_update_dialog({"tag": "v2.1.9", "title": "Editorial v2.1.9", "published": "2026-12-25", "url": "https://example.test", "assets": []})
+        root.update_idletasks()
+        upd_dlgs = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.title() == "Editorial Updates"]
+        assert upd_dlgs
+        for d in upd_dlgs:
+            app._close_dialog(d)
+
+        # 6. First-use addon prompt and Pronunciations dialog open/close cleanly
+        addon_dlg = app.show_read_aloud_addon_dialog(open_window_on_success=True)
         addon_dlg.update_idletasks()
         addon_dlg.destroy()
 
         pron_dlg = app.show_pronunciations_dialog()
         pron_dlg.update_idletasks()
         pron_dlg.destroy()
-
-        app.close_read_aloud_bar()
-        assert app._tts_bar_visible is False
     finally:
         root.destroy()

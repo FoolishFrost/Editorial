@@ -155,7 +155,9 @@ def test_sentence_architecture_live_local_window_and_heatmap_patch():
             "1.0",
             "She grabbed the lantern. As the wind howled, he stepped back.\n"
             "He opened the gate.\n"
-            "Beyond the harbor, fog rolled inland.\n",
+            "Beyond the harbor, fog rolled inland.\n"
+            "Rain tapped against the glass.\n"
+            "Across the valley, a bell tolled.\n",
         )
         app.set_editor_mode(EDITOR_MODE_ARCH)
         t0 = time.perf_counter()
@@ -163,8 +165,8 @@ def test_sentence_architecture_live_local_window_and_heatmap_patch():
             root.update()
             time.sleep(0.01)
 
-        orig_line3_entries = list(app._arch_line_fracs.get(3, []))
-        assert orig_line3_entries, "Expected initial full scan to populate _arch_line_fracs"
+        orig_line5_entries = list(app._arch_line_fracs.get(5, []))
+        assert orig_line5_entries, "Expected initial full scan to populate _arch_line_fracs"
 
         # 1. Repro 2: retype first char of sentence 2 via debounced live scan -> snaps back automatically!
         app.text.delete("1.25", "1.26")
@@ -180,14 +182,14 @@ def test_sentence_architecture_live_local_window_and_heatmap_patch():
         sim_texts = [app.text.get(sim_ranges[i], sim_ranges[i + 1]) for i in range(0, len(sim_ranges), 2)]
         assert "As the wind howled, he stepped back." in sim_texts
 
-        # 2. Edit line 2 from Subject-First to Simultaneous -> local heatmap & counts update, line 3 untouched!
+        # 2. Edit line 2 from Subject-First to Simultaneous -> local heatmap & counts update, distant line 5 untouched!
         prev_sim_count = app._arch_counts.get("arch_simultaneous_setup", 0)
         app.text.delete("2.0", "2.end")
         app.text.insert("2.0", "He smiled as he opened the gate.")
         assert app._rescan_dirty_paragraphs_sync() >= 1
         assert app._arch_counts.get("arch_simultaneous_setup", 0) == prev_sim_count + 1
         assert any(t.startswith("arch_simultaneous_setup") for _f, t in app._arch_line_fracs.get(2, []))
-        assert app._arch_line_fracs.get(3, []) == orig_line3_entries
+        assert app._arch_line_fracs.get(5, []) == orig_line5_entries
 
         # 3. Bottom legend toggle persists across live local arch updates
         app._toggle_arch_tag("arch_simultaneous_setup")

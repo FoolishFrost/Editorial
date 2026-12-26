@@ -1,0 +1,89 @@
+name: Read-Aloud Add-On Release Build
+
+on:
+  push:
+    tags:
+      - 'read-aloud-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. read-aloud-v1)'
+        required: true
+        default: 'read-aloud-v1'
+      version:
+        description: 'Add-on version string (e.g. 1.0)'
+        required: true
+        default: '1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-addon:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat: win-x64
+          - os: ubuntu-latest
+            plat: linux-x64
+          - os: macos-14
+            plat: macos-arm64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install minimal worker build dependencies (zero torch, zero GPL)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install onnxruntime numpy pyinstaller
+
+      - name: Build Read-Aloud add-on archive
+        run: |
+          python scripts/build_tts_addon.py --version "${{ github.event.inputs.version || '1.0' }}" --out-dir release
+
+      - name: Upload add-on artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-aloud-${{ matrix.plat }}
+          path: |
+            release/Editorial-ReadAloud-*
+            release/SHA256SUMS-read-aloud-*.txt
+
+  publish-release:
+    needs: build-addon
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-addons
+          merge-multiple: true
+
+      - name: Combine SHA256SUMS.txt
+        run: |
+          cat dist-addons/SHA256SUMS-read-aloud-*.txt | sort > dist-addons/SHA256SUMS.txt
+          rm -f dist-addons/SHA256SUMS-read-aloud-*.txt
+          cat dist-addons/SHA256SUMS.txt
+
+      - name: Publish GitHub Release (non-latest so app Check for Updates is unaffected)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-addons/* --clobber
+          else
+            gh release create "$TAG" dist-addons/* \
+              --title "Editorial Read-Aloud Voice Add-On ($TAG)" \
+              --notes "Optional, 100% offline Kokoro-82M Read-Aloud add-on packs for Editorial (Windows, Linux, and macOS). Zero cloud, zero GPLv3." \
+              --latest=false
+          fi

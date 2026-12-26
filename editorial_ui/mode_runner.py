@@ -2412,6 +2412,9 @@ class ModeRunnerMixin:
         if "show_welcome_on_startup" in data and hasattr(self, "_show_welcome_on_startup_var"):
             self._show_welcome_on_startup_var.set(bool(data["show_welcome_on_startup"]))
 
+        if hasattr(self, "_apply_loaded_tts_settings"):
+            self._apply_loaded_tts_settings(data)
+
         recent_raw = data.get("recent_files", [])
         if isinstance(recent_raw, list):
             seen_norm: set[str] = set()
@@ -2459,6 +2462,9 @@ class ModeRunnerMixin:
                     if hasattr(self, "_show_welcome_on_startup_var")
                     else True
                 ),
+                "tts_voice": self._selected_tts_voice_id() if hasattr(self, "_selected_tts_voice_id") else "af_heart",
+                "tts_speed": float(self._selected_tts_speed()) if hasattr(self, "_selected_tts_speed") else 1.0,
+                "tts_sentence_pause_ms": int(self._selected_tts_pause_ms()) if hasattr(self, "_selected_tts_pause_ms") else 120,
                 "recent_files": list(self._recent_files[:10]),
             }
             with open(self._settings_path, "w", encoding="utf-8") as fh:

@@ -9,6 +9,18 @@ GITHUB_REPO = "FoolishFrost/Editorial"
 WIKI_URL = "https://github.com/FoolishFrost/Editorial/wiki"
 RELEASES_URL = "https://github.com/FoolishFrost/Editorial/releases"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+TTS_ADDON_RELEASE_TAG = "read-aloud-v1"
+TTS_ADDON_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{TTS_ADDON_RELEASE_TAG}"
+TTS_ALL_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=20"
+
+# Curated Kokoro-82M voices shipped in the Read-Aloud add-on pack: (voice_id, display_label, is_british)
+TTS_CURATED_VOICES: list[tuple[str, str, bool]] = [
+    ("af_heart", "Heart (US Female)", False),
+    ("am_michael", "Michael (US Male)", False),
+    ("bf_emma", "Emma (UK Female)", True),
+    ("bm_george", "George (UK Male)", True),
+]
+TTS_SPEED_CHOICES: list[float] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75]
 
 # ---------------------------------------------------------------------------
 # Colour palette  (Catppuccin Mocha-inspired dark theme)

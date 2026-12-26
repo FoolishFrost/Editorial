@@ -411,6 +411,8 @@ class ChromeMixin:
         )
         tm.add_command(label="Character / POV Names…", command=self.show_pov_names_dialog)
         tm.add_separator()
+        tm.add_command(label="Read Aloud", command=self.toggle_read_aloud_bar, accelerator="Ctrl+Shift+L")
+        tm.add_separator()
         tm.add_command(label="Word Count…", command=self._word_count_dialog)
         tm.add_command(label="Diagnostic Summary Report…", command=self.export_diagnostic_report)
         bar.add_cascade(label="Tools", menu=tm)
@@ -1222,6 +1224,12 @@ class ChromeMixin:
             underline=1,
         )
         self.text.tag_configure(
+            "tts_reading",
+            background=BLUE_BG,
+            foreground=TEXT,
+            underline=1,
+        )
+        self.text.tag_configure(
             "misspelled",
             underline=1,
             foreground=RED_FG,
@@ -1394,6 +1402,19 @@ class ChromeMixin:
         self._grip_slot.pack(side=tk.RIGHT, fill=tk.Y)
         self._grip_slot.pack_propagate(False)
 
+        # Clickable Read-Aloud status pill (visible only while reading/paused; reopens floating controls)
+        self._lbl_tts = tk.Label(
+            bar,
+            text="",
+            bg="#11111b",
+            fg=ACCENT,
+            font=("Segoe UI", 9),
+            padx=8,
+            pady=0,
+            cursor="hand2",
+        )
+        self._lbl_tts.bind("<Button-1>", lambda _e: self.open_read_aloud_window())
+
         self._sizegrip = ttk.Sizegrip(self._grip_slot)
         self._sizegrip.place(relx=1.0, rely=1.0, relwidth=1.0, relheight=1.0, anchor="se")
         if sys.platform == "win32":
@@ -1442,6 +1463,8 @@ class ChromeMixin:
         root.bind("<Control-Shift-M>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_PACING))
         root.bind("<Control-Shift-O>", lambda _e: self._toggle_outline_panel())
         root.bind("<Control-Shift-o>", lambda _e: self._toggle_outline_panel())
+        root.bind("<Control-Shift-L>", lambda _e: self.toggle_read_aloud_bar())
+        root.bind("<Control-Shift-l>", lambda _e: self.toggle_read_aloud_bar())
         root.bind("<Control-f>",       lambda _e: self.show_find_dialog())
         root.bind("<Control-h>",       lambda _e: self.show_find_dialog(show_replace=True))
         # Bind inline formatting directly on self.text so Tk's built-in Text bindings
@@ -1464,12 +1487,14 @@ class ChromeMixin:
         for seq in ("<Control-c>", "<Control-C>"):
             self.text.bind(seq, lambda _e: (self.copy(), "break")[1])
         for seq in ("<Control-x>", "<Control-X>"):
-            self.text.bind(seq, lambda _e: (self.cut(), "break")[1])
-        self.text.bind("<Control-v>", lambda _e: (self.paste(), "break")[1])
-        self.text.bind("<Control-Shift-V>", lambda _e: (self.paste_plain(), "break")[1])
-        self.text.bind("<Control-Shift-v>", lambda _e: (self.paste_plain(), "break")[1])
+            self.text.bind(seq, lambda _e: (self._pause_read_aloud_on_user_interaction(), self.cut(), "break")[2])
+        self.text.bind("<Control-v>", lambda _e: (self._pause_read_aloud_on_user_interaction(), self.paste(), "break")[2])
+        self.text.bind("<Control-Shift-V>", lambda _e: (self._pause_read_aloud_on_user_interaction(), self.paste_plain(), "break")[2])
+        self.text.bind("<Control-Shift-v>", lambda _e: (self._pause_read_aloud_on_user_interaction(), self.paste_plain(), "break")[2])
         self.text.bind("<KeyPress>", lambda e: "break" if self._is_scrivener_divider_key_blocked(e) else self._on_text_edit_key(e))
+        self.text.bind("<KeyPress>", self._on_text_keypress_pause_tts, add="+")
         self.text.bind("<Button-1>", self._break_text_undo_group, add="+")
+        self.text.bind("<Button-1>", lambda _e: self._pause_read_aloud_on_user_interaction(), add="+")
         root.bind("<Control-equal>",   lambda _e: self._zoom_in())
         root.bind("<Control-minus>",   lambda _e: self._zoom_out())
         root.protocol("WM_DELETE_WINDOW", self.quit_app)
@@ -1798,6 +1823,7 @@ class ChromeMixin:
                 "misspelled": dict(underline=True, underlinefg=pal["spell_fg"], foreground=pal["spell_fg"]),
                 "word_confusion": dict(underline=True, underlinefg=pal["conf_fg"], foreground=pal["conf_fg"]),
                 "ngram_hit": dict(foreground=pal["ngram_fg"], background=pal["ngram_bg"]),
+                "tts_reading": dict(background=pal["blue_bg"], foreground=pal["text"], underline=1),
                 "find_match": dict(background=pal["find_bg"], foreground=pal["text"]),
             }
             for tname, cfg_kw in tag_styles.items():
@@ -1819,6 +1845,10 @@ class ChromeMixin:
                             self.text.tag_configure(a_tag + suffix, background=a_bg, foreground=a_fg)
                         except tk.TclError:
                             pass
+
+        # Update Read-Aloud bar theme if initialized
+        if hasattr(self, "_theme_read_aloud_bar"):
+            self._theme_read_aloud_bar(pal)
 
         # Update indicator subsystem palette
         if hasattr(self, "_indicators") and hasattr(self._indicators, "colors"):
@@ -2424,11 +2454,38 @@ class ChromeMixin:
         else:
             tk.Label(assets_frame, text="No binaries were listed for the latest release.", bg=BG_SURFACE, fg=TEXT_SUBTLE, font=("Segoe UI", 9)).pack(anchor="w")
 
+        tk.Label(panel, text="Optional Add-Ons:", bg=BG_SURFACE, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(10, 2))
+        addon_cancel = threading.Event()
+        addon_busy = {"active": False}
+        close_btn_holder: dict[str, tk.Button | None] = {"btn": None}
+
+        def _on_addon_busy(is_busy: bool) -> None:
+            if close_btn_holder["btn"] is not None:
+                close_btn_holder["btn"].config(text="Cancel" if is_busy else "Close")
+
+        self._build_read_aloud_addon_section(
+            panel,
+            dlg,
+            cancel_event=addon_cancel,
+            busy_flag=addon_busy,
+            on_busy_changed=_on_addon_busy,
+        )
+
         actions = tk.Frame(panel, bg=BG_SURFACE)
         actions.pack(fill=tk.X, pady=(12, 0))
         release_url = str(info.get("url", RELEASES_URL)) or RELEASES_URL
         tk.Button(actions, text="Open Release Page", command=lambda: self._open_url(release_url), **bkw).pack(side=tk.LEFT)
-        tk.Button(actions, text="Close", command=lambda: self._close_dialog(dlg), **bkw).pack(side=tk.RIGHT)
+
+        def _close_updates() -> None:
+            if addon_busy["active"]:
+                addon_cancel.set()
+                return
+            self._close_dialog(dlg)
+
+        btn_upd_close = tk.Button(actions, text="Close", command=_close_updates, **bkw)
+        btn_upd_close.pack(side=tk.RIGHT)
+        close_btn_holder["btn"] = btn_upd_close
+        dlg.protocol("WM_DELETE_WINDOW", _close_updates)
         self._center_popup(dlg)
 
     def _close_dialog(self, dlg: tk.Toplevel) -> None:
@@ -2520,6 +2577,11 @@ class ChromeMixin:
         )
 
     # -------------------------------------------------------- event handlers
+
+    def _on_text_keypress_pause_tts(self, event=None) -> None:
+        """Pause Read-Aloud immediately when the user starts typing/editing in the text widget."""
+        if self._should_schedule_filter_for_key(event):
+            self._pause_read_aloud_on_user_interaction()
 
     def _on_key_release(self, _event=None) -> None:
         self._update_status()

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sys
+import tarfile
 import tkinter as tk
 import zipfile
 import pytest
@@ -73,13 +74,24 @@ def _make_mini_lexicon_dir(tmp_path) -> str:
 def _build_valid_addon_zip(tmp_path, name: str = "Editorial-ReadAloud-win-x64.zip") -> tuple[str, str]:
     zpath = tmp_path / name
     worker_name = "editorial_tts_worker.exe" if sys.platform == "win32" else "editorial_tts_worker"
-    with zipfile.ZipFile(zpath, "w") as zf:
-        zf.writestr("kokoro-v1.0.int8.onnx", b"FAKE_ONNX_MODEL_BYTES")
-        zf.writestr("voices-curated.bin", b"FAKE_VOICES_BYTES")
-        zf.writestr("misaki_data/us_gold.json", json.dumps({"inky": "ˈɪŋki"}))
-        zf.writestr("misaki_data/us_silver.json", "{}")
-        zf.writestr(worker_name, b"FAKE_WORKER_BIN")
-        zf.writestr("manifest.json", json.dumps({"version": "1.0", "voices": ["af_heart", "am_michael"]}))
+    files = {
+        "kokoro-v1.0.int8.onnx": b"FAKE_ONNX_MODEL_BYTES",
+        "voices-curated.bin": b"FAKE_VOICES_BYTES",
+        "misaki_data/us_gold.json": json.dumps({"inky": "ˈɪŋki"}).encode("utf-8"),
+        "misaki_data/us_silver.json": b"{}",
+        worker_name: b"FAKE_WORKER_BIN",
+        "manifest.json": json.dumps({"version": "1.0", "voices": ["af_heart", "am_michael"]}).encode("utf-8"),
+    }
+    if name.lower().endswith((".tar.gz", ".tgz")):
+        with tarfile.open(zpath, "w:gz") as tf:
+            for rel, payload in files.items():
+                ti = tarfile.TarInfo(name=rel)
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+    else:
+        with zipfile.ZipFile(zpath, "w") as zf:
+            for rel, payload in files.items():
+                zf.writestr(rel, payload)
     digest = hashlib.sha256(zpath.read_bytes()).hexdigest().lower()
     return str(zpath), digest
 

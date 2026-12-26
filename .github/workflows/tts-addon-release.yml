@@ -28,7 +28,7 @@ jobs:
             plat: win-x64
           - os: ubuntu-latest
             plat: linux-x64
-          - os: macos-14
+          - os: macos-latest
             plat: macos-arm64
 
     runs-on: ${{ matrix.os }}

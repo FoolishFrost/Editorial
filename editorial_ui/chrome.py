@@ -411,6 +411,9 @@ class ChromeMixin:
         )
         tm.add_command(label="Character / POV Names…", command=self.show_pov_names_dialog)
         tm.add_separator()
+        tm.add_command(label="Read Aloud", command=self.toggle_read_aloud_bar, accelerator="Ctrl+Shift+L")
+        tm.add_command(label="Read-Aloud Add-On…", command=self.show_read_aloud_addon_dialog)
+        tm.add_separator()
         tm.add_command(label="Word Count…", command=self._word_count_dialog)
         tm.add_command(label="Diagnostic Summary Report…", command=self.export_diagnostic_report)
         bar.add_cascade(label="Tools", menu=tm)
@@ -1222,6 +1225,12 @@ class ChromeMixin:
             underline=1,
         )
         self.text.tag_configure(
+            "tts_reading",
+            background=BLUE_BG,
+            foreground=TEXT,
+            underline=1,
+        )
+        self.text.tag_configure(
             "misspelled",
             underline=1,
             foreground=RED_FG,
@@ -1442,6 +1451,8 @@ class ChromeMixin:
         root.bind("<Control-Shift-M>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_PACING))
         root.bind("<Control-Shift-O>", lambda _e: self._toggle_outline_panel())
         root.bind("<Control-Shift-o>", lambda _e: self._toggle_outline_panel())
+        root.bind("<Control-Shift-L>", lambda _e: self.toggle_read_aloud_bar())
+        root.bind("<Control-Shift-l>", lambda _e: self.toggle_read_aloud_bar())
         root.bind("<Control-f>",       lambda _e: self.show_find_dialog())
         root.bind("<Control-h>",       lambda _e: self.show_find_dialog(show_replace=True))
         # Bind inline formatting directly on self.text so Tk's built-in Text bindings
@@ -1798,6 +1809,7 @@ class ChromeMixin:
                 "misspelled": dict(underline=True, underlinefg=pal["spell_fg"], foreground=pal["spell_fg"]),
                 "word_confusion": dict(underline=True, underlinefg=pal["conf_fg"], foreground=pal["conf_fg"]),
                 "ngram_hit": dict(foreground=pal["ngram_fg"], background=pal["ngram_bg"]),
+                "tts_reading": dict(background=pal["blue_bg"], foreground=pal["text"], underline=1),
                 "find_match": dict(background=pal["find_bg"], foreground=pal["text"]),
             }
             for tname, cfg_kw in tag_styles.items():
@@ -1819,6 +1831,10 @@ class ChromeMixin:
                             self.text.tag_configure(a_tag + suffix, background=a_bg, foreground=a_fg)
                         except tk.TclError:
                             pass
+
+        # Update Read-Aloud bar theme if initialized
+        if hasattr(self, "_theme_read_aloud_bar"):
+            self._theme_read_aloud_bar(pal)
 
         # Update indicator subsystem palette
         if hasattr(self, "_indicators") and hasattr(self._indicators, "colors"):

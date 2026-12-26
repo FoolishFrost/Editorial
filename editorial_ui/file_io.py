@@ -1189,5 +1189,7 @@ class FileIOMixin:
             self._autosave.clear_snapshot(self.current_file)
             if getattr(self, "_scrivener_project", None) is not None:
                 self._autosave.clear_scrivener_snapshot(self._scrivener_project.scriv_dir)
+            if hasattr(self, "_shutdown_read_aloud"):
+                self._shutdown_read_aloud()
             self.root.destroy()
 

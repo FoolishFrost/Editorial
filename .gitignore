@@ -1,4 +1,6 @@
 ﻿.venv/
+.venv_tts/
+.tts_addon_cache/
 __pycache__/
 build/
 dist/

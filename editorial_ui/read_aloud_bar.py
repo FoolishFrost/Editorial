@@ -1,4 +1,4 @@
-"""read_aloud_bar.py — Floating Read-Aloud controls window, Help→Updates add-on installer, and pronunciation editor."""
+"""read_aloud_bar.py — Floating Read-Aloud controls window, Sound Settings gear dialog, Help→Updates installer, and pronunciation editor."""
 
 from __future__ import annotations
 
@@ -23,41 +23,59 @@ from tts_phonemizer import load_user_pronunciations, save_user_pronunciations
 
 _LABEL_TO_VOICE_ID: dict[str, str] = {label: vid for vid, label, _uk in TTS_CURATED_VOICES}
 _VOICE_ID_TO_LABEL: dict[str, str] = {vid: label for vid, label, _uk in TTS_CURATED_VOICES}
+_FEMALE_VOICES: tuple[str, str] = ("af_heart", "bf_emma")
+_MALE_VOICES: tuple[str, str] = ("am_michael", "bm_george")
 
 
 class ReadAloudMixin:
-    """Mixin providing optional offline Kokoro-82M Read-Aloud in a floating non-modal window."""
+    """Mixin providing optional offline Kokoro-82M Read-Aloud in a compact floating window."""
 
     def _init_read_aloud_state(self) -> None:
         self._tts_session: ReadAloudSession | None = None
         self._tts_win: tk.Toplevel | None = None
         self._tts_win_geom: str | None = None
+        self._tts_settings_dlg: tk.Toplevel | None = None
         self._tts_resync_from_cursor: bool = False
         self._tts_voice_var = tk.StringVar(value=TTS_CURATED_VOICES[0][1])
-        self._tts_speed_var = tk.StringVar(value="1.0x")
+        self._tts_gender_var = tk.StringVar(value="female")
+        self._tts_speed_var = tk.DoubleVar(value=1.0)
+        self._tts_pause_ms_var = tk.IntVar(value=120)
         self._tts_status_var = tk.StringVar(value="Read Aloud ready")
         self._tts_pronunciations: dict[str, str] = load_user_pronunciations()
         self._tts_btn_play: tk.Button | None = None
         self._tts_btn_stop: tk.Button | None = None
         self._tts_btn_prev: tk.Button | None = None
         self._tts_btn_next: tk.Button | None = None
-        self._tts_btn_pron: tk.Button | None = None
+        self._tts_btn_gear: tk.Button | None = None
         self._tts_lbl_status: tk.Label | None = None
-        self._tts_lbl_voice: tk.Label | None = None
-        self._tts_lbl_speed: tk.Label | None = None
-        self._tts_voice_combo: ttk.Combobox | None = None
-        self._tts_speed_combo: ttk.Combobox | None = None
         self._tts_win_frames: list[tk.Frame] = []
 
     def _selected_tts_voice_id(self) -> str:
         return _LABEL_TO_VOICE_ID.get(self._tts_voice_var.get(), TTS_CURATED_VOICES[0][0])
 
     def _selected_tts_speed(self) -> float:
-        raw = self._tts_speed_var.get().strip().rstrip("xX")
         try:
-            return max(0.5, min(2.5, float(raw)))
-        except ValueError:
+            return round(max(0.75, min(1.75, float(self._tts_speed_var.get()))), 2)
+        except Exception:
             return 1.0
+
+    def _selected_tts_pause_ms(self) -> int:
+        try:
+            return max(0, min(600, int(self._tts_pause_ms_var.get())))
+        except Exception:
+            return 120
+
+    def _apply_loaded_tts_settings(self, data: dict[str, Any]) -> None:
+        vid = data.get("tts_voice")
+        if isinstance(vid, str) and vid in _VOICE_ID_TO_LABEL:
+            self._tts_voice_var.set(_VOICE_ID_TO_LABEL[vid])
+            self._tts_gender_var.set("male" if vid in _MALE_VOICES else "female")
+        spd = data.get("tts_speed")
+        if isinstance(spd, (int, float)):
+            self._tts_speed_var.set(round(max(0.75, min(1.75, float(spd))), 2))
+        pms = data.get("tts_sentence_pause_ms")
+        if isinstance(pms, (int, float)):
+            self._tts_pause_ms_var.set(max(0, min(600, int(pms))))
 
     def _ensure_tts_session(self) -> ReadAloudSession:
         if self._tts_session is None:
@@ -67,6 +85,7 @@ class ReadAloudMixin:
                 on_error=self._on_tts_error,
             )
             self._tts_session.set_overrides(self._tts_pronunciations)
+            self._tts_session.set_sentence_pause_ms(self._selected_tts_pause_ms())
         return self._tts_session
 
     def _tts_is_window_open(self) -> bool:
@@ -95,7 +114,6 @@ class ReadAloudMixin:
             return
         self.open_read_aloud_window()
 
-    # Keep backwards-compatible alias
     def open_read_aloud_bar(self) -> None:
         self.open_read_aloud_window()
 
@@ -103,7 +121,7 @@ class ReadAloudMixin:
         self.close_read_aloud_window()
 
     def open_read_aloud_window(self) -> tk.Toplevel:
-        """Show the compact floating Read-Aloud palette window without disturbing active playback."""
+        """Show the sleek floating Read-Aloud palette (transport controls + gear sound settings)."""
         if self._tts_is_window_open():
             assert self._tts_win is not None
             self._tts_win.deiconify()
@@ -119,7 +137,7 @@ class ReadAloudMixin:
         self._tts_win = win
         self._tts_win_frames = []
 
-        wrap = tk.Frame(win, bg=pal["bg_surface"], padx=12, pady=10)
+        wrap = tk.Frame(win, bg=pal["bg_surface"], padx=10, pady=8)
         wrap.pack(fill=tk.BOTH, expand=True)
         self._tts_win_frames.append(wrap)
 
@@ -136,9 +154,9 @@ class ReadAloudMixin:
             cursor="hand2",
         )
 
-        # Row 1: Transport + Pronunciations
+        # Row 1: Compact transport + Sound Settings gear button
         row1 = tk.Frame(wrap, bg=pal["bg_surface"])
-        row1.pack(fill=tk.X, pady=(0, 8))
+        row1.pack(fill=tk.X, pady=(0, 5))
         self._tts_win_frames.append(row1)
 
         cur_state = self._tts_session.state if self._tts_session is not None else "stopped"
@@ -157,41 +175,30 @@ class ReadAloudMixin:
         self._tts_btn_next = tk.Button(row1, text="\u23ed", width=3, command=lambda: self._on_tts_step(1), **btn_kw)
         self._tts_btn_next.pack(side=tk.LEFT, padx=(2, 8))
 
-        self._tts_btn_pron = tk.Button(row1, text="Pronunciations\u2026", command=self.show_pronunciations_dialog, **btn_kw)
-        self._tts_btn_pron.pack(side=tk.RIGHT)
-
-        # Row 2: Voice + Speed
-        row2 = tk.Frame(wrap, bg=pal["bg_surface"])
-        row2.pack(fill=tk.X, pady=(0, 6))
-        self._tts_win_frames.append(row2)
-
-        self._tts_lbl_voice = tk.Label(row2, text="Voice:", bg=pal["bg_surface"], fg=pal["text_subtle"], font=("Segoe UI", 9))
-        self._tts_lbl_voice.pack(side=tk.LEFT, padx=(0, 4))
-
-        self._tts_voice_combo = ttk.Combobox(
-            row2,
-            textvariable=self._tts_voice_var,
-            values=[lbl for _vid, lbl, _uk in TTS_CURATED_VOICES],
-            state="readonly",
-            width=19,
+        self._tts_btn_gear = tk.Button(
+            row1,
+            text="\u2699",
+            width=3,
+            command=self.show_read_aloud_settings_dialog,
+            bg=pal["bg_overlay"],
+            fg=pal["text"],
+            activebackground=pal["accent"],
+            activeforeground=pal["bg"],
+            relief=tk.FLAT,
+            bd=0,
+            padx=6,
+            pady=3,
+            font=("Segoe UI Symbol", 11),
+            cursor="hand2",
         )
-        self._tts_voice_combo.pack(side=tk.LEFT, padx=(0, 10))
-        self._tts_voice_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_tts_voice_speed_changed())
+        self._tts_btn_gear.pack(side=tk.RIGHT)
+        try:
+            from editorial_ui.tooltip import ToolTip
+            ToolTip(self._tts_btn_gear, "Sound Settings (Voice, Speed, Sentence Pause, Pronunciations)")
+        except Exception:
+            pass
 
-        self._tts_lbl_speed = tk.Label(row2, text="Speed:", bg=pal["bg_surface"], fg=pal["text_subtle"], font=("Segoe UI", 9))
-        self._tts_lbl_speed.pack(side=tk.LEFT, padx=(0, 4))
-
-        self._tts_speed_combo = ttk.Combobox(
-            row2,
-            textvariable=self._tts_speed_var,
-            values=[f"{s:g}x" for s in TTS_SPEED_CHOICES],
-            state="readonly",
-            width=6,
-        )
-        self._tts_speed_combo.pack(side=tk.LEFT)
-        self._tts_speed_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_tts_voice_speed_changed())
-
-        # Row 3: Live status line
+        # Row 2: Live status + active voice/speed/pause summary
         self._tts_lbl_status = tk.Label(
             wrap,
             textvariable=self._tts_status_var,
@@ -239,12 +246,8 @@ class ReadAloudMixin:
         self._tts_btn_stop = None
         self._tts_btn_prev = None
         self._tts_btn_next = None
-        self._tts_btn_pron = None
+        self._tts_btn_gear = None
         self._tts_lbl_status = None
-        self._tts_lbl_voice = None
-        self._tts_lbl_speed = None
-        self._tts_voice_combo = None
-        self._tts_speed_combo = None
         self._tts_win_frames = []
 
     def _theme_read_aloud_bar(self, pal: dict[str, Any]) -> None:
@@ -262,9 +265,8 @@ class ReadAloudMixin:
                 frm.config(bg=pal["bg_surface"])
             except Exception:
                 pass
-        for lbl in (self._tts_lbl_voice, self._tts_lbl_speed, self._tts_lbl_status):
-            if lbl is not None:
-                lbl.config(bg=pal["bg_surface"], fg=pal["text_subtle"])
+        if self._tts_lbl_status is not None:
+            self._tts_lbl_status.config(bg=pal["bg_surface"], fg=pal["text_subtle"])
         if self._tts_btn_play is not None:
             self._tts_btn_play.config(
                 bg=pal["accent"],
@@ -272,7 +274,7 @@ class ReadAloudMixin:
                 activebackground=pal["bg_overlay"],
                 activeforeground=pal["text"],
             )
-        for btn in (self._tts_btn_stop, self._tts_btn_prev, self._tts_btn_next, self._tts_btn_pron):
+        for btn in (self._tts_btn_stop, self._tts_btn_prev, self._tts_btn_next, self._tts_btn_gear):
             if btn is not None:
                 btn.config(
                     bg=pal["bg_overlay"],
@@ -280,6 +282,220 @@ class ReadAloudMixin:
                     activebackground=pal["accent"],
                     activeforeground=pal["bg"],
                 )
+
+    # -----------------------------------------------------------------
+    # Sound Settings Dialog (opened via Gear button)
+    # -----------------------------------------------------------------
+    def _set_tts_gender(self, gender: str) -> None:
+        """Switch quickly between Male and Female voice while preserving US/UK accent."""
+        g = "male" if gender.lower() == "male" else "female"
+        self._tts_gender_var.set(g)
+        cur_vid = self._selected_tts_voice_id()
+        is_uk = cur_vid.startswith(("bf_", "bm_"))
+        if g == "male":
+            new_vid = "bm_george" if is_uk else "am_michael"
+        else:
+            new_vid = "bf_emma" if is_uk else "af_heart"
+        self._tts_voice_var.set(_VOICE_ID_TO_LABEL[new_vid])
+        self._on_tts_settings_changed(restart_audio=True)
+
+    def _on_tts_voice_combo_selected(self) -> None:
+        vid = self._selected_tts_voice_id()
+        self._tts_gender_var.set("male" if vid in _MALE_VOICES else "female")
+        self._on_tts_settings_changed(restart_audio=True)
+
+    def _on_tts_settings_changed(self, restart_audio: bool = False) -> None:
+        vid = self._selected_tts_voice_id()
+        spd = self._selected_tts_speed()
+        pms = self._selected_tts_pause_ms()
+        if self._tts_session is not None:
+            if restart_audio:
+                self._tts_session.update_voice_speed(vid, spd, sentence_pause_ms=pms)
+            else:
+                self._tts_session.set_sentence_pause_ms(pms)
+        if hasattr(self, "_save_user_settings"):
+            try:
+                self._save_user_settings()
+            except Exception:
+                pass
+
+    def show_read_aloud_settings_dialog(self) -> tk.Toplevel:
+        """Open the Sound Settings dialog (Male/Female voice, Speed, Sentence Pause, Pronunciations)."""
+        try:
+            if self._tts_settings_dlg is not None and self._tts_settings_dlg.winfo_exists():
+                self._tts_settings_dlg.deiconify()
+                self._tts_settings_dlg.lift()
+                self._tts_settings_dlg.focus_force()
+                return self._tts_settings_dlg
+        except Exception:
+            pass
+
+        pal = get_active_palette()
+        parent = self._tts_win if self._tts_is_window_open() else self.root
+        dlg = tk.Toplevel(parent)
+        dlg.title("Read-Aloud Sound Settings")
+        dlg.configure(bg=pal["bg"])
+        dlg.resizable(False, False)
+        dlg.transient(parent)
+        self._tts_settings_dlg = dlg
+
+        wrap = tk.Frame(dlg, bg=pal["bg"], padx=16, pady=14)
+        wrap.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            wrap,
+            text="Sound Settings",
+            bg=pal["bg"],
+            fg=pal["accent"],
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 10))
+
+        bkw = dict(
+            bg=pal["bg_overlay"],
+            fg=pal["text"],
+            activebackground=pal["accent"],
+            activeforeground=pal["bg"],
+            relief=tk.FLAT,
+            bd=0,
+            padx=9,
+            pady=4,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+
+        # --- Voice Gender (Male / Female quick toggle) + Specific Voice ---
+        sec_voice = tk.Frame(wrap, bg=pal["bg_surface"], padx=10, pady=8)
+        sec_voice.pack(fill=tk.X, pady=(0, 8))
+
+        tk.Label(sec_voice, text="Voice", bg=pal["bg_surface"], fg=pal["text"], font=("Segoe UI", 9, "bold"), anchor="w").pack(fill=tk.X, pady=(0, 6))
+
+        g_row = tk.Frame(sec_voice, bg=pal["bg_surface"])
+        g_row.pack(fill=tk.X, pady=(0, 6))
+
+        btn_f = tk.Button(g_row, text="Female", width=10, **bkw)
+        btn_m = tk.Button(g_row, text="Male", width=10, **bkw)
+        btn_f.pack(side=tk.LEFT, padx=(0, 6))
+        btn_m.pack(side=tk.LEFT)
+
+        def _sync_gender_buttons() -> None:
+            is_m = self._tts_gender_var.get() == "male"
+            btn_m.config(
+                bg=pal["accent"] if is_m else pal["bg_overlay"],
+                fg=pal["bg"] if is_m else pal["text"],
+                font=("Segoe UI", 9, "bold" if is_m else "normal"),
+            )
+            btn_f.config(
+                bg=pal["accent"] if not is_m else pal["bg_overlay"],
+                fg=pal["bg"] if not is_m else pal["text"],
+                font=("Segoe UI", 9, "bold" if not is_m else "normal"),
+            )
+
+        btn_f.config(command=lambda: (self._set_tts_gender("female"), _sync_gender_buttons()))
+        btn_m.config(command=lambda: (self._set_tts_gender("male"), _sync_gender_buttons()))
+        _sync_gender_buttons()
+
+        v_row = tk.Frame(sec_voice, bg=pal["bg_surface"])
+        v_row.pack(fill=tk.X)
+        tk.Label(v_row, text="Narrator:", bg=pal["bg_surface"], fg=pal["text_subtle"], font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 8))
+        voice_combo = ttk.Combobox(
+            v_row,
+            textvariable=self._tts_voice_var,
+            values=[lbl for _vid, lbl, _uk in TTS_CURATED_VOICES],
+            state="readonly",
+            width=22,
+        )
+        voice_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        voice_combo.bind("<<ComboboxSelected>>", lambda _e: (self._on_tts_voice_combo_selected(), _sync_gender_buttons()))
+
+        # --- Reading Speed ---
+        sec_spd = tk.Frame(wrap, bg=pal["bg_surface"], padx=10, pady=8)
+        sec_spd.pack(fill=tk.X, pady=(0, 8))
+
+        spd_hdr = tk.Frame(sec_spd, bg=pal["bg_surface"])
+        spd_hdr.pack(fill=tk.X)
+        tk.Label(spd_hdr, text="Reading Speed", bg=pal["bg_surface"], fg=pal["text"], font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+        spd_lbl = tk.Label(spd_hdr, text=f"{self._selected_tts_speed():.2f}x", bg=pal["bg_surface"], fg=pal["accent"], font=("Segoe UI", 9, "bold"))
+        spd_lbl.pack(side=tk.RIGHT)
+
+        def _on_speed_slide(val_str: str) -> None:
+            val = round(float(val_str) * 20.0) / 20.0  # snap to 0.05x
+            self._tts_speed_var.set(val)
+            spd_lbl.config(text=f"{val:.2f}x")
+
+        spd_scale = ttk.Scale(sec_spd, from_=0.75, to=1.75, variable=self._tts_speed_var, command=_on_speed_slide, length=320)
+        spd_scale.pack(fill=tk.X, pady=(4, 4))
+        spd_scale.bind("<ButtonRelease-1>", lambda _e: self._on_tts_settings_changed(restart_audio=True))
+
+        preset_row = tk.Frame(sec_spd, bg=pal["bg_surface"])
+        preset_row.pack(fill=tk.X)
+        for p_spd in (0.85, 1.0, 1.15, 1.25, 1.5):
+            def _pick(s: float = p_spd) -> None:
+                self._tts_speed_var.set(s)
+                spd_lbl.config(text=f"{s:.2f}x")
+                self._on_tts_settings_changed(restart_audio=True)
+            tk.Button(preset_row, text=f"{p_spd:g}x", command=_pick, **bkw).pack(side=tk.LEFT, padx=(0, 4))
+
+        # --- Pause Between Sentences ---
+        sec_pause = tk.Frame(wrap, bg=pal["bg_surface"], padx=10, pady=8)
+        sec_pause.pack(fill=tk.X, pady=(0, 10))
+
+        p_hdr = tk.Frame(sec_pause, bg=pal["bg_surface"])
+        p_hdr.pack(fill=tk.X)
+        tk.Label(p_hdr, text="Pause Between Sentences", bg=pal["bg_surface"], fg=pal["text"], font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+        pause_lbl = tk.Label(p_hdr, text=f"{self._selected_tts_pause_ms()} ms", bg=pal["bg_surface"], fg=pal["accent"], font=("Segoe UI", 9, "bold"))
+        pause_lbl.pack(side=tk.RIGHT)
+
+        def _format_pause(ms: int) -> str:
+            if ms == 0:
+                return "0 ms (None)"
+            return f"{ms} ms ({ms / 1000.0:.2f}s)"
+
+        pause_lbl.config(text=_format_pause(self._selected_tts_pause_ms()))
+
+        def _on_pause_slide(val_str: str) -> None:
+            ms = int(round(float(val_str) / 10.0) * 10)
+            self._tts_pause_ms_var.set(ms)
+            pause_lbl.config(text=_format_pause(ms))
+            self._on_tts_settings_changed(restart_audio=False)
+
+        pause_scale = ttk.Scale(sec_pause, from_=0, to=600, variable=self._tts_pause_ms_var, command=_on_pause_slide, length=320)
+        pause_scale.pack(fill=tk.X, pady=(4, 4))
+
+        p_preset_row = tk.Frame(sec_pause, bg=pal["bg_surface"])
+        p_preset_row.pack(fill=tk.X)
+        for p_ms, p_txt in ((0, "None (0ms)"), (60, "Short (60ms)"), (120, "Default (120ms)"), (250, "Long (250ms)")):
+            def _pick_p(m: int = p_ms) -> None:
+                self._tts_pause_ms_var.set(m)
+                pause_lbl.config(text=_format_pause(m))
+                self._on_tts_settings_changed(restart_audio=False)
+            tk.Button(p_preset_row, text=p_txt, command=_pick_p, **bkw).pack(side=tk.LEFT, padx=(0, 4))
+
+        # --- Footer: Pronunciations, Test Voice, Close ---
+        foot = tk.Frame(wrap, bg=pal["bg"])
+        foot.pack(fill=tk.X)
+
+        def _test_voice() -> None:
+            if not get_addon_status().installed:
+                messagebox.showinfo("Read Aloud", "Install the Read-Aloud voice pack under Help \u2192 Check for Updates first.", parent=dlg)
+                return
+            session = self._ensure_tts_session()
+            session.set_overrides(self._tts_pronunciations)
+            session.start(
+                "He opened the latch. The rain hammered the shutters.",
+                start_offset=0,
+                voice=self._selected_tts_voice_id(),
+                speed=self._selected_tts_speed(),
+                sentence_pause_ms=self._selected_tts_pause_ms(),
+            )
+
+        tk.Button(foot, text="Pronunciations\u2026", command=self.show_pronunciations_dialog, **bkw).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(foot, text="Test Voice", command=_test_voice, **bkw).pack(side=tk.LEFT)
+        tk.Button(foot, text="Done", command=dlg.destroy, **bkw).pack(side=tk.RIGHT)
+
+        if hasattr(self, "_center_popup"):
+            self._center_popup(dlg)
+        return dlg
 
     # -----------------------------------------------------------------
     # Playback Controls, Click/Edit Auto-Pause, & Vertical Centering
@@ -309,6 +525,7 @@ class ReadAloudMixin:
             start_offset=caret,
             voice=self._selected_tts_voice_id(),
             speed=self._selected_tts_speed(),
+            sentence_pause_ms=self._selected_tts_pause_ms(),
         )
 
     def _on_tts_stop(self) -> None:
@@ -321,13 +538,6 @@ class ReadAloudMixin:
         if self._tts_session is not None:
             self._tts_resync_from_cursor = False
             self._tts_session.step(delta)
-
-    def _on_tts_voice_speed_changed(self) -> None:
-        if self._tts_session is not None:
-            self._tts_session.update_voice_speed(
-                self._selected_tts_voice_id(),
-                self._selected_tts_speed(),
-            )
 
     def _pause_read_aloud_on_user_interaction(self) -> None:
         """Pause active Read-Aloud immediately when the user clicks or edits in the text window."""
@@ -449,6 +659,12 @@ class ReadAloudMixin:
             pass
 
     def _shutdown_read_aloud(self) -> None:
+        try:
+            if self._tts_settings_dlg is not None and self._tts_settings_dlg.winfo_exists():
+                self._tts_settings_dlg.destroy()
+        except Exception:
+            pass
+        self._tts_settings_dlg = None
         self.close_read_aloud_window()
         if self._tts_session is not None:
             try:
@@ -764,10 +980,11 @@ class ReadAloudMixin:
     # -----------------------------------------------------------------
     def show_pronunciations_dialog(self) -> tk.Toplevel:
         pal = get_active_palette()
-        dlg = tk.Toplevel(self.root)
+        parent = self._tts_settings_dlg if (self._tts_settings_dlg is not None and self._tts_settings_dlg.winfo_exists()) else self.root
+        dlg = tk.Toplevel(parent)
         dlg.title("Read-Aloud Pronunciation Overrides")
         dlg.configure(bg=pal["bg"])
-        dlg.transient(self.root)
+        dlg.transient(parent)
         dlg.geometry("500x390")
         dlg.minsize(420, 320)
 

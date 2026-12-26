@@ -69,8 +69,8 @@ def _split_phoneme_chunks(phonemes: str, max_len: int = 480) -> list[str]:
     return chunks
 
 
-def _trim_silence(audio: Any, threshold: float = 0.008, pad_samples: int = 1200) -> Any:
-    """Trim excessive leading/trailing near-silence while keeping a natural breath pad."""
+def _trim_silence(audio: Any, threshold: float = 0.008, pad_samples: int = 240) -> Any:
+    """Trim excessive leading/trailing near-silence while keeping a tight 10ms fade-safe guard."""
     import numpy as np
 
     if audio.size == 0:
@@ -148,7 +148,7 @@ class KokoroOnnxEngine:
             return _write_pcm16_wav(out_wav, np.zeros(int(SAMPLE_RATE * 0.05), dtype=np.float32))
 
         audio_parts: list[Any] = []
-        inter_pause = np.zeros(int(SAMPLE_RATE * 0.14), dtype=np.float32)
+        inter_pause = np.zeros(int(SAMPLE_RATE * 0.08), dtype=np.float32)
         for idx, chunk in enumerate(chunks):
             token_ids = [KOKORO_VOCAB[c] for c in chunk if c in KOKORO_VOCAB][:MAX_TOKENS]
             if not token_ids:

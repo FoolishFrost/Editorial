@@ -277,6 +277,9 @@ def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monk
 
         class _StubSession:
             state = "playing"
+            last_voice = ""
+            last_speed = 1.0
+            last_pause_ms = 120
             def pause(self):
                 pause_calls["count"] += 1
                 self.state = "paused"
@@ -286,6 +289,13 @@ def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monk
                 self.state = "stopped"
             def set_overrides(self, _ov):
                 pass
+            def update_voice_speed(self, voice, speed, sentence_pause_ms=None):
+                self.last_voice = voice
+                self.last_speed = speed
+                if sentence_pause_ms is not None:
+                    self.last_pause_ms = sentence_pause_ms
+            def set_sentence_pause_ms(self, pause_ms):
+                self.last_pause_ms = pause_ms
 
         stub = _StubSession()
         app._tts_session = stub
@@ -332,7 +342,38 @@ def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monk
         for d in upd_dlgs:
             app._close_dialog(d)
 
-        # 6. First-use addon prompt and Pronunciations dialog open/close cleanly
+        # 6. Gear button opens Sound Settings dialog; Male/Female, Speed, and Sentence Pause persist
+        win3 = app.open_read_aloud_window()
+        assert app._tts_btn_gear is not None
+        assert app._tts_btn_gear.cget("text") == "\u2699"
+        sdlg = app.show_read_aloud_settings_dialog()
+        sdlg.update_idletasks()
+        assert sdlg.title() == "Read-Aloud Sound Settings"
+
+        # Switch Female <-> Male (preserving US/UK accent)
+        assert app._selected_tts_voice_id() == "af_heart"
+        app._set_tts_gender("male")
+        assert app._selected_tts_voice_id() == "am_michael"
+        app._tts_voice_var.set("Emma (UK Female)")
+        app._on_tts_voice_combo_selected()
+        assert app._tts_gender_var.get() == "female"
+        app._set_tts_gender("male")
+        assert app._selected_tts_voice_id() == "bm_george"
+
+        # Shorten sentence pause down to 0ms and adjust speed -> persisted in settings.json
+        app._tts_speed_var.set(1.25)
+        app._tts_pause_ms_var.set(40)
+        app._on_tts_settings_changed(restart_audio=False)
+        assert app._selected_tts_speed() == 1.25
+        assert app._selected_tts_pause_ms() == 40
+        saved = json.loads(open(app._settings_path, encoding="utf-8").read())
+        assert saved["tts_voice"] == "bm_george"
+        assert saved["tts_speed"] == 1.25
+        assert saved["tts_sentence_pause_ms"] == 40
+        sdlg.destroy()
+        app.close_read_aloud_window()
+
+        # 7. First-use addon prompt and Pronunciations dialog open/close cleanly
         addon_dlg = app.show_read_aloud_addon_dialog(open_window_on_success=True)
         addon_dlg.update_idletasks()
         addon_dlg.destroy()

@@ -523,13 +523,13 @@ def _play_wav_interruptible(wav_path: str, duration_sec: float, stop_event: thre
         import winsound
 
         winsound.PlaySound(wav_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-        deadline = time.monotonic() + max(0.05, duration_sec) + 0.08
+        deadline = time.monotonic() + max(0.03, duration_sec) + 0.012
         try:
             while time.monotonic() < deadline:
                 if stop_event.is_set():
                     winsound.PlaySound(None, winsound.SND_PURGE)
                     return
-                time.sleep(0.025)
+                time.sleep(0.015)
         finally:
             if stop_event.is_set():
                 try:
@@ -689,6 +689,7 @@ class ReadAloudSession:
         self._overrides: dict[str, str] = {}
         self._voice = "af_heart"
         self._speed = 1.0
+        self._sentence_pause_ms = 120
 
         self._sentences: list[tuple[int, int, str]] = []
         self._cur_idx = 0
@@ -747,8 +748,9 @@ class ReadAloudSession:
         start_offset: int = 0,
         voice: str = "af_heart",
         speed: float = 1.0,
+        sentence_pause_ms: int | None = None,
     ) -> bool:
-        """Start reading *text* from *start_offset* using *voice* and *speed*."""
+        """Start reading *text* from *start_offset* using *voice*, *speed*, and *sentence_pause_ms*."""
         self.stop(silent=True)
         spans = split_sentences_for_tts(text, start_offset=start_offset)
         if not spans:
@@ -758,6 +760,8 @@ class ReadAloudSession:
         self._cur_idx = 0
         self._voice = voice
         self._speed = speed
+        if sentence_pause_ms is not None:
+            self._sentence_pause_ms = max(0, min(600, int(sentence_pause_ms)))
         self._launch_from_index(0)
         return True
 
@@ -798,12 +802,22 @@ class ReadAloudSession:
                 f"Read Aloud - sentence {target + 1}/{len(self._sentences)}",
             )
 
-    def update_voice_speed(self, voice: str, speed: float) -> None:
+    def update_voice_speed(
+        self,
+        voice: str,
+        speed: float,
+        sentence_pause_ms: int | None = None,
+    ) -> None:
+        if sentence_pause_ms is not None:
+            self._sentence_pause_ms = max(0, min(600, int(sentence_pause_ms)))
         changed = (voice != self._voice) or (abs(speed - self._speed) > 1e-4)
         self._voice = voice
         self._speed = speed
         if changed and self._state == "playing" and self._sentences:
             self._launch_from_index(self._cur_idx)
+
+    def set_sentence_pause_ms(self, pause_ms: int) -> None:
+        self._sentence_pause_ms = max(0, min(600, int(pause_ms)))
 
     def speak_sample(self, text: str, voice: str = "af_heart", speed: float = 1.0) -> None:
         """Synthesize and play a short sample phrase (used by Pronunciation Overrides 'Test')."""
@@ -901,6 +915,14 @@ class ReadAloudSession:
                         os.remove(wav_path)
                     except OSError:
                         pass
+                # Configurable inter-sentence pause (interruptible immediately on stop/pause)
+                pause_sec = max(0, int(self._sentence_pause_ms)) / 1000.0
+                if pause_sec > 0.0 and idx < total - 1 and not stop_ev.is_set() and seq == self._run_seq:
+                    pause_end = time.monotonic() + pause_sec
+                    while time.monotonic() < pause_end:
+                        if stop_ev.is_set() or seq != self._run_seq:
+                            break
+                        time.sleep(0.015)
             if completed_all and not stop_ev.is_set() and seq == self._run_seq:
                 self._emit_state("stopped", "Read Aloud - finished")
 

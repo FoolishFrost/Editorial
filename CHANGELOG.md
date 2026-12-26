@@ -4,6 +4,24 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.2.1
+
+### Simple Change Notes
+* **Gapless, Sample-Accurate Read-Aloud Pacing:** Replaced per-sentence audio device re-opening (`winsound`) with a single continuously open PortAudio (`sounddevice`) output stream inside the optional Read-Aloud worker. Setting **Pause Between Sentences** to `0 ms` now transitions smoothly without dead-air gaps or Windows audio warmup jitter, and longer pause values (`300 ms`, `600 ms`, `1.0s`) hold exact millisecond timing and update live while reading.
+* **12-Sentence Background Lookahead & Faster CPU Synthesis:** The Read-Aloud engine now pre-buffers 2 sentences before speaking and renders up to 12 sentences ahead on a dedicated background thread, eliminating stalls when a short sentence is followed by a long complex sentence, while tuning ONNX Runtime CPU threading (`intra_op_num_threads=0` + `ORT_ENABLE_ALL`) for faster throughput on 4-core+ CPUs.
+* **Tighter Silence Trimming & Wider Pause Slider (`0–1000 ms`):** Trimmed leading and trailing breath tails down to `6 ms` padding with `4 ms` click-free fades (down from `~220 ms` combined per sentence) and expanded the **Sound Settings (`⚙`)** Pause Between Sentences slider from `0–600 ms` to **`0–1000 ms`** (`0ms`, `60ms`, `120ms`, `300ms`, `600ms`, `1.0s` presets).
+
+### User-Facing Changes & Fixes
+* **Persistent Stream Worker (`tts_worker.py`):**
+  * Added `PersistentStreamPlayer` backed by `sounddevice.OutputStream` (`24 kHz`, mono, `float32`, `blocksize=960`) with dedicated synthesis and playback threads, 12-sentence lookahead queue, 2-sentence initial prebuffer, exact sample-count inter-sentence silence injection, `< 40 ms` instant stop via `stream.abort()`, live `stream_pause_ms` updates, and async `playing`/`buffering`/`finished`/`error` events.
+  * Tightened `_trim_silence` (`threshold=0.018`, `pad_samples=144` / `6 ms`, `4 ms` linear fade-in/out) and optimized ONNX `SessionOptions` (`intra_op_num_threads=0`, `inter_op_num_threads=1`, `ORT_ENABLE_ALL`).
+* **Streaming Client & Session (`tts_addon_manager.py`):**
+  * Added background stdout event reader and streaming RPC methods (`stream_start`, `stream_enqueue`, `stream_end`, `stream_pause_ms`, `stream_stop`) with automatic fallback to the 12-sentence WAV queue if PortAudio is unavailable.
+* **UI, Packaging & Docs (`editorial_ui/read_aloud_bar.py`, `editorial_ui/welcome_dialog.py`, `scripts/build_tts_addon.py`, `.github/workflows/tts-addon-release.yml`, `help/tools_menu.html`, `README.md`):**
+  * Bundled MIT-licensed `sounddevice` / PortAudio inside the standalone `editorial_tts_worker` add-on pack (zero bytes added to base `Editorial.exe`) and updated pause slider/docs to `0–1000 ms`.
+
+---
+
 ## Release Notes — Editorial v2.2.0
 
 ### Simple Change Notes

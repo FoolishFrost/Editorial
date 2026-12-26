@@ -673,7 +673,7 @@ class WelcomeDialogMixin:
                 "Floating Controls & Sound Settings  (Ctrl+Shift+L)",
                 "Tools → Read Aloud opens a compact floating control window that stays out of your "
                 "way. Click the ⚙ gear button to switch Male/Female US & UK voices, adjust reading "
-                "speed, shorten sentence pauses (0–600 ms), or teach custom character pronunciations.",
+                "speed, adjust sentence pauses (0–1000 ms), or teach custom character pronunciations.",
             ),
             (
                 "Built for Real Editing Passes",

@@ -15,10 +15,10 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 </p>
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.2.0/Editorial-Setup-2.2.0.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.0/Editorial-2.2.0-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.0/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.2.0
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/Editorial-Setup-2.2.1.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/Editorial-2.2.1-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.2.1/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.2.1
 
 ## Screenshots
 ![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)
@@ -72,7 +72,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 - **Per-Manuscript Project Settings (`.editorial.json`)**: Automatically saves and loads book-specific POV names, POV choice, ignored consistency groups, and mode thresholds alongside each manuscript so separate books never cross-contaminate.
 - **Silent Auto-Save & Crash Recovery**: Periodically writes atomic local recovery snapshots every 60 seconds (including rich formatting, preserved tokens, and multi-scene Scrivener drafts) and saves rolling timestamped `.bak` backups in `%APPDATA%\Foolish Designs\Editorial\backups`.
 - **7-Page Welcome & Tips Window (`Help → Welcome & Tips…`)**: Guided onboarding covering Editorial's visualization-first philosophy, backup safety reminder, new-book prep checklist, symptom-to-tool lookup table, `ⓘ` context-help buttons and manuals, heatmap scrubbing & middle-mouse rapid scroll shortcuts, right-click voice customization, and accessing/installing the optional Offline Read-Aloud voice pack (with a *Show on startup* toggle).
-- **Optional Offline Read-Aloud Add-On (`Tools → Read Aloud`, `Ctrl+Shift+L`)**: Keeps Editorial's base download lean (~67 MB) while offering a one-click optional Kokoro-82M offline voice pack (~100 MB, 100% local CPU across Windows/Linux/macOS, zero cloud, zero GPLv3) managed under **Help → Check for Updates**. Features a compact free-floating speech window (closing it never interrupts playback), vertically centered live sentence highlighting, instant click/edit auto-pause with cursor re-sync, a `⚙` **Sound Settings** dialog (Male/Female US & UK voices, reading speed `0.75×–1.75×`, adjustable inter-sentence pause `0–600 ms`), and custom character pronunciation overrides (`pronunciations.txt`).
+- **Optional Offline Read-Aloud Add-On (`Tools → Read Aloud`, `Ctrl+Shift+L`)**: Keeps Editorial's base download lean (~67 MB) while offering a one-click optional Kokoro-82M offline voice pack (~100 MB, 100% local CPU across Windows/Linux/macOS, zero cloud, zero GPLv3) managed under **Help → Check for Updates**. Features a compact free-floating speech window (closing it never interrupts playback), vertically centered live sentence highlighting, instant click/edit auto-pause with cursor re-sync, a `⚙` **Sound Settings** dialog (Male/Female US & UK voices, reading speed `0.75×–1.75×`, adjustable inter-sentence pause `0–1000 ms`), and custom character pronunciation overrides (`pronunciations.txt`).
 - **Full Settings & Reset to Defaults**: Configure all mode thresholds, toggles, and customizable word lists from `File → Settings…`, with a one-click **Reset to Defaults** button.
 
 ## Source & License

@@ -76,6 +76,12 @@ def get_user_app_data_dir() -> str:
     return os.path.join(base, COMPANY_NAME, APP_NAME)
 
 
+def get_portable_addon_dir() -> str:
+    """Return optional portable add-on folder alongside the executable (``<exe_dir>/addons/read_aloud``)."""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, "addons", "read_aloud")
+
+
 def get_read_aloud_addon_dir() -> str:
     """Return the per-user directory holding the installed Read-Aloud add-on pack."""
     return os.path.join(get_user_app_data_dir(), "addons", "read_aloud")
@@ -121,8 +127,24 @@ def _find_first_file(root: str, candidates: tuple[str, ...]) -> str:
 
 
 def get_addon_status(addon_dir: str | None = None) -> AddonStatus:
-    """Inspect whether the Read-Aloud add-on pack is installed and runnable."""
-    target = addon_dir or get_read_aloud_addon_dir()
+    """Inspect whether the Read-Aloud add-on pack is installed and runnable.
+
+    When *addon_dir* is omitted, checks per-user AppData first, then a portable
+    ``<exe_dir>/addons/read_aloud`` directory alongside ``Editorial.exe``.
+    """
+    if addon_dir is None:
+        user_dir = get_read_aloud_addon_dir()
+        user_status = get_addon_status(user_dir)
+        if user_status.installed:
+            return user_status
+        portable_dir = get_portable_addon_dir()
+        if os.path.normcase(os.path.abspath(portable_dir)) != os.path.normcase(os.path.abspath(user_dir)):
+            port_status = get_addon_status(portable_dir)
+            if port_status.installed:
+                return port_status
+        return user_status
+
+    target = addon_dir
     if not os.path.isdir(target):
         return AddonStatus(installed=False, addon_dir=target)
 

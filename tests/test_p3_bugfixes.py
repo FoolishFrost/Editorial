@@ -33,9 +33,9 @@ def test_bug35_package_linux_includes_data_files_and_hidden_imports():
 # BUG-36: Stale session cleared on Save As .txt + UUID path traversal + ReDoS
 # ---------------------------------------------------------------------------
 
-def test_bug36_stale_docx_session_cleared_on_save_as_txt_and_security_guards(tmp_path):
+def test_bug36_stale_docx_session_cleared_on_save_as_rtf_and_security_guards(tmp_path):
     docx_p = str(tmp_path / "book.docx")
-    txt_p = str(tmp_path / "book.txt")
+    rtf_p = str(tmp_path / "book.rtf")
     doc = docx.Document()
     doc.add_paragraph("Hello world.")
     doc.save(docx_p)
@@ -46,9 +46,9 @@ def test_bug36_stale_docx_session_cleared_on_save_as_txt_and_security_guards(tmp
         app = EditorialApp(root)
         app._open_file_path(docx_p)
         assert app._docx_session is not None
-        assert app._write(txt_p) is True
+        assert app._write(rtf_p) is True
         assert app._docx_session is None
-        assert app._rtf_session is None
+        assert app._rtf_session is not None
     finally:
         root.destroy()
 

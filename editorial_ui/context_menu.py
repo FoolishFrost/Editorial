@@ -437,8 +437,9 @@ class ContextMenuMixin:
                 except tk.TclError:
                     pass
 
-            # Document Note / Word Comment right-click menu (Formatted View only)
-            if self._formatted_view_var.get():
+            # Document Note / Word Comment right-click menu (Formatted View or Note Mode)
+            in_note_mode = bool(getattr(self, "_note_mode_active", False))
+            if self._formatted_view_var.get() or in_note_mode:
                 note_tag = next((t for t in tags if t.startswith("doc_note_")), None)
                 if note_tag and note_tag in self._doc_notes:
                     note_info = self._doc_notes[note_tag]
@@ -449,21 +450,27 @@ class ContextMenuMixin:
                     menu = tk.Menu(self.root, **self._menu_theme_kwargs())
                     menu.add_command(label=f"Note ({author}): {preview}", state="disabled")
                     menu.add_separator()
-                    menu.add_command(label="Edit Note\u2026", command=lambda nt=note_tag: self._open_note_dialog(note_tag=nt))
+                    if in_note_mode:
+                        menu.add_command(
+                            label="Edit Note in Drawer",
+                            command=lambda nt=note_tag: self._show_note_drawer_for_tag(nt, focus_input=True),
+                        )
+                    else:
+                        menu.add_command(label="Edit Note\u2026", command=lambda nt=note_tag: self._open_note_dialog(note_tag=nt))
                     menu.add_command(label="Remove Note", command=lambda nt=note_tag: self._remove_note_by_tag(nt))
                     menu.tk_popup(event.x_root, event.y_root)
                     return
 
-            # Selection fallback: allow adding a selected word/phrase to Editorial lists (and Add Note in Formatted View)
+            # Selection fallback: allow adding a selected word/phrase to Editorial lists (and Add Note in Formatted View / Note Mode)
             try:
                 if self.text.tag_ranges(tk.SEL):
                     sel_text = self.text.get(tk.SEL_FIRST, tk.SEL_LAST).strip()
                     words_in_sel = sel_text.split()
-                    in_formatted = bool(self._formatted_view_var.get())
+                    can_add_note = bool(self._formatted_view_var.get()) or in_note_mode
                     can_add_list = bool(sel_text and "\n" not in sel_text and 1 <= len(words_in_sel) <= 5 and len(sel_text) <= 45)
-                    if sel_text and (in_formatted or can_add_list):
+                    if sel_text and (can_add_note or can_add_list):
                         menu = tk.Menu(self.root, **self._menu_theme_kwargs())
-                        if in_formatted:
+                        if can_add_note:
                             menu.add_command(label="Add Note\u2026", command=self._add_or_edit_note)
                             if can_add_list:
                                 menu.add_separator()

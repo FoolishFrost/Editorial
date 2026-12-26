@@ -152,6 +152,7 @@ from editorial_config import (
     EDITOR_MODE_CONSISTENCY,
     EDITOR_MODE_STICKY,
     EDITOR_MODE_CRUTCH,
+    EDITOR_MODE_NOTES,
     EDITOR_MODES,
     ARCH_TAG_STYLES,
     ARCH_FRIENDLY_LABELS,
@@ -173,6 +174,7 @@ from editorial_ui.outline_panel import OutlinePanelMixin
 from editorial_ui.scrivener_binder import ScrivenerBinderMixin
 from editorial_ui.context_menu import ContextMenuMixin
 from editorial_ui.mode_runner import ModeRunnerMixin
+from editorial_ui.note_mode import NoteModeMixin
 from editorial_ui.read_aloud_bar import ReadAloudMixin
 from editorial_ui.welcome_dialog import WelcomeDialogMixin
 from editorial_ui.chrome import ChromeMixin
@@ -182,6 +184,7 @@ from theme_manager import THEME_DARK, THEME_SYSTEM, get_theme_manager
 
 class EditorialApp(
     ChromeMixin,
+    NoteModeMixin,
     ReadAloudMixin,
     WelcomeDialogMixin,
     SettingsDialogMixin,
@@ -214,6 +217,7 @@ class EditorialApp(
         self._rtf_session: Any | None = None
         self._init_scrivener_state()
         self._init_read_aloud_state()
+        self._init_note_mode_state()
         self._formatted_view_var = tk.BooleanVar(value=False)
         self._show_doc_highlights_var = tk.BooleanVar(value=True)
         self._show_welcome_on_startup_var = tk.BooleanVar(value=True)

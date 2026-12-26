@@ -220,6 +220,11 @@ class UndoClipboardMixin:
             self._reapply_all_doc_note_underlines()
         self.text.edit_modified(True)
         self._update_title_dirty()
+        if getattr(self, "_note_mode_active", False):
+            if hasattr(self, "_refresh_note_mode_highlights"):
+                self._refresh_note_mode_highlights()
+            if hasattr(self, "_sync_note_drawer_to_cursor"):
+                self._sync_note_drawer_to_cursor()
 
     def _apply_format_snapshot(self, snap: dict[str, Any], *, use_after: bool) -> None:
         start = snap["start"]
@@ -250,6 +255,11 @@ class UndoClipboardMixin:
             self._refresh_doc_highlight_visibility()
         self.text.edit_modified(True)
         self._update_title_dirty()
+        if getattr(self, "_note_mode_active", False):
+            if hasattr(self, "_refresh_note_mode_highlights"):
+                self._refresh_note_mode_highlights()
+            if hasattr(self, "_sync_note_drawer_to_cursor"):
+                self._sync_note_drawer_to_cursor()
 
     def _refresh_ui_after_undo_redo(self) -> None:
         """Keep status bar, counts, line numbers, indent, and active mode dirty state in sync after undo/redo (BUG-20)."""
@@ -297,6 +307,11 @@ class UndoClipboardMixin:
                 self.text.configure(undo=True)
         self.text.edit_modified(True)
         self._update_title_dirty()
+        if getattr(self, "_note_mode_active", False):
+            if hasattr(self, "_refresh_note_mode_highlights"):
+                self._refresh_note_mode_highlights()
+            if hasattr(self, "_sync_note_drawer_to_cursor"):
+                self._sync_note_drawer_to_cursor()
 
     def _undo(self) -> None:
         self._in_undo_redo = True
@@ -1204,6 +1219,11 @@ class UndoClipboardMixin:
             self._redo_timeline.clear()
         self.text.edit_modified(True)
         self._update_title_dirty()
+        if getattr(self, "_note_mode_active", False):
+            if hasattr(self, "_refresh_note_mode_highlights"):
+                self._refresh_note_mode_highlights()
+            if hasattr(self, "_sync_note_drawer_to_cursor"):
+                self._sync_note_drawer_to_cursor()
 
         if had_sel:
             try:

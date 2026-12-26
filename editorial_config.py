@@ -95,6 +95,14 @@ EDITOR_MODE_SPELL = "spelling_checker"
 EDITOR_MODE_CONSISTENCY = "consistency_checker"
 EDITOR_MODE_STICKY = "sticky_sentences"
 EDITOR_MODE_CRUTCH = "crutch_words"
+EDITOR_MODE_NOTES = "notes"
+
+READ_ALOUD_FLAG_TEXT = "[Read Aloud]"
+
+
+def is_read_aloud_flag_note(text: str) -> bool:
+    """Return True when *text* is an unedited Read-Aloud Ctrl-tap flag marker."""
+    return (text or "").strip() == READ_ALOUD_FLAG_TEXT
 
 EDITOR_MODES: list[tuple[str, str]] = [
     ("Editor Off", EDITOR_MODE_OFF),
@@ -116,6 +124,8 @@ EDITOR_MODES: list[tuple[str, str]] = [
     ("Punctuation", EDITOR_MODE_PUNCT),
     ("Spelling Checker", EDITOR_MODE_SPELL),
     ("Consistency Checker", EDITOR_MODE_CONSISTENCY),
+    # Review & Notes
+    ("Note Mode", EDITOR_MODE_NOTES),
 ]
 
 ARCH_TAG_STYLES: tuple[tuple[str, str, str, bool], ...] = (

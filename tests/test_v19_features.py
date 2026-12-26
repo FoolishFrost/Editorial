@@ -204,7 +204,7 @@ def test_dirty_title_indicator(tmp_path):
         app._update_title_dirty()
         assert root.title().endswith(" *")
 
-        target = str(tmp_path / "draft.txt")
+        target = str(tmp_path / "draft.rtf")
         app._write(target)
         assert not root.title().endswith("*")
     finally:

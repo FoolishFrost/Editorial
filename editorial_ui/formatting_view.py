@@ -1653,7 +1653,8 @@ class FormattingViewMixin:
         return None
 
     def _add_or_edit_note(self) -> None:
-        if not self._formatted_view_var.get():
+        if getattr(self, "_note_mode_active", False) or not self._formatted_view_var.get():
+            self._add_note_from_note_mode()
             return
         existing = self._find_note_tag_at(self.text.index(tk.INSERT))
         if existing:
@@ -1957,9 +1958,16 @@ class FormattingViewMixin:
         if "fmt_bold" in by_tag and "fmt_italic" in by_tag:
             self._sync_bold_italic_combo("1.0", "end")
         self._refresh_level2_formatted_elements()
+        if getattr(self, "_note_mode_active", False):
+            if hasattr(self, "_hide_note_drawer"):
+                self._hide_note_drawer()
+            if hasattr(self, "_refresh_note_mode_highlights"):
+                self._refresh_note_mode_highlights()
 
     def _collect_paragraphs_from_editor(self) -> list[ParagraphLoadData]:
         """Collect all paragraphs and their live inline/alignment/note tags from self.text."""
+        if hasattr(self, "_commit_note_drawer_edit"):
+            self._commit_note_drawer_edit()
         full_text = self.text.get("1.0", "end-1c")
         lines = full_text.split("\n")
         num_lines = len(lines)

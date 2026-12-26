@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
-from editorial_config import TTS_CURATED_VOICES, TTS_SPEED_CHOICES
+from editorial_config import EDITOR_MODE_NOTES, TTS_CURATED_VOICES, TTS_SPEED_CHOICES
 from theme_manager import get_active_palette
 from tts_addon_manager import (
     AddonStatus,
@@ -215,6 +215,9 @@ class ReadAloudMixin:
 
         # Closing the floating window NEVER stops or pauses reading!
         win.protocol("WM_DELETE_WINDOW", self.close_read_aloud_window)
+        # Allow standalone Ctrl tap to flag the spoken sentence even when the floating window has focus
+        win.bind("<KeyPress>", self._on_tts_ctrl_key_press, add="+")
+        win.bind("<KeyRelease>", self._on_tts_ctrl_key_release, add="+")
 
         win.update_idletasks()
         if self._tts_win_geom:
@@ -516,8 +519,15 @@ class ReadAloudMixin:
             session.pause()
             return
         if session.state == "paused" and not self._tts_resync_from_cursor:
+            if getattr(self, "_active_editor_mode", None) != EDITOR_MODE_NOTES:
+                self.set_editor_mode(EDITOR_MODE_NOTES)
             session.resume()
             return
+        # Switch to Note Mode immediately when Read Aloud begins reading (O(notes), <2 ms)
+        if getattr(self, "_active_editor_mode", None) != EDITOR_MODE_NOTES:
+            self.set_editor_mode(EDITOR_MODE_NOTES)
+        if hasattr(self, "_hide_note_drawer") and getattr(self, "_note_drawer_visible", False):
+            self._hide_note_drawer()
         # Fresh start or resume after user clicked/edited -> sync cleanly from cursor
         self._tts_resync_from_cursor = False
         content = self.text.get("1.0", "end-1c")
@@ -637,6 +647,8 @@ class ReadAloudMixin:
                 e_idx = self._offset_to_tk_index(end_char, line_starts, pill_map)
                 self.text.tag_add("tts_reading", s_idx, e_idx)
                 self.text.tag_raise("tts_reading")
+                if getattr(self, "_note_mode_active", False):
+                    self.text.tag_raise("note_mode_flag")
                 self._tts_last_highlight_range = (s_idx, e_idx)
                 self._center_tts_sentence_in_view(s_idx, e_idx)
             except Exception:

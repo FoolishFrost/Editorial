@@ -40,6 +40,7 @@ from editorial_config import (
     EDITOR_MODE_ECHO,
     EDITOR_MODE_EMOTION,
     EDITOR_MODE_FILTER,
+    EDITOR_MODE_NOTES,
     EDITOR_MODE_OFF,
     EDITOR_MODE_PACING,
     EDITOR_MODE_PASSIVE,
@@ -401,6 +402,16 @@ class ChromeMixin:
             command=self._on_tools_mode_selected,
         )
         self._tools_mode_entries.append((int(tm.index("end")), "Consistency Checker", EDITOR_MODE_CONSISTENCY))
+        tm.add_separator()
+        # Review & Notes
+        tm.add_radiobutton(
+            label="Note Mode",
+            variable=self._editor_mode_var,
+            value=EDITOR_MODE_NOTES,
+            command=self._on_tools_mode_selected,
+            accelerator="Ctrl+Shift+N",
+        )
+        self._tools_mode_entries.append((int(tm.index("end")), "Note Mode", EDITOR_MODE_NOTES))
         tm.add_separator()
         tm.add_command(label="Refresh", command=self._on_filter_refresh_clicked, accelerator="F5")
         self._tools_refresh_index = int(tm.index("end"))
@@ -765,6 +776,23 @@ class ChromeMixin:
         )
         ToolTip(self._consistency_clear_focus_btn, "Return to showing all consistency conflicts")
 
+        self._note_add_btn = tk.Button(
+            self._toolbar,
+            text="+ Add Note",
+            command=self._add_note_from_note_mode,
+            bg=BG_OVERLAY,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief="flat",
+            bd=0,
+            padx=9,
+            pady=3,
+            cursor="hand2",
+            font=("Segoe UI", 9, "bold"),
+        )
+        ToolTip(self._note_add_btn, "Attach a note to selected text or edit the note at cursor (Ctrl+Alt+M)")
+
         self._sticky_slider_label = tk.Label(
             self._toolbar,
             text=f"Glue \u2265 {self._sticky_threshold_pct}%",
@@ -1110,9 +1138,13 @@ class ChromeMixin:
         )
         self._lineno.pack(side=tk.LEFT, fill=tk.Y)
 
+        # Text + collapsible bottom Note Drawer column
+        self._text_column = tk.Frame(container, bg=BG, bd=0, highlightthickness=0)
+        self._text_column.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
         # Main text widget
         self.text = tk.Text(
-            container,
+            self._text_column,
             bg=BG, fg=TEXT,
             insertbackground=ACCENT,
             selectbackground=ACCENT, selectforeground=BG,
@@ -1125,7 +1157,8 @@ class ChromeMixin:
             spacing1=3, spacing3=3,
             yscrollcommand=self._on_text_scroll,
         )
-        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.text.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._build_note_drawer(self._text_column)
         self._scrollbar.config(command=self._on_scrollbar_move)
 
         # Tag styles for each filter category
@@ -1227,6 +1260,24 @@ class ChromeMixin:
             "tts_reading",
             background=BLUE_BG,
             foreground=TEXT,
+            underline=1,
+        )
+        self.text.tag_configure(
+            "note_mode_hit",
+            background="#4d3816",
+            foreground="#f9e2af",
+            underline=1,
+        )
+        self.text.tag_configure(
+            "note_mode_flag",
+            background=RED_BG,
+            foreground=RED_FG,
+            underline=1,
+        )
+        self.text.tag_configure(
+            "note_mode_active",
+            background=ACCENT,
+            foreground=BG,
             underline=1,
         )
         self.text.tag_configure(
@@ -1461,6 +1512,8 @@ class ChromeMixin:
         root.bind("<Control-Shift-E>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_EMOTION))
         root.bind("<Control-Shift-R>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_ECHO))
         root.bind("<Control-Shift-M>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_PACING))
+        root.bind("<Control-Shift-N>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_NOTES))
+        root.bind("<Control-Shift-n>", lambda _e: self._toggle_editor_mode_shortcut(EDITOR_MODE_NOTES))
         root.bind("<Control-Shift-O>", lambda _e: self._toggle_outline_panel())
         root.bind("<Control-Shift-o>", lambda _e: self._toggle_outline_panel())
         root.bind("<Control-Shift-L>", lambda _e: self.toggle_read_aloud_bar())
@@ -1495,6 +1548,9 @@ class ChromeMixin:
         self.text.bind("<KeyPress>", self._on_text_keypress_pause_tts, add="+")
         self.text.bind("<Button-1>", self._break_text_undo_group, add="+")
         self.text.bind("<Button-1>", lambda _e: self._pause_read_aloud_on_user_interaction(), add="+")
+        self.text.bind("<ButtonRelease-1>", self._sync_note_drawer_to_cursor, add="+")
+        root.bind("<KeyPress>", self._on_tts_ctrl_key_press, add="+")
+        root.bind("<KeyRelease>", self._on_tts_ctrl_key_release, add="+")
         root.bind("<Control-equal>",   lambda _e: self._zoom_in())
         root.bind("<Control-minus>",   lambda _e: self._zoom_out())
         root.protocol("WM_DELETE_WINDOW", self.quit_app)
@@ -1824,6 +1880,9 @@ class ChromeMixin:
                 "word_confusion": dict(underline=True, underlinefg=pal["conf_fg"], foreground=pal["conf_fg"]),
                 "ngram_hit": dict(foreground=pal["ngram_fg"], background=pal["ngram_bg"]),
                 "tts_reading": dict(background=pal["blue_bg"], foreground=pal["text"], underline=1),
+                "note_mode_hit": dict(background=pal["cons_min_bg"], foreground=pal["cons_min_fg"], underline=1),
+                "note_mode_flag": dict(background=pal["red_bg"], foreground=pal["red_fg"], underline=1),
+                "note_mode_active": dict(background=pal["accent"], foreground=pal["bg"], underline=1),
                 "find_match": dict(background=pal["find_bg"], foreground=pal["text"]),
             }
             for tname, cfg_kw in tag_styles.items():
@@ -1846,9 +1905,11 @@ class ChromeMixin:
                         except tk.TclError:
                             pass
 
-        # Update Read-Aloud bar theme if initialized
+        # Update Read-Aloud bar & Note Drawer themes if initialized
         if hasattr(self, "_theme_read_aloud_bar"):
             self._theme_read_aloud_bar(pal)
+        if hasattr(self, "_theme_note_drawer"):
+            self._theme_note_drawer(pal)
 
         # Update indicator subsystem palette
         if hasattr(self, "_indicators") and hasattr(self._indicators, "colors"):
@@ -2175,6 +2236,10 @@ class ChromeMixin:
             EDITOR_MODE_CLICHE: [(pal["cliche_bg"], pal["cliche_fg"], "Cliche")],
             EDITOR_MODE_REDUNDANCY: [(pal["redundancy_bg"], pal["redundancy_fg"], "Redundancy")],
             EDITOR_MODE_PASSIVE: [(pal["passive_bg"], pal["passive_fg"], "Passive Voice")],
+            EDITOR_MODE_NOTES: [
+                (pal["red_bg"], pal["red_fg"], "Read-Aloud Flag"),
+                (pal["cons_min_bg"], pal["cons_min_fg"], "Note"),
+            ],
         }
 
         items = legend_map.get(self._active_editor_mode, [])
@@ -2292,6 +2357,7 @@ class ChromeMixin:
             EDITOR_MODE_CONSISTENCY: "consistency",
             EDITOR_MODE_STICKY: "sticky-sentences",
             EDITOR_MODE_CRUTCH: "crutch-words",
+            EDITOR_MODE_NOTES: "tools-menu",
         }
         anchor = anchor_map.get(mode, "")
         self.open_local_help(anchor)
@@ -2593,6 +2659,8 @@ class ChromeMixin:
 
         if self._echo_active and not self._mode_wrapper_processing:
             self._schedule_echo_focus_refresh()
+        if getattr(self, "_note_mode_active", False):
+            self._sync_note_drawer_to_cursor()
         if self._skip_filter_schedule_once:
             self._skip_filter_schedule_once = False
             return
@@ -2625,5 +2693,7 @@ class ChromeMixin:
         self._update_status()
         if self._echo_active and not self._mode_wrapper_processing:
             self._schedule_echo_focus_refresh()
+        if getattr(self, "_note_mode_active", False):
+            self._sync_note_drawer_to_cursor()
 
 

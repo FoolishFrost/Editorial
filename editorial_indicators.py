@@ -235,6 +235,38 @@ class IndicatorSubsystem:
             elif getattr(self.app, "_crutch_active", False):
                 source_fracs = getattr(self.app, "_crutch_hit_fracs", [])
                 fill_color = "#cba6f7" # Crutch words color (lavender/mauve)
+            elif getattr(self.app, "_note_mode_active", False):
+                # 2-tier stacked Note Mode heatmap: Coral/Red (Read-Aloud Flags) + Warm Gold (Manuscript Notes)
+                flag_fracs = getattr(self.app, "_note_mode_flag_fracs", [])
+                note_fracs = getattr(self.app, "_note_mode_note_fracs", [])
+                f_counts = [0 for _ in range(pages)]
+                n_counts = [0 for _ in range(pages)]
+                for frac in flag_fracs:
+                    f_counts[min(pages - 1, max(0, int(frac * pages)))] += 1
+                for frac in note_fracs:
+                    n_counts[min(pages - 1, max(0, int(frac * pages)))] += 1
+                totals = [f_counts[i] + n_counts[i] for i in range(pages)]
+                max_total = max(totals, default=0)
+                avail_w = max(1, width - 2)
+                for i in range(pages):
+                    y1 = int((i * height) / pages)
+                    y2 = max(y1 + 2, int(((i + 1) * height) / pages))
+                    total = totals[i]
+                    if total <= 0 or max_total <= 0:
+                        continue
+                    row_w = max(2, int((total / max_total) * avail_w))
+                    f_w = int(row_w * (f_counts[i] / total))
+                    if f_counts[i] > 0 and f_w == 0:
+                        f_w = 2
+                    n_w = max(0, row_w - f_w)
+                    if n_counts[i] > 0 and n_w == 0:
+                        n_w = min(2, max(0, avail_w - f_w))
+                    x = 1
+                    if f_w > 0:
+                        self.app._density.create_rectangle(x, y1, min(width - 1, x + f_w), y2, fill=self.colors["RED_FG"], outline="")
+                        x += f_w
+                    if n_w > 0:
+                        self.app._density.create_rectangle(x, y1, min(width - 1, x + n_w), y2, fill="#f9e2af", outline="")
             elif getattr(self.app, "_consistency_active", False):
                 focused_group = getattr(self.app, "_consistency_focused_group", None)
                 if focused_group:

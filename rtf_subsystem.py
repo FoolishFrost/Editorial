@@ -85,6 +85,8 @@ _PRESERVE_RAW_GROUPS: dict[str, tuple[str, str]] = {
 
 # Default Scrivener 3 Inspector Comment highlight color (soft yellow, R G B floats)
 DEFAULT_SCRIV_COMMENT_COLOR = "0.996078 0.964706 0.737255"
+# Distinct coral/salmon Inspector Comment color for unedited Read-Aloud Ctrl-tap flags
+READ_ALOUD_SCRIV_COMMENT_COLOR = "0.988235 0.686275 0.568627"
 
 
 @dataclass
@@ -1400,13 +1402,14 @@ def serialize_paragraphs_to_rtf(
         new_id = str(uuid.uuid4()).upper()
         used_cmt_ids.add(new_id)
         assert scrivener_comments_out is not None
+        is_tts_flag = clean == "[Read Aloud]"
         scrivener_comments_out.append(
             ScrivenerCommentEntry(
                 comment_id=new_id,
                 text=clean,
                 is_footnote=False,
                 collapsed="No",
-                color=DEFAULT_SCRIV_COMMENT_COLOR,
+                color=READ_ALOUD_SCRIV_COMMENT_COLOR if is_tts_flag else DEFAULT_SCRIV_COMMENT_COLOR,
                 raw_rtf=None,
             )
         )

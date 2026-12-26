@@ -24,6 +24,7 @@ from editorial_config import (
     EDITOR_MODE_ECHO,
     EDITOR_MODE_EMOTION,
     EDITOR_MODE_FILTER,
+    EDITOR_MODE_NOTES,
     EDITOR_MODE_OFF,
     EDITOR_MODE_PACING,
     EDITOR_MODE_PASSIVE,
@@ -344,6 +345,7 @@ class FileIOMixin:
             or getattr(self, "_consistency_active", False)
             or getattr(self, "_sticky_active", False)
             or getattr(self, "_crutch_active", False)
+            or getattr(self, "_note_mode_active", False)
             or (self._analysis_visible and getattr(self, "_selected_ngram", None) is not None)
         )
 
@@ -456,6 +458,14 @@ class FileIOMixin:
         if self._sticky_ignore_dialogue_check.winfo_manager():
             self._sticky_ignore_dialogue_check.pack_forget()
 
+        if hasattr(self, "_note_add_btn"):
+            if mode == EDITOR_MODE_NOTES:
+                if not self._note_add_btn.winfo_manager():
+                    self._note_add_btn.pack(side=tk.LEFT, padx=(8, 6), after=self._mode_combo)
+            else:
+                if self._note_add_btn.winfo_manager():
+                    self._note_add_btn.pack_forget()
+
         if hasattr(self, "_nav_prev_btn") and hasattr(self, "_nav_next_btn"):
             if mode not in (EDITOR_MODE_OFF, EDITOR_MODE_PACING):
                 if not self._nav_prev_btn.winfo_manager():
@@ -512,6 +522,8 @@ class FileIOMixin:
             return ("sticky_high", "sticky_warn")
         if mode == EDITOR_MODE_CRUTCH:
             return ("crutch_hit",)
+        if mode == EDITOR_MODE_NOTES:
+            return ("note_mode_flag", "note_mode_hit")
         if mode == EDITOR_MODE_ARCH:
             arch_vis = getattr(self, "_arch_visible", {})
             base_order = (
@@ -609,6 +621,8 @@ class FileIOMixin:
         self.text.see(target_s)
         self.text.focus_set()
         self._lbl_filter.config(text=f"Hit {chosen + 1} of {len(ranges)}")
+        if getattr(self, "_note_mode_active", False) and hasattr(self, "_sync_note_drawer_to_cursor"):
+            self._sync_note_drawer_to_cursor()
         return True
 
     def _clear_mode_highlights(self, mode: str) -> None:
@@ -643,6 +657,8 @@ class FileIOMixin:
             self._clear_sticky_highlights()
         elif mode == EDITOR_MODE_CRUTCH:
             self._clear_crutch_highlights()
+        elif mode == EDITOR_MODE_NOTES:
+            self._clear_note_mode_highlights()
 
     def set_editor_mode(self, mode: str) -> None:
         if mode not in self._mode_to_label:
@@ -696,6 +712,7 @@ class FileIOMixin:
         self._consistency_active = False
         self._sticky_active = False
         self._crutch_active = False
+        self._note_mode_active = False
 
         # Clear N-gram selection state immediately (instant UI update)
         if mode != EDITOR_MODE_OFF and (getattr(self, "_selected_ngram", None) is not None or self._ngram_hit_fracs):
@@ -741,6 +758,8 @@ class FileIOMixin:
             self._sticky_active = True
         elif mode == EDITOR_MODE_CRUTCH:
             self._crutch_active = True
+        elif mode == EDITOR_MODE_NOTES:
+            self._note_mode_active = True
 
         # Update indicator bands cleanly without unnecessary hide/show layout thrash
         if mode == EDITOR_MODE_PUNCT:
@@ -762,6 +781,12 @@ class FileIOMixin:
             except tk.TclError:
                 pass
             self._clear_mode_highlights(current)
+            return
+
+        # Note Mode is O(notes) (<2 ms) — switch synchronously with zero UI lock or flicker
+        if mode == EDITOR_MODE_NOTES:
+            self._clear_mode_highlights(current)
+            self._run_note_mode()
             return
 
         label = self._mode_to_label.get(mode, mode)
@@ -821,9 +846,11 @@ class FileIOMixin:
         self.root.after(20, _launch_mode)
 
     def save_file(self) -> bool:
+        if hasattr(self, "_commit_note_drawer_edit"):
+            self._commit_note_drawer_edit()
         if getattr(self, "_scrivener_project", None) is not None:
             return self._save_scrivener_project_scenes()
-        if self.current_file:
+        if self.current_file and self.current_file.lower().endswith((".docx", ".rtf")):
             return self._write(self.current_file)
         return self.save_file_as()
 
@@ -833,33 +860,18 @@ class FileIOMixin:
         is_docx = self._docx_session is not None or (
             bool(self.current_file) and self.current_file.lower().endswith(".docx")
         )
-        is_rtf = getattr(self, "_rtf_session", None) is not None or (
-            bool(self.current_file) and self.current_file.lower().endswith(".rtf")
-        )
         if is_docx:
             filetypes = [
                 ("Word Document",    "*.docx"),
                 ("Rich Text Format", "*.rtf"),
-                ("Text files",       "*.txt"),
-                ("Markdown",         "*.md"),
-                ("All files",        "*.*"),
             ]
-        elif is_rtf:
-            filetypes = [
-                ("Rich Text Format", "*.rtf"),
-                ("Word Document",    "*.docx"),
-                ("Text files",       "*.txt"),
-                ("Markdown",         "*.md"),
-                ("All files",        "*.*"),
-            ]
+            default_ext = ".docx"
         else:
             filetypes = [
-                ("Text files",       "*.txt"),
-                ("Word Document",    "*.docx"),
                 ("Rich Text Format", "*.rtf"),
-                ("Markdown",         "*.md"),
-                ("All files",        "*.*"),
+                ("Word Document",    "*.docx"),
             ]
+            default_ext = ".rtf"
 
         dlg_kwargs: dict[str, object] = {
             "defaultextension": "",
@@ -882,14 +894,13 @@ class FileIOMixin:
         type_to_ext = {
             "Word Document": ".docx",
             "Rich Text Format": ".rtf",
-            "Text files": ".txt",
-            "Markdown": ".md",
         }
         wanted_ext = type_to_ext.get(selected_type)
-        if wanted_ext and not path.lower().endswith(wanted_ext):
-            base, cur_ext = os.path.splitext(path)
-            # If user clicked an existing .txt/.md/.docx/.rtf to grab its name and switched Save as type,
-            # replace the old extension with the newly chosen format's extension.
+        base, cur_ext = os.path.splitext(path)
+        if not wanted_ext:
+            wanted_ext = cur_ext.lower() if cur_ext.lower() in (".docx", ".rtf") else default_ext
+        if not path.lower().endswith(wanted_ext):
+            # Promote plain text (.txt/.md) or mismatched extensions to the chosen rich format (.rtf/.docx)
             if cur_ext.lower() in (".txt", ".md", ".docx", ".rtf", ""):
                 new_path = base + wanted_ext
                 if os.path.exists(new_path) and os.path.abspath(new_path) != os.path.abspath(path):
@@ -899,6 +910,8 @@ class FileIOMixin:
                     ):
                         return False
                 path = new_path
+            else:
+                path = path + wanted_ext
 
         if not self._write(path):
             return False
@@ -1116,23 +1129,10 @@ class FileIOMixin:
                 self._rtf_session = session
                 self._docx_session = None
             else:
-                content = self.text.get("1.0", "end-1c")
-                tmp_path = path + ".tmp"
-                try:
-                    with open(tmp_path, "w", encoding="utf-8") as fh:
-                        fh.write(content)
-                    os.replace(tmp_path, path)
-                except OSError:
-                    try:
-                        if os.path.exists(tmp_path):
-                            os.remove(tmp_path)
-                    except OSError:
-                        pass
-                    with open(path, "w", encoding="utf-8") as fh:
-                        fh.write(content)
-                # Clear stale rich document sessions when saved as plain text/markdown (BUG-36)
-                self._docx_session = None
-                self._rtf_session = None
+                raise ValueError(
+                    "Plain text (.txt) saving is not supported. "
+                    "Save as Rich Text Format (.rtf) or Word Document (.docx) to preserve formatting and notes."
+                )
             self.text.edit_modified(False)
             self._update_title_dirty()
             if self.current_file is None:

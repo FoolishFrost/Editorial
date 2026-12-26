@@ -4,6 +4,25 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.3.0
+
+### Simple Change Notes
+* **New Note Mode (`Tools → Note Mode`, `Ctrl+Shift+N`) with Auto-Appearing Bottom Note Drawer:** View, navigate, add, and edit manuscript notes in both **Simple View** and **Formatted View**—no modal popups required. Click any highlighted note to pop open the compact inline Note Drawer along the bottom edge of the text window and edit live; click unnoted prose and the drawer tucks away cleanly.
+* **Hands-Free `Ctrl`-Tap Flagging During Read Aloud:** Pressing Play in **Tools → Read Aloud** automatically switches into **Note Mode**. Tap either `Left Ctrl` or `Right Ctrl` by itself while listening to flag the currently spoken sentence in coral **without pausing playback** (normal shortcuts like `Ctrl+S`/`Ctrl+C` never misfire). Editing a `[Read Aloud]` flag into a real editorial note automatically shifts its highlight from Coral (Flag) to Warm Gold (Note).
+* **Native In-File Note Persistence & RTF-Minimum Saves:** Notes and Read-Aloud flags save natively inside **Scrivener 3 (`.scriv`)** (with coral Inspector Comments for unedited Read-Aloud flags and yellow for regular/edited notes), **Word (`.docx`)**, and **RTF (`.rtf`)**. Plain `.txt`/`.md` files can still be opened and imported, while **Save / Save As** now enforces `.rtf` as the minimum save format so notes and formatting are never dropped.
+
+### User-Facing Changes & Technical Details
+* **Note Mode & Inline Drawer (`editorial_ui/note_mode.py`, `editorial_ui/chrome.py`, `editorial_indicators.py`, `editorial_ui/context_menu.py`):**
+  * Added `EDITOR_MODE_NOTES` (`Ctrl+Shift+N`) with synchronous O(notes) activation (< 2 ms), toolbar **+ Add Note** button, `F3`/`Shift+F3` (`◀`/`▶`) note stepping, 2-color stacked left-gutter heatmap (Coral for Read-Aloud Flags + Gold for Notes), Undo/Redo support, and Scrivener scene-switch sync.
+  * Added standalone `Control_L`/`Control_R` key-release detection across both the main editor window and the floating Read-Aloud palette.
+* **Scrivener Comment Colors & RTF Minimum Saves (`rtf_subsystem.py`, `editorial_ui/file_io.py`, `editorial_config.py`):**
+  * Added `READ_ALOUD_SCRIV_COMMENT_COLOR` (`0.988235 0.686275 0.568627`) for unedited `[Read Aloud]` Scrivener 3 Inspector Comments.
+  * Removed `.txt`/`.md` from Save / Save As dialogs (`save_file()` on an imported `.txt`/`.md` routes to **Save As** defaulting to `.rtf`).
+* **Documentation & Tests (`help/note_mode.html`, `help/file_menu.html`, `help/tools_menu.html`, `tests/test_note_mode.py`):**
+  * Added offline Help page `17. Note Mode` across all sidebars and Wiki sync (`sync_help_to_wiki.py`), updated Welcome Page 7, and added automated tests covering Simple View Note Mode, drawer editing, flag-to-note promotion, standalone `Ctrl` flagging, RTF/DOCX/Scrivener persistence, and RTF-minimum saves (`223 tests`).
+
+---
+
 ## Release Notes — Editorial v2.2.2
 
 ### Simple Change Notes

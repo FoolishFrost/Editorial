@@ -211,6 +211,7 @@ code {
             <li><a href="consistency.html">14. Consistency Checker</a></li>
             <li><a href="sticky_sentences.html">15. Sticky Sentences</a></li>
             <li><a href="crutch_words.html">16. Crutch Words</a></li>
+            <li><a href="note_mode.html">17. Note Mode</a></li>
         </ul>
     </nav>
     <main class="content">
@@ -220,8 +221,8 @@ code {
             <li><strong>New</strong> <span class="shortcut">Ctrl+N</span>: Clears the editor to begin a blank document. Prompts to save if you have unsaved changes.</li>
             <li><strong>Open&hellip;</strong> <span class="shortcut">Ctrl+O</span>: Opens a Word document (<code>.docx</code>), Rich Text file (<code>.rtf</code>), plain text file (<code>.txt</code>), or Markdown file (<code>.md</code>). If a newer auto-saved recovery snapshot exists for that file, Editorial offers to restore it. If a <code>&lt;manuscript&gt;.editorial.json</code> sidecar exists beside the file, book-specific POV names and mode settings load automatically.</li>
             <li><strong>Open Recent:</strong> Lists your most recently opened manuscripts and Scrivener projects for one-click reopening.</li>
-            <li><strong>Save</strong> <span class="shortcut">Ctrl+S</span>: Atomically saves the current file (or all modified scenes in an open Scrivener project), clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar. For <code>.docx</code>, <code>.rtf</code>, and <code>.scriv</code> files, Editorial saves rolling timestamped backups in <code>%APPDATA%\Foolish Designs\Editorial\backups</code> before the first overwrite each session.</li>
-            <li><strong>Save As&hellip;</strong> <span class="shortcut">Ctrl+Shift+S</span>: Saves the current manuscript under a new name, folder, or format (<code>.docx</code>, <code>.rtf</code>, <code>.txt</code>, or <code>.md</code>).</li>
+            <li><strong>Save</strong> <span class="shortcut">Ctrl+S</span>: Atomically saves the current <code>.docx</code> or <code>.rtf</code> file (or all modified scenes in an open Scrivener project), clears its crash-recovery snapshot, and updates its <code>&lt;manuscript&gt;.editorial.json</code> sidecar. If the open file was imported from plain text (<code>.txt</code> / <code>.md</code>), Editorial opens <strong>Save As&hellip;</strong> defaulting to <code>.rtf</code> so formatting and notes are never lost. Editorial also saves rolling timestamped backups in <code>%APPDATA%\Foolish Designs\Editorial\backups</code> before the first overwrite each session.</li>
+            <li><strong>Save As&hellip;</strong> <span class="shortcut">Ctrl+Shift+S</span>: Saves the current manuscript under a new name, folder, or format (<code>.rtf</code> or <code>.docx</code>; RTF is the minimum save format so formatting and Note Mode comments are always preserved).</li>
             <li><strong>Open Scrivener Project (.scriv)&hellip;:</strong> Opens a Scrivener 3 <code>.scriv</code> project folder in the left Binder sidebar and loads the Draft/Manuscript in Scrivenings mode with an animated progress overlay. Refuses to open if Scrivener currently holds <code>Files/user.lock</code>.</li>
             <li><strong>Save Scrivener Project:</strong> Atomically saves only modified scenes back into <code>Files/Data/&lt;UUID&gt;/content.rtf</code> (and <code>content.comments</code>), updates <code>Files/search.indexes</code>, and checks for external cloud-sync conflicts before overwriting.</li>
             <li><strong>Save Scrivener Project As&hellip;:</strong> Copies the open <code>.scriv</code> package to a new <code>.scriv</code> folder, saves all buffered scene edits there, and leaves the original project completely untouched.</li>

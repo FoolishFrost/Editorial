@@ -53,6 +53,7 @@ HTML_TO_WIKI_SLUG: dict[str, str] = {
     "consistency.html": "Consistency-Checker",
     "sticky_sentences.html": "Sticky-Sentences",
     "crutch_words.html": "Crutch-Words",
+    "note_mode.html": "Note-Mode",
 }
 
 TOOL_ORDER: list[tuple[str, str]] = [
@@ -72,6 +73,7 @@ TOOL_ORDER: list[tuple[str, str]] = [
     ("consistency.html", "14. Consistency Checker"),
     ("sticky_sentences.html", "15. Sticky Sentences"),
     ("crutch_words.html", "16. Crutch Words"),
+    ("note_mode.html", "17. Note Mode"),
 ]
 
 SWATCH_EMOJI: dict[str, str] = {

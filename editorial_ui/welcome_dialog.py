@@ -676,10 +676,10 @@ class WelcomeDialogMixin:
                 "speed, adjust sentence pauses (0–1000 ms), or teach custom character pronunciations.",
             ),
             (
-                "Built for Real Editing Passes",
-                "Each spoken sentence stays highlighted and centered vertically as Editorial reads. "
-                "Closing the floating window never interrupts playback, and clicking or typing in the "
-                "text pauses reading immediately so you can fix a line and resume from your cursor.",
+                "Built for Real Editing Passes & Ctrl-Tap Flagging",
+                "Pressing Play switches into Note Mode so you can tap either Ctrl key while listening "
+                "to flag awkward sentences without pausing playback, then review them in the bottom Note "
+                "Drawer. Closing the floating window never stops reading, and clicking or typing pauses immediately.",
             ),
         ]
 

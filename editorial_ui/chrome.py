@@ -2320,6 +2320,7 @@ class ChromeMixin:
             "consistency": "consistency.html",
             "sticky-sentences": "sticky_sentences.html",
             "crutch-words": "crutch_words.html",
+            "note-mode": "note_mode.html",
             "n-gram-scan": "n_gram_scan.html",
             "file-menu": "file_menu.html",
             "edit-menu": "edit_menu.html",
@@ -2357,7 +2358,7 @@ class ChromeMixin:
             EDITOR_MODE_CONSISTENCY: "consistency",
             EDITOR_MODE_STICKY: "sticky-sentences",
             EDITOR_MODE_CRUTCH: "crutch-words",
-            EDITOR_MODE_NOTES: "tools-menu",
+            EDITOR_MODE_NOTES: "note-mode",
         }
         anchor = anchor_map.get(mode, "")
         self.open_local_help(anchor)

@@ -33,7 +33,7 @@ def test_sync_help_to_wiki_generates_all_pages(tmp_path):
 
     (tmp_path / "Home.md").write_text("# Home\n", encoding="utf-8")
     written = mod.sync_wiki(tmp_path)
-    assert len(written) == 26
-    for slug in ("Filter-Words", "Rhythm-and-Pacing", "Passive-Voice", "Formatting-and-Word-Documents", "_Sidebar"):
+    assert len(written) == 27
+    for slug in ("Filter-Words", "Rhythm-and-Pacing", "Passive-Voice", "Note-Mode", "Formatting-and-Word-Documents", "_Sidebar"):
         md_file = tmp_path / f"{slug}.md"
         assert md_file.is_file() and md_file.stat().st_size > 200

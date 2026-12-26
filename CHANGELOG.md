@@ -4,6 +4,22 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.3.1
+
+### Simple Change Notes
+* **Pixel-Accurate Note Mode Heatmap:** Fixed a bug where Note Mode left-gutter heatmap markers drifted far off from their actual positions in long manuscripts with mixed dialogue and narrative paragraphs. Coral (Read-Aloud Flag) and Warm Gold (Note) markers now line up pixel-for-pixel with the viewport scrollbar—and stay aligned when resizing the window, toggling sidebars, or switching between Simple View and Formatted View.
+* **Updated Licenses, About Dialog, & Support Email:** Upgraded **Help → About Editorial** with built-in scrollable **License & Terms…** and **Third-Party Licenses…** viewers, bundled `LICENSE` and `THIRD_PARTY_LICENSES.txt` (zero GPLv3 runtime dependencies) across all builds, and updated support contact to `FoolishFrost@gmail.com`.
+
+### Fixes & Technical Details
+* **Note Mode Heatmap Alignment (`editorial_ui/note_mode.py`, `editorial_indicators.py`, `tests/test_note_mode.py`):**
+  * Replaced logical paragraph-index ratios (`ln / total_lines`) with exact Tk `ypixels` vertical coordinates (`count("1.0", idx, "ypixels") / count("1.0", "end", "update", "ypixels")`), recomputed live on canvas redraw.
+  * Fixed an `UnboundLocalError` in `redraw_density_band_static()` where `_note_mode_active` was not excluded from the fallback `source_fracs` loop.
+  * Replaced coarse page-bucket blocks with crisp 3 px exact-position markers (splitting left/right when a Flag and Note share the same vertical row).
+* **Licensing & Packaging (`LICENSE`, `THIRD_PARTY_LICENSES.txt`, `scripts/generate_licenses.py`, `editorial_ui/chrome.py`, `installer/Editorial.iss`, `scripts/package.ps1`, `scripts/package_linux.sh`, `scripts/build_tts_addon.py`):**
+  * Added reproducible third-party license generator, trademark disclaimers, Windows installer license screen, and updated support contact email (`FoolishFrost@gmail.com`).
+
+---
+
 ## Release Notes — Editorial v2.3.0
 
 ### Simple Change Notes

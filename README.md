@@ -15,10 +15,10 @@ Editorial makes no use of AI, LLMs, or generative rewrites. It uses fast, determ
 </p>
 
 ## Downloads
-- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.8/Editorial-Setup-2.1.8.exe
-- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.8/Editorial-2.1.8-portable.zip
-- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.8/SHA256SUMS.txt
-- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.8
+- Installer (recommended): https://github.com/FoolishFrost/Editorial/releases/download/v2.1.9/Editorial-Setup-2.1.9.exe
+- Portable ZIP: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.9/Editorial-2.1.9-portable.zip
+- SHA-256 Checksums: https://github.com/FoolishFrost/Editorial/releases/download/v2.1.9/SHA256SUMS.txt
+- Release notes: https://github.com/FoolishFrost/Editorial/releases/tag/v2.1.9
 
 ## Screenshots
 ![Editorial Scrivener 3 Binder & Formatted View](help/img/scrivener_binder.jpg)
@@ -44,7 +44,7 @@ Editorial keeps the writing experience focused on fiction work while letting you
 ### Rhythm & Repetition
 - **Rhythm & Pacing**: Heatmap-style sentence-length analyzer showing Short, Balanced, and Long sentences based on a user-adjustable max threshold slider (5-50 words, default 19).
 - **Sentence Architecture**: Analyzes the structural blueprint of your prose across 6 archetypes (Subject-First Opener, Participial Launch, Contextual Lead, Echoing Hinge, Simultaneous—covering both front-loaded *As/When/While* setups and mid-sentence *as/while* & trailing `, -ing` action clauses—and Fragments), skipping chapter headings and scene breaks, with 3+ consecutive stacked-run detection, persistent bottom-legend filtering for text/heatmap/`F3` stepping, and **Ignore Dialogue** enabled by default.
-- **Proximity Echo Radar**: Detects nearby word and stem repetitions (`sword`/`swords`, `door`/`doors`) within a configurable sliding window (1-100 words distance, default 20) using a dampened slider + spinbox, with **Ignore POV Names** and **Ignore Dialogue** toggles plus contraction/`said` filtering.
+- **Proximity Echo Radar**: Detects nearby word and stem repetitions (`sword`/`swords`, `door`/`doors`) across 3 color-coded severity tiers (**Blue** mild, **Amber** tight/3x cluster, **Red** severe/back-to-back/4+ cluster) plus **Red** detection for **3+ consecutive sentences starting with the same word** (including pronouns and short words like *He*, *She*, *The*, *I*) across paragraphs, with high-contrast yellow cursor-focus highlighting, a 3-color stacked left-gutter heatmap, a configurable sliding window (1-100 words, default 20), and **Ignore POV Names** / **Ignore Dialogue** toggles.
 - **Sticky Sentences**: Surfaces wordy sentences overloaded with structural "glue" words (default 55%+ amber, 65%+ red, minimum 12 words), with adjustable **Glue Limit**, **Min Words**, **Ignore Dialogue**, right-click glue breakdown, and an editable `glue_words.txt` list.
 - **Crutch Words ("Pet Tics")**: Highlights your personal watchlist of habitual gestures and filler phrases (`crutch_words.txt`) in lavender, with an **Ignore Dialogue** toggle, right-click Add/Remove from any editor selection, and right-click promotion of real surface variants straight from **N-gram Scan**.
 - **Cliches**: Scans text against 92 fiction prose clichés and idioms (`cliches.txt`, fully customizable) using lemma-aware matching, with an **Ignore Dialogue** toggle.

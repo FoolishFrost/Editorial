@@ -4,6 +4,25 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.1.9
+
+### Simple Change Notes
+* **3-Tier Severity in Proximity Echo Radar (Blue / Amber / Red):** Proximity Echo Radar no longer paints every echo flat blue. Standard 2-occurrence echoes highlight **Blue (Mild)**, tightly spaced echoes or 3x clusters highlight **Amber (Tight)**, and immediate back-to-back repeats or 4+ local clusters highlight **Red (Severe)**.
+* **3+ Consecutive Same Sentence-Start Detection (Red):** Echo Radar now flags runs of **three or more consecutive sentences starting with the same word**—including pronouns and short words like *He*, *She*, *The*, and *I*—in **Red** across adjacent paragraphs (automatically resetting at scene breaks like `***` or Scrivener dividers, ignoring abbreviations like `Dr.`/`Mr.`, and respecting **Ignore Dialogue**).
+* **High-Contrast Cursor-Focus Highlight & 3-Color Stacked Heatmap:** Placing your cursor on any highlighted echo (or any red sentence opener) now lights up all of its nearby siblings—or every sentence start in that consecutive run—in high-contrast **yellow + underline** while the left-gutter density bar shows stacked **Red / Amber / Blue** bars so severe repetition hotspots stand out immediately.
+
+### User-Facing Changes & Fixes
+* **Echo Radar Engine (`mode_echo_radar.py`):**
+  * Added local proximity cluster partitioning and 3-tier severity classification (`mild` / `warn` / `severe`).
+  * Added `_detect_sentence_start_echoes()` for 3+ consecutive same-word sentence openers with abbreviation immunity, scene-break/divider resets, `ignore_dialogue` handling, and deduplicated merging with proximity word echoes.
+* **Echo Radar UI, Themes & Heatmap (`editorial_ui/chrome.py`, `editorial_ui/mode_runner.py`, `editorial_ui/file_io.py`, `editorial_indicators.py`, `editorial.py`):**
+  * Added distinct themed styles for `echo_hit`, `echo_hit_warn`, `echo_hit_severe`, `echo_focus`, and `echo_focus_cursor` across all 5 themes (`System`, `Dark`, `Light`, `Sepia`, `High Contrast`).
+  * Updated `F3`/`Shift+F3` hit navigation to step through all echo tiers, upgraded `_refresh_echo_focus_highlights()` to use pill-aware offsets and report exact severity/gap/sentence-start counts in the status bar, and upgraded the Echo density bar to render stacked Red / Amber / Blue segments.
+* **Offline Help & Tests (`help/proximity_echo_radar.html`, `tests/test_echo_slider.py`):**
+  * Updated offline manual page for 3-tier Echo Radar, consecutive sentence starts, cursor focus, and stacked heatmap; added unit & Tk UI coverage (`212 passed`).
+
+---
+
 ## Release Notes — Editorial v2.1.8
 
 ### Simple Change Notes

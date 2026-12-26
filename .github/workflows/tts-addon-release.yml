@@ -79,10 +79,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-addons/* --clobber
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-addons/* -R "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" dist-addons/* \
+              -R "$GITHUB_REPOSITORY" \
               --title "Editorial Read-Aloud Voice Add-On ($TAG)" \
               --notes "Optional, 100% offline Kokoro-82M Read-Aloud add-on packs for Editorial (Windows, Linux, and macOS). Zero cloud, zero GPLv3." \
               --latest=false

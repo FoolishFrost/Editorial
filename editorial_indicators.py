@@ -236,37 +236,24 @@ class IndicatorSubsystem:
                 source_fracs = getattr(self.app, "_crutch_hit_fracs", [])
                 fill_color = "#cba6f7" # Crutch words color (lavender/mauve)
             elif getattr(self.app, "_note_mode_active", False):
-                # 2-tier stacked Note Mode heatmap: Coral/Red (Read-Aloud Flags) + Warm Gold (Manuscript Notes)
+                # Exact-position 2-color Note Mode markers: Coral/Red (Read-Aloud Flags) + Warm Gold (Notes)
+                if hasattr(self.app, "_recompute_note_mode_fracs"):
+                    self.app._recompute_note_mode_fracs()
                 flag_fracs = getattr(self.app, "_note_mode_flag_fracs", [])
                 note_fracs = getattr(self.app, "_note_mode_note_fracs", [])
-                f_counts = [0 for _ in range(pages)]
-                n_counts = [0 for _ in range(pages)]
-                for frac in flag_fracs:
-                    f_counts[min(pages - 1, max(0, int(frac * pages)))] += 1
-                for frac in note_fracs:
-                    n_counts[min(pages - 1, max(0, int(frac * pages)))] += 1
-                totals = [f_counts[i] + n_counts[i] for i in range(pages)]
-                max_total = max(totals, default=0)
-                avail_w = max(1, width - 2)
-                for i in range(pages):
-                    y1 = int((i * height) / pages)
-                    y2 = max(y1 + 2, int(((i + 1) * height) / pages))
-                    total = totals[i]
-                    if total <= 0 or max_total <= 0:
-                        continue
-                    row_w = max(2, int((total / max_total) * avail_w))
-                    f_w = int(row_w * (f_counts[i] / total))
-                    if f_counts[i] > 0 and f_w == 0:
-                        f_w = 2
-                    n_w = max(0, row_w - f_w)
-                    if n_counts[i] > 0 and n_w == 0:
-                        n_w = min(2, max(0, avail_w - f_w))
-                    x = 1
-                    if f_w > 0:
-                        self.app._density.create_rectangle(x, y1, min(width - 1, x + f_w), y2, fill=self.colors["RED_FG"], outline="")
-                        x += f_w
-                    if n_w > 0:
-                        self.app._density.create_rectangle(x, y1, min(width - 1, x + n_w), y2, fill="#f9e2af", outline="")
+                flag_ys = {max(1, min(height - 3, int(frac * height))) for frac in flag_fracs}
+                note_ys = {max(1, min(height - 3, int(frac * height))) for frac in note_fracs}
+                mid_x = max(2, width // 2)
+                for y in sorted(note_ys):
+                    if y in flag_ys:
+                        self.app._density.create_rectangle(mid_x, y, width - 1, y + 3, fill="#f9e2af", outline="")
+                    else:
+                        self.app._density.create_rectangle(1, y, width - 1, y + 3, fill="#f9e2af", outline="")
+                for y in sorted(flag_ys):
+                    if y in note_ys:
+                        self.app._density.create_rectangle(1, y, mid_x, y + 3, fill=self.colors["RED_FG"], outline="")
+                    else:
+                        self.app._density.create_rectangle(1, y, width - 1, y + 3, fill=self.colors["RED_FG"], outline="")
             elif getattr(self.app, "_consistency_active", False):
                 focused_group = getattr(self.app, "_consistency_focused_group", None)
                 if focused_group:
@@ -392,6 +379,7 @@ class IndicatorSubsystem:
             if (not getattr(self.app, "_arch_active", False) and 
                 not getattr(self.app, "_echo_active", False) and
                 not getattr(self.app, "_spellcheck_active", False) and 
+                not getattr(self.app, "_note_mode_active", False) and
                 not (getattr(self.app, "_consistency_active", False) and getattr(self.app, "_consistency_focused_group", None)) and
                 getattr(self.app, "_selected_ngram", None) is None):
                 page_counts: list[int] = [0 for _ in range(pages)]

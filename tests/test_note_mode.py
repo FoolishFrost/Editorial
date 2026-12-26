@@ -289,3 +289,49 @@ def test_txt_loading_still_works_but_saving_enforces_rtf_or_docx_minimum(monkeyp
         assert open(txt_path, encoding="utf-8").read() == "Imported plain text draft."
     finally:
         root.destroy()
+
+
+def test_note_mode_heatmap_aligns_with_yview_on_mixed_paragraph_lengths(monkeypatch, tmp_path) -> None:
+    """Heatmap tick positions must match Tk yview even when short dialogue and long wrapped paragraphs mix."""
+    root, app = _make_app(monkeypatch, tmp_path)
+    try:
+        root.deiconify()
+        root.geometry("960x680")
+        lines = [f'"Short dialogue line {i}."\n' for i in range(300)]
+        lines += [
+            f"Long narrative paragraph {i} "
+            + ("with descriptive prose wrapping across many display lines in the editor viewport. " * 6)
+            + "\n"
+            for i in range(100)
+        ]
+        app.text.insert("1.0", "".join(lines))
+        root.update()
+
+        app.set_editor_mode(EDITOR_MODE_NOTES)
+        app._attach_note_to_range("250.0", "250.15", READ_ALOUD_FLAG_TEXT, author="Editorial")
+        app._attach_note_to_range("350.0", "350.20", "Check pacing here.", author="Editorial")
+        app._refresh_note_mode_highlights()
+        root.update()
+
+        # Verify redraw_density_band_static runs with zero UnboundLocalError and draws markers
+        app._density_static_dirty = True
+        app._indicators.redraw_density_band_static()
+        assert len(app._density.find_all()) >= 2
+
+        # Verify each note's heatmap frac scrolls right to that exact line via yview_moveto
+        assert len(app._note_mode_flag_fracs) == 1
+        assert len(app._note_mode_note_fracs) == 1
+        flag_frac = app._note_mode_flag_fracs[0]
+        note_frac = app._note_mode_note_fracs[0]
+
+        app.text.yview_moveto(flag_frac)
+        root.update_idletasks()
+        top_ln_flag = int(app.text.index("@0,0").split(".")[0])
+        assert abs(top_ln_flag - 250) <= 2, f"Expected line ~250 at flag_frac={flag_frac:.3f}, got {top_ln_flag}"
+
+        app.text.yview_moveto(note_frac)
+        root.update_idletasks()
+        top_ln_note = int(app.text.index("@0,0").split(".")[0])
+        assert abs(top_ln_note - 350) <= 2, f"Expected line ~350 at note_frac={note_frac:.3f}, got {top_ln_note}"
+    finally:
+        root.destroy()

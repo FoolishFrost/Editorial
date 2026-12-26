@@ -441,15 +441,10 @@ class NoteModeMixin:
             self._note_mode_note_fracs = []
             return
 
-        try:
-            total_lines = max(1, int(self.text.index("end-1c").split(".")[0]))
-        except Exception:
-            total_lines = 1
-
         flag_count = 0
         note_count = 0
-        flag_fracs: list[float] = []
-        note_fracs: list[float] = []
+        flag_indices: list[str] = []
+        note_indices: list[str] = []
 
         for note_tag, info in list(self._doc_notes.items()):
             try:
@@ -462,17 +457,15 @@ class NoteModeMixin:
             vis_tag = "note_mode_flag" if is_flag else "note_mode_hit"
             for i in range(0, len(raw), 2):
                 self.text.tag_add(vis_tag, raw[i], raw[i + 1])
-            try:
-                ln = int(str(raw[0]).split(".")[0])
-                frac = max(0.0, min(0.999999, (ln - 1) / float(total_lines)))
-            except Exception:
-                frac = 0.0
+            start_pos = str(raw[0])
             if is_flag:
                 flag_count += 1
-                flag_fracs.append(frac)
+                flag_indices.append(start_pos)
             else:
                 note_count += 1
-                note_fracs.append(frac)
+                note_indices.append(start_pos)
+
+        flag_fracs, note_fracs = self._compute_note_mode_ypixel_fracs(flag_indices, note_indices)
 
         # Layering: standard notes < tts_reading < read-aloud flags < active focused note
         # Raising note_mode_flag above tts_reading gives instant visual confirmation when tapping Ctrl!
@@ -504,6 +497,92 @@ class NoteModeMixin:
         if getattr(self, "_density_visible", False):
             self._request_density_redraw()
             self._update_density_viewport()
+
+    def _recompute_note_mode_fracs(self) -> None:
+        """Recompute exact yview-aligned Note Mode heatmap fractions for all current notes/flags."""
+        if not self._note_mode_active:
+            self._note_mode_flag_fracs = []
+            self._note_mode_note_fracs = []
+            return
+        flag_indices: list[str] = []
+        note_indices: list[str] = []
+        for note_tag, info in list(self._doc_notes.items()):
+            try:
+                raw = self.text.tag_ranges(note_tag)
+            except tk.TclError:
+                continue
+            if len(raw) < 2:
+                continue
+            if is_read_aloud_flag_note(info.get("text", "")):
+                flag_indices.append(str(raw[0]))
+            else:
+                note_indices.append(str(raw[0]))
+        self._note_mode_flag_fracs, self._note_mode_note_fracs = self._compute_note_mode_ypixel_fracs(
+            flag_indices, note_indices
+        )
+
+    @staticmethod
+    def _unwrap_tk_count(res: Any) -> int:
+        if res is None:
+            return 0
+        if isinstance(res, (tuple, list)):
+            return int(res[0]) if res else 0
+        return int(res)
+
+    def _compute_note_mode_ypixel_fracs(
+        self,
+        flag_indices: list[str],
+        note_indices: list[str],
+    ) -> tuple[list[float], list[float]]:
+        """Compute exact yview-aligned vertical fractions using Tk's ypixels layout metrics."""
+        if not flag_indices and not note_indices:
+            return [], []
+
+        total_yp = 0
+        try:
+            # Ensure Tk's asynchronous line-height cache is synced so ypixels matches yview() 1-to-1.
+            # Note: Tk returns a bare int (not a 1-tuple) when "update" + "ypixels" are both passed!
+            res_total = self.text.count("1.0", "end", "update", "ypixels")
+            total_yp = self._unwrap_tk_count(res_total)
+        except Exception:
+            total_yp = 0
+
+        if total_yp > 0:
+            def _to_frac(idx_str: str) -> float:
+                try:
+                    yp = self._unwrap_tk_count(self.text.count("1.0", idx_str, "ypixels"))
+                    return max(0.0, min(0.999999, yp / float(total_yp)))
+                except Exception:
+                    return 0.0
+            return [_to_frac(i) for i in flag_indices], [_to_frac(i) for i in note_indices]
+
+        # Headless / unmapped fallback: displaylines, then line-number ratio
+        try:
+            total_dl = self._unwrap_tk_count(self.text.count("1.0", "end-1c", "displaylines"))
+        except Exception:
+            total_dl = 0
+        if total_dl > 0:
+            def _dl_frac(idx_str: str) -> float:
+                try:
+                    dl = self._unwrap_tk_count(self.text.count("1.0", idx_str, "displaylines"))
+                    return max(0.0, min(0.999999, dl / float(total_dl)))
+                except Exception:
+                    return 0.0
+            return [_dl_frac(i) for i in flag_indices], [_dl_frac(i) for i in note_indices]
+
+        try:
+            total_ln = max(1, int(self.text.index("end-1c").split(".")[0]))
+        except Exception:
+            total_ln = 1
+
+        def _ln_frac(idx_str: str) -> float:
+            try:
+                ln = int(idx_str.split(".")[0])
+                return max(0.0, min(0.999999, (ln - 1) / float(total_ln)))
+            except Exception:
+                return 0.0
+
+        return [_ln_frac(i) for i in flag_indices], [_ln_frac(i) for i in note_indices]
 
     def _clear_note_mode_highlights(self) -> None:
         self._hide_note_drawer()

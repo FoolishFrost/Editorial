@@ -808,6 +808,7 @@ class ReadAloudSession:
         self._sentences: list[tuple[int, int, str]] = []
         self._cur_idx = 0
         self._state = "stopped"  # stopped | playing | paused
+        self.last_event_delay_ms: int = 0
         self._stop_event = threading.Event()
         self._run_seq = 0
         self._play_thread: threading.Thread | None = None
@@ -862,6 +863,8 @@ class ReadAloudSession:
             idx = int(msg.get("seg_id", 0))
             if 0 <= idx < len(self._sentences):
                 self._cur_idx = idx
+                raw_d = msg.get("delay_ms", 0)
+                self.last_event_delay_ms = max(0, min(250, int(raw_d))) if isinstance(raw_d, (int, float)) else 0
                 s_char, e_char, _t = self._sentences[idx]
                 if self.on_sentence_start:
                     self.on_sentence_start(idx, s_char, e_char, len(self._sentences))
@@ -937,6 +940,7 @@ class ReadAloudSession:
             self._launch_from_index(target)
         else:
             s, e, _t = self._sentences[target]
+            self.last_event_delay_ms = 0
             if self.on_sentence_start:
                 self.on_sentence_start(target, s, e, len(self._sentences))
             self._emit_state(
@@ -1118,6 +1122,7 @@ class ReadAloudSession:
                 if stop_ev.is_set() or seq != self._run_seq:
                     break
                 self._cur_idx = idx
+                self.last_event_delay_ms = 0
                 if self.on_sentence_start:
                     self.on_sentence_start(idx, s_char, e_char, total)
                 self._emit_state("playing", f"Read Aloud - sentence {idx + 1}/{total}")

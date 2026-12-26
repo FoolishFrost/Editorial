@@ -388,7 +388,12 @@ class PersistentStreamPlayer:
                 channels=1,
                 dtype="float32",
                 blocksize=960,
+                latency="low",
             )
+            try:
+                dac_delay_ms = int(round(min(0.25, max(0.0, float(getattr(stream, "latency", 0.0)))) * 1000.0))
+            except Exception:
+                dac_delay_ms = 0
             with self._stream_lock:
                 self._active_stream = stream
             stream.start()
@@ -429,7 +434,12 @@ class PersistentStreamPlayer:
                         if not self._write_interruptible(stream, sil, stop_ev):
                             break
 
-                _send({"event": "playing", "session_id": session_id, "seg_id": seg_id})
+                _send({
+                    "event": "playing",
+                    "session_id": session_id,
+                    "seg_id": seg_id,
+                    "delay_ms": dac_delay_ms if played_any else 0,
+                })
                 if not self._write_interruptible(stream, audio, stop_ev):
                     break
                 played_any = True

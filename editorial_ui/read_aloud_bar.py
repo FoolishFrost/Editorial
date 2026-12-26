@@ -49,6 +49,10 @@ class ReadAloudMixin:
         self._tts_btn_gear: tk.Button | None = None
         self._tts_lbl_status: tk.Label | None = None
         self._tts_win_frames: list[tk.Frame] = []
+        self._tts_highlight_seq: int = 0
+        self._tts_last_highlight_range: tuple[str, str] | None = None
+        self._tts_line_starts: list[int] | None = None
+        self._tts_pill_map: dict[int, list[int]] | None = None
 
     def _selected_tts_voice_id(self) -> str:
         return _LABEL_TO_VOICE_ID.get(self._tts_voice_var.get(), TTS_CURATED_VOICES[0][0])
@@ -508,6 +512,7 @@ class ReadAloudMixin:
         session = self._ensure_tts_session()
         if session.state == "playing":
             self._tts_resync_from_cursor = False
+            self._tts_highlight_seq += 1
             session.pause()
             return
         if session.state == "paused" and not self._tts_resync_from_cursor:
@@ -516,6 +521,8 @@ class ReadAloudMixin:
         # Fresh start or resume after user clicked/edited -> sync cleanly from cursor
         self._tts_resync_from_cursor = False
         content = self.text.get("1.0", "end-1c")
+        self._tts_line_starts = self._build_line_starts(content)
+        self._tts_pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
         try:
             caret = len(self.text.get("1.0", "insert"))
         except Exception:
@@ -530,6 +537,9 @@ class ReadAloudMixin:
 
     def _on_tts_stop(self) -> None:
         self._tts_resync_from_cursor = False
+        self._tts_highlight_seq += 1
+        self._tts_line_starts = None
+        self._tts_pill_map = None
         if self._tts_session is not None:
             self._tts_session.stop()
         self._clear_tts_reading_highlight()
@@ -537,6 +547,7 @@ class ReadAloudMixin:
     def _on_tts_step(self, delta: int) -> None:
         if self._tts_session is not None:
             self._tts_resync_from_cursor = False
+            self._tts_highlight_seq += 1
             self._tts_session.step(delta)
 
     def _pause_read_aloud_on_user_interaction(self) -> None:
@@ -546,34 +557,50 @@ class ReadAloudMixin:
             return
         if session.state == "playing":
             self._tts_resync_from_cursor = True
+            self._tts_highlight_seq += 1
+            self._tts_line_starts = None
+            self._tts_pill_map = None
             session.pause()
         elif session.state == "paused":
             self._tts_resync_from_cursor = True
+            self._tts_line_starts = None
+            self._tts_pill_map = None
 
     def _clear_tts_reading_highlight(self) -> None:
+        self._tts_highlight_seq += 1
+        self._tts_last_highlight_range = None
         try:
             self.text.tag_remove("tts_reading", "1.0", tk.END)
         except Exception:
             pass
 
     def _center_tts_sentence_in_view(self, start_idx: str, end_idx: str) -> None:
-        """Scroll the editor so the active spoken sentence sits centered vertically in the viewport."""
+        """Scroll the editor in O(1) time so the active spoken sentence sits centered vertically."""
         try:
-            total_res = self.text.count("1.0", "end-1c", "displaylines")
-            total_dl = int(total_res[0]) if total_res else 0
-            if total_dl <= 0:
+            view_h = int(self.text.winfo_height())
+            if view_h <= 1:
                 self.text.see(start_idx)
                 return
-            s_res = self.text.count("1.0", start_idx, "displaylines")
-            e_res = self.text.count("1.0", end_idx, "displaylines")
-            s_dl = int(s_res[0]) if s_res else 0
-            e_dl = int(e_res[0]) if e_res else s_dl
-            mid_dl = (s_dl + e_dl) / 2.0
-            first, last = self.text.yview()
-            span = max(0.01, float(last) - float(first))
-            center_frac = mid_dl / float(max(1, total_dl))
-            target_top = max(0.0, min(max(0.0, 1.0 - span), center_frac - (span / 2.0)))
-            self.text.yview_moveto(target_top)
+
+            dl_start = self.text.dlineinfo(start_idx)
+            if dl_start is None:
+                # Off-screen jump: bring line into view first (O(1) visible-window layout only)
+                self.text.see(start_idx)
+                self.text.update_idletasks()
+                dl_start = self.text.dlineinfo(start_idx)
+                if dl_start is None:
+                    return
+
+            dl_end = self.text.dlineinfo(end_idx)
+            if dl_end is not None:
+                mid_y = (dl_start[1] + dl_end[1] + dl_end[3]) / 2.0
+            else:
+                mid_y = dl_start[1] + (dl_start[3] / 2.0)
+
+            delta_px = int(round(mid_y - (view_h / 2.0)))
+            if abs(delta_px) > max(4, dl_start[3] // 2):
+                self.text.yview_scroll(delta_px, "pixels")
+
             if hasattr(self, "_redraw_lineno"):
                 self._redraw_lineno()
             if hasattr(self, "_indicators") and getattr(self, "_density_visible", False):
@@ -585,22 +612,38 @@ class ReadAloudMixin:
                 pass
 
     def _on_tts_sentence_start(self, _idx: int, start_char: int, end_char: int, _total: int) -> None:
+        self._tts_highlight_seq += 1
+        my_seq = self._tts_highlight_seq
+        raw_delay = getattr(self._tts_session, "last_event_delay_ms", 0) if self._tts_session is not None else 0
+        delay_ms = max(0, min(250, int(raw_delay))) if isinstance(raw_delay, (int, float)) else 0
+
         def _apply() -> None:
+            if my_seq != self._tts_highlight_seq:
+                return
             try:
-                self.text.tag_remove("tts_reading", "1.0", tk.END)
-                content = self.text.get("1.0", "end-1c")
-                line_starts = self._build_line_starts(content)
-                pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
+                prev = self._tts_last_highlight_range
+                if prev is not None:
+                    self.text.tag_remove("tts_reading", prev[0], prev[1])
+                else:
+                    self.text.tag_remove("tts_reading", "1.0", tk.END)
+
+                line_starts = self._tts_line_starts
+                pill_map = self._tts_pill_map
+                if line_starts is None:
+                    content = self.text.get("1.0", "end-1c")
+                    line_starts = self._build_line_starts(content)
+                    pill_map = self._get_live_pill_cols_map() if getattr(self, "_embedded_pills", None) else {}
                 s_idx = self._offset_to_tk_index(start_char, line_starts, pill_map)
                 e_idx = self._offset_to_tk_index(end_char, line_starts, pill_map)
                 self.text.tag_add("tts_reading", s_idx, e_idx)
                 self.text.tag_raise("tts_reading")
+                self._tts_last_highlight_range = (s_idx, e_idx)
                 self._center_tts_sentence_in_view(s_idx, e_idx)
             except Exception:
                 pass
 
         try:
-            self.root.after(0, _apply)
+            self.root.after(delay_ms, _apply)
         except Exception:
             pass
 

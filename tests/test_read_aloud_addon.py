@@ -337,7 +337,13 @@ def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monk
         assert stub.state == "paused"
         assert app._tts_resync_from_cursor is True
 
-        # 4. Highlighting active sentence applies tts_reading tag cleanly
+        # 4. Highlighting active sentence applies tts_reading tag cleanly in O(1) (never full-doc displaylines count)
+        orig_count = app.text.count
+        def _forbid_displaylines(*args, **kwargs):
+            if "displaylines" in args:
+                raise AssertionError("O(N) displaylines count must not run during Read-Aloud highlighting")
+            return orig_count(*args, **kwargs)
+        monkeypatch.setattr(app.text, "count", _forbid_displaylines)
         content = app.text.get("1.0", "end-1c")
         s = content.index("Second")
         e = s + len("Second sentence to read.")
@@ -345,6 +351,18 @@ def test_read_aloud_floating_window_updates_dialog_centering_and_auto_pause(monk
         root.update()
         ranges = app.text.tag_ranges("tts_reading")
         assert ranges and app.text.get(ranges[0], ranges[1]) == "Second sentence to read."
+
+        # Stale delayed highlight must cancel cleanly if paused/stopped before delay_ms fires
+        stub.last_event_delay_ms = 60
+        s3 = content.index("Third")
+        e3 = s3 + len("Third sentence follows.")
+        app._on_tts_sentence_start(2, s3, e3, 3)
+        app._on_tts_stop()
+        root.after(90, root.quit)
+        root.mainloop()
+        assert not app.text.tag_ranges("tts_reading")
+        stub.last_event_delay_ms = 0
+        monkeypatch.setattr(app.text, "count", orig_count)
 
         # 5. Help -> Check for Updates dialog includes the Read-Aloud add-on section
         app._show_update_dialog({"tag": "v2.1.9", "title": "Editorial v2.1.9", "published": "2026-12-25", "url": "https://example.test", "assets": []})

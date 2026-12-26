@@ -60,9 +60,11 @@ def test_welcome_dialog_pages_navigation_and_singleton(tmp_path):
         assert "Fast Navigation & Shortcuts" in all_text
         assert "Middle-Click + Drag" in all_text
         assert "Making Editorial Fit Your Voice" in all_text
+        assert "Offline Read-Aloud" in all_text
+        assert "Ctrl+Shift+L" in all_text
 
-        # Navigate across all 6 pages cleanly
-        for page_idx in range(6):
+        # Navigate across all 7 pages cleanly
+        for page_idx in range(7):
             app._welcome_set_page(page_idx)
 
         dlg.destroy()

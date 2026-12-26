@@ -4,6 +4,26 @@ All notable changes to **Editorial** are documented below (newest first).
 
 ---
 
+## Release Notes — Editorial v2.2.0
+
+### Simple Change Notes
+* **Optional Offline Read-Aloud Add-On (`Tools → Read Aloud`, `Ctrl+Shift+L`):** Listen to your chapters read aloud locally on your CPU with natural Kokoro-82M voices—zero cloud, zero AI rewriting, and zero bloat added to Editorial's base download (~67 MB). Download or manage the optional ~100 MB voice pack anytime under **Help → Check for Updates → Optional Add-Ons** (or directly when you first click **Tools → Read Aloud**).
+* **Floating Speech Window Built for Real Revision:** Opens as a compact, free-floating control palette (`▶ Play/Pause`, `■ Stop`, `⏮`/`⏭`, and `⚙` Sound Settings). Active sentences highlight and stay **centered vertically** in the editor as Editorial reads; **closing the floating window never stops playback**, and **clicking or typing in the prose pauses reading immediately** so you can fix a line and resume cleanly from your cursor.
+* **Sound Settings Gear (`⚙`) & Custom Pronunciations:** Switch between Male and Female US/UK voices (`Heart`, `Michael`, `Emma`, `George`), tune reading speed (`0.75×–1.75×`), shorten inter-sentence pauses down to `0 ms` (`0–600 ms`), and teach Editorial custom character or fantasy-world pronunciations (`Pronunciations…` with a live **Test Word** button).
+* **Updated 7-Page Welcome & Tips Window & Offline Manuals:** Added Page 7 to **Help → Welcome & Tips…** introducing Offline Read-Aloud (with a direct **Open / Install Read Aloud…** button) and updated the offline manual and GitHub Wiki.
+
+### User-Facing Changes & Technical Details
+* **Zero-GPL English Lexicon + POS Phonemizer (`tts_phonemizer.py`):**
+  * Loads Apache-2.0 US & UK gold/silver lexicons (`misaki_data/`) from the installed add-on pack, reuses Editorial's already-loaded spaCy `en_core_web_sm` POS tagger for heteronyms (`read`/`wind`/`tear`/`wound`/`close`), resolves inflections/compounds/numbers, and uses a permissive pure-Python English fallback (**zero `espeak-ng` / zero GPLv3**).
+* **Standalone Cross-Platform Add-On Worker & GitHub Installer (`tts_worker.py`, `tts_addon_manager.py`, `scripts/build_tts_addon.py`, `.github/workflows/tts-addon-release.yml`):**
+  * Pure `onnxruntime` + `numpy` Kokoro-82M INT8 synthesis over JSON-lines stdio with 2-sentence background lookahead and tightened `10 ms` silence trimming.
+  * Downloads the matching OS pack (`win-x64`, `linux-x64`, `macos-arm64`) from GitHub Release `read-aloud-v1` with SHA-256 verification, ZipSlip-safe atomic extraction into AppData (plus portable `<exe_dir>/addons/read_aloud/` detection), local ZIP installation, and one-click Uninstall.
+* **UI, Persistence & Onboarding (`editorial_ui/read_aloud_bar.py`, `editorial_ui/welcome_dialog.py`, `editorial_ui/chrome.py`, `editorial_ui/mode_runner.py`):**
+  * Persists `tts_voice`, `tts_speed`, and `tts_sentence_pause_ms` in `settings.json`; adds a clickable status-bar readout to reopen the floating controls anytime while reading.
+  * Updated `help/index.html`, `help/tools_menu.html`, `help/help_menu.html`, `README.md`, and `tests/test_read_aloud_addon.py` (`219 tests`).
+
+---
+
 ## Release Notes — Editorial v2.1.9
 
 ### Simple Change Notes

@@ -650,7 +650,89 @@ class WelcomeDialogMixin:
                 wraplength=536,
             ).pack(anchor="w", padx=(14, 0), pady=(2, 0))
 
-        pages = [page1, page2, page3, page4, page5, page6]
+        # ------------------------------------------------------------------ Page 7: Offline Read-Aloud Add-On
+        page7 = tk.Frame(body_host, bg=bg_s)
+
+        tk.Label(
+            page7,
+            text="Offline Read-Aloud (Optional Voice Pack)",
+            bg=bg_s,
+            fg=accent,
+            font=("Segoe UI", 15, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(2, 10))
+
+        tts_tips: list[tuple[str, str]] = [
+            (
+                "How to Install (~100 MB, 100% Offline, Zero Cloud)",
+                "Editorial keeps its base installer lean by shipping natural Kokoro-82M voices as an "
+                "optional add-on. Open Help → Check for Updates → Optional Add-Ons (or just click "
+                "Tools → Read Aloud) to download it once from GitHub—or uninstall anytime.",
+            ),
+            (
+                "Floating Controls & Sound Settings  (Ctrl+Shift+L)",
+                "Tools → Read Aloud opens a compact floating control window that stays out of your "
+                "way. Click the ⚙ gear button to switch Male/Female US & UK voices, adjust reading "
+                "speed, shorten sentence pauses (0–600 ms), or teach custom character pronunciations.",
+            ),
+            (
+                "Built for Real Editing Passes",
+                "Each spoken sentence stays highlighted and centered vertically as Editorial reads. "
+                "Closing the floating window never interrupts playback, and clicking or typing in the "
+                "text pauses reading immediately so you can fix a line and resume from your cursor.",
+            ),
+        ]
+
+        tts_card = tk.Frame(
+            page7,
+            bg=bg,
+            highlightbackground=bg_o,
+            highlightthickness=1,
+            padx=16,
+            pady=12,
+        )
+        tts_card.pack(fill=tk.BOTH, expand=True)
+
+        for heading, desc in tts_tips:
+            row = tk.Frame(tts_card, bg=bg)
+            row.pack(fill=tk.X, pady=(0, 10))
+            tk.Label(
+                row,
+                text=f"▸  {heading}",
+                bg=bg,
+                fg=accent,
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ).pack(fill=tk.X)
+            tk.Label(
+                row,
+                text=desc,
+                bg=bg,
+                fg=fg,
+                font=("Segoe UI", 8),
+                justify=tk.LEFT,
+                wraplength=536,
+            ).pack(anchor="w", padx=(14, 0), pady=(2, 0))
+
+        if hasattr(self, "toggle_read_aloud_bar"):
+            btn_row_tts = tk.Frame(tts_card, bg=bg)
+            btn_row_tts.pack(fill=tk.X, pady=(4, 0))
+            tk.Button(
+                btn_row_tts,
+                text="Open / Install Read Aloud…",
+                command=self.toggle_read_aloud_bar,
+                bg=accent,
+                fg=bg_s,
+                activebackground=bg_o,
+                activeforeground=fg,
+                relief="flat",
+                font=("Segoe UI", 9, "bold"),
+                padx=12,
+                pady=4,
+                cursor="hand2",
+            ).pack(side=tk.LEFT)
+
+        pages = [page1, page2, page3, page4, page5, page6, page7]
         state = {"page": max(0, min(len(pages) - 1, int(start_page)))}
 
         # ------------------------------------------------------------------ Footer Navigation Bar
